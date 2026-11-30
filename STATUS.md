@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-11-24**
+Last reviewed: **2026-11-30**
 
 ---
 
@@ -376,9 +376,9 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - The 2023 Odyssey again, to check what was fixed after its first scan and
   the four new readings (`docs/AT-THE-CAR.md`, 3a). Its first scan is done and
   its replay is in CI (#39, #59).
-- #64 the Android build against the paired adapter, then the screen staying
-  on and a database export through the share sheet. A recorded drive waits on
-  all three.
+- #64 the Android build against the paired adapter, and the screen staying
+  on while that link is open. A recorded drive waits on both. The share sheet
+  and the screen flag themselves now run in an emulator in CI.
 - #65 one inspection on a real OpenRouter key. Everything else, rotation
   and the daily cap included, is tested against a fake OpenRouter.
 - #50 host the report endpoint (container image and compose file ready in
@@ -401,11 +401,13 @@ Honest gaps, in the order they matter.
 - **The Android app has never met a real adapter.** It builds in CI, installs,
   and runs the whole core in the emulator against the virtual vehicle. The
   Bluetooth link to a paired ELM327 is written but unverified until a phone
-  connects to one in the driveway (#64). The same goes for the two things a
-  drive needs from the phone: the screen staying on while an adapter is
-  connected, and a session leaving through the share sheet. The export itself
-  is tested and has been run on the desktop; its Android half has not run
-  anywhere yet.
+  connects to one in the driveway (#64). The two things a drive needs from the
+  phone have run in an emulator, not on a phone: a database export and a CSV
+  export are staged in the cache and the share sheet opens with them, and the
+  window flag keeps the screen on past its timeout and lets it sleep once
+  cleared (`scripts/android-device-tests.sh`, the `android-emulator` CI job).
+  Whether the Bluetooth plugin sets that flag while a real link is open, and
+  what an app picked from the share sheet does with the file, are untested.
 
 - **Both outside sources have been used from a driveway once** (2026-09-28,
   the 2019 F-250). vPIC decoded it as a 6.7 L V8 diesel F-250 and settled the
