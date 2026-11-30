@@ -18,6 +18,7 @@ evidence behind every claim.
 [![licence](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)](#licence)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20preview-lightgrey)](#get-started)
 [![status: work in progress](https://img.shields.io/badge/status-work%20in%20progress-orange)](#where-it-stands)
+[![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/christianOrona/badge.svg)](https://hub.xerj.org/contributors/christianOrona)
 
 <img src="docs/screenshots/codes.gif" alt="The app's Codes screen: four trouble codes about a diesel particulate filter, and under them a pickup truck drawn as a wireframe of blue light, turning slowly, with its exhaust glowing orange and the filter labelled. Below that, a drawing and a description of the part." width="820">
 
