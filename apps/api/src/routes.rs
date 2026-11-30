@@ -1675,15 +1675,19 @@ struct KnowledgeQuery {
 
 /// What the connected vehicle has taught, written to be shared (#51).
 ///
-/// Everything measured, each labelled with how firm it is: an observation is
-/// how a module map is made (which module answered where, and what it said it
-/// was), so it is shared as one rather than left out. The vehicle is named by
-/// make, model and year,
-/// never by VIN, and the text goes through the same withholding as a problem
-/// report before anybody sees it, so what is shown is what can be sent. A read:
-/// sending is the person's decision, through the report endpoint.
+/// Everything measured that no public source already has, each labelled with
+/// how firm it is: an observation is how a module map is made (which module
+/// answered where, and what it said it was), so it is shared as one rather
+/// than left out. What the shipped catalogue or the owner's FORScan notes
+/// already record for this model is left out and listed separately, so the
+/// person can see what was dropped and why; a ruled-out finding is never
+/// dropped, and says what it contradicts. The vehicle is named by make, model
+/// and year, never by VIN, and the text goes through the same withholding as a
+/// problem report before anybody sees it, so what is shown is what can be
+/// sent. A read: sending is the person's decision, through the report endpoint.
 async fn vehicle_contribution(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let (findings, identity) = state.with_service(|s| (s.knowledge(), s.identity())).await?;
+    let (findings, identity, vehicle) =
+        state.with_service(|s| (s.knowledge(), s.identity(), s.knowledge_context())).await?;
     let describe = |field: &str| match identity.candidates(field) {
         values if values.is_empty() => String::from("unknown"),
         values => values.join(" / "),
@@ -1695,8 +1699,15 @@ async fn vehicle_contribution(State(state): State<AppState>) -> ApiResult<Json<V
         aim_session::FindingOutcome::Established => 1,
         aim_session::FindingOutcome::Observed => 2,
     };
-    let mut shareable: Vec<_> = findings.iter().collect();
-    shareable.sort_by_key(|f| rank(f.outcome));
+    let mut ordered = findings.clone();
+    ordered.sort_by_key(|f| rank(f.outcome));
+    let decoders = state.decoders();
+    let sorted = aim_diagnostics::contribution::sort_out(
+        &ordered,
+        &vehicle,
+        aim_diagnostics::contribution::shipped_features(),
+        &decoders.forscan,
+    );
 
     let mut text = String::from("WTFault Scanner contribution\n");
     text.push_str(&format!("App version : {}\n", crate::update::current_version()));
@@ -1708,18 +1719,27 @@ async fn vehicle_contribution(State(state): State<AppState>) -> ApiResult<Json<V
     ));
     text.push_str("VIN         : not included\n\n");
     text.push_str(
-        "What was measured on this vehicle: ruled out (tested, does not hold), \
-         established (tested, holds) and observed (seen, not tested).\n",
+        "What was measured on this vehicle and is not already published for this model: \
+         ruled out (tested, does not hold), established (tested, holds) and observed (seen, \
+         not tested).\n",
     );
-    for f in &shareable {
+    for offer in &sorted.offered {
+        let f = offer.finding;
         let outcome = match f.outcome {
             aim_session::FindingOutcome::Established => "established",
             aim_session::FindingOutcome::RuledOut => "ruled out",
             aim_session::FindingOutcome::Observed => "observed",
         };
+        text.push_str(&format!("\n[{outcome}] {}\n    how: {}\n", f.claim, f.evidence));
+        if let Some(against) = &offer.against {
+            text.push_str(&format!("    note: {against}\n"));
+        }
+        text.push_str(&format!("    ({}, {})\n", f.subject, f.authority));
+    }
+    if !sorted.already_published.is_empty() {
         text.push_str(&format!(
-            "\n[{outcome}] {}\n    how: {}\n    ({}, {})\n",
-            f.claim, f.evidence, f.subject, f.authority
+            "\n{} more left out: already published for this model.\n",
+            sorted.already_published.len()
         ));
     }
 
@@ -1727,7 +1747,12 @@ async fn vehicle_contribution(State(state): State<AppState>) -> ApiResult<Json<V
     let (text, withheld) = crate::support::withhold_identifiers(&text, &vins);
     Ok(Json(json!({
         "text": text,
-        "findings": shareable.len(),
+        "findings": sorted.offered.len(),
+        "already_published": sorted
+            .already_published
+            .iter()
+            .map(|p| json!({ "subject": p.finding.subject, "claim": p.finding.claim, "source": p.source }))
+            .collect::<Vec<_>>(),
         "withheld": withheld,
         "send_to": crate::support::report_endpoint(),
     })))

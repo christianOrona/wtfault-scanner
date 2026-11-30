@@ -280,6 +280,28 @@ function FeatureCard({
             </div>
           )}
 
+          {/* A claim from the owner's own FORScan notes, beside the
+              definition and never merged into it. Read-only, like any claim
+              nobody has measured on this vehicle. */}
+          {(feature.community_notes?.length ?? 0) > 0 && (
+            <div className="banner info" style={{ marginTop: 10, marginBottom: 0 }}>
+              <span className="b-code">FORScan notes</span>
+              <span>
+                Your FORScan notes on this computer also describe this setting. They are a
+                community claim, not a measurement on your vehicle.
+                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                  {feature.community_notes!.map((n, i) => (
+                    <li key={i}>
+                      {n.name}: {n.technical}
+                      {n.authority === "community_related_model" && " Written for another model."}
+                      {n.source && <span className="faint"> ({n.source})</span>}
+                    </li>
+                  ))}
+                </ul>
+              </span>
+            </div>
+          )}
+
           {feature.notes && (
             <div className="banner caution" style={{ marginTop: 10, marginBottom: 0 }}>
               <span className="b-code">worth knowing</span>

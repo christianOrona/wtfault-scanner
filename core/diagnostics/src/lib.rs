@@ -25,6 +25,7 @@
 pub mod approvals;
 pub mod capture;
 pub mod config;
+pub mod contribution;
 pub mod identity;
 pub mod knowledge;
 mod lookup;
