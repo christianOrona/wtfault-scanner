@@ -381,7 +381,9 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
   all three.
 - #65 one inspection on a real OpenRouter key. Everything else, rotation
   and the daily cap included, is tested against a fake OpenRouter.
-- #50 host the report endpoint, then build a release with `AIM_REPORT_ENDPOINT`.
+- #50 host the report endpoint (container image and compose file ready in
+  `apps/report-endpoint/`), then set the `AIM_REPORT_ENDPOINT` repository
+  variable and build a release.
 - #62 SignPath approval, then #48's unattended install.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car
   is its real test.

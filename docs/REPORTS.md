@@ -36,7 +36,14 @@ AIM_REPORT_ENDPOINT=https://reports.example.org cargo build --release -p aim-api
 It can be overridden when the app starts, by the same variable, which is how a
 self-hosted endpoint or a test points the app elsewhere. Only `https://`
 addresses are accepted, apart from `http://127.0.0.1` and `http://localhost`.
-A build with no address shows no Send button.
+A build with no address shows no Send button. The address may include a path
+(`https://example.org/wtfault`); reports go to `/v1/reports` below it.
+
+The release workflow takes the address from the repository variable
+`AIM_REPORT_ENDPOINT` (Settings, Secrets and variables, Actions, Variables)
+and compiles it into both the Windows and the Android build. Left unset,
+releases ship without Send. A value that is not `https://` stops the release
+rather than shipping a build that would quietly drop it.
 
 ## Running the endpoint
 
@@ -57,3 +64,30 @@ only then. What it promises:
 | Input | Only `version`, `platform` and `text` are accepted; anything else is refused. Nothing received is executed, fetched or used as a path. |
 
 `GET /v1/health` answers `ok`. Reports arrive at `POST /v1/reports`.
+
+### In a container
+
+`apps/report-endpoint/Dockerfile` builds a small image (distroless, runs as an
+unprivileged user, about 45 MB) from the repository root. Reports go to
+`/data`, so mount a volume there:
+
+```sh
+docker build -f apps/report-endpoint/Dockerfile -t wtfault-report-endpoint .
+docker run -d -p 127.0.0.1:8790:8790 -v wtfault-reports:/data --read-only wtfault-report-endpoint
+```
+
+`apps/report-endpoint/compose.yml` does the same with Compose, with the
+container read-only and its capabilities dropped. As committed it answers on
+`127.0.0.1:8790` only, which is the way to try Send without hosting anything:
+
+```powershell
+docker compose -f apps/report-endpoint/compose.yml up --build
+$env:AIM_REPORT_ENDPOINT = "http://127.0.0.1:8790"   # then start the app or scripts\dev-core.ps1
+```
+
+Without Docker, `cargo run -p aim-report-endpoint -- --dir $env:TEMP\reports`
+is the same endpoint on the same port.
+
+To serve it publicly, put a TLS-terminating proxy in front (the file has the
+Traefik labels commented out), remove the port mapping, and add
+`--trust-forwarded-for`.
