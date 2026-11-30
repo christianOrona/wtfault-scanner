@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Run by the `android-emulator` job in `.github/workflows/check.yml`, or on a
  * running emulator with
- * `./gradlew :app:connectedX86_64DebugAndroidTest -x rustBuildX86_64Debug`
+ * `scripts/android-device-tests.sh`
  * after `npx tauri android build --debug --apk --target x86_64`.
  */
 @RunWith(AndroidJUnit4::class)

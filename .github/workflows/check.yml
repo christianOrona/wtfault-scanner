@@ -251,8 +251,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          working-directory: apps/desktop/src-tauri/gen/android
-          script: ./gradlew :app:connectedX86_64DebugAndroidTest -x rustBuildX86_64Debug --stacktrace
+          script: scripts/android-device-tests.sh
 
       - name: Keep the test report
         if: always()
