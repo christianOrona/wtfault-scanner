@@ -13,7 +13,7 @@ import android.view.WindowManager
  * to the background.
  *
  * Its own class so the window half can be checked in an emulator, which has no
- * adapter to connect to (`EmulatorChecks` in `src/androidTest`).
+ * adapter to connect to (`KeepScreenOnTest` in `src/androidTest`).
  */
 internal class KeepScreenOn(private val activity: Activity) {
 

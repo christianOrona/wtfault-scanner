@@ -191,9 +191,9 @@ jobs:
           retention-days: 14
 
   # The parts of a drive that need Android itself but not the truck: an export
-  # leaving through the share sheet, and the screen staying on. The tests are
-  # in `gen/android/app/src/androidTest`. The Bluetooth link still needs a
-  # phone and the paired adapter.
+  # leaving through the share sheet, and the screen staying on. See
+  # `scripts/android-device-tests.sh`. The Bluetooth link still needs a phone
+  # and the paired adapter.
   android-emulator:
     name: android app in an emulator (linux)
     runs-on: ubuntu-latest
@@ -258,6 +258,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: android-emulator-report
-          path: apps/desktop/src-tauri/gen/android/app/build/reports/androidTests/
+          path: |
+            apps/desktop/src-tauri/gen/android/app/build/reports/androidTests/
+            apps/desktop/src-tauri/gen/android/app/build/reports/share-sheet/
+            apps/desktop/src-tauri/gen/android/app/build/reports/logcat.txt
           if-no-files-found: ignore
           retention-days: 14
