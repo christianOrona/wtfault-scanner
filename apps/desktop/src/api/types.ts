@@ -813,6 +813,21 @@ export interface FeatureView {
    * way — this exists so the person is told before they ask, not after.
    */
   measured_on_this_vehicle: boolean;
+  /**
+   * What FORScan community notes kept on this computer say about the same
+   * setting. Claims, shown beside the definition and never merged into it.
+   * Absent from older cores.
+   */
+  community_notes?: CommunityNote[];
+}
+
+/** One FORScan community note about a setting, kept locally, never shared. */
+export interface CommunityNote {
+  name: string;
+  technical: string;
+  source: string | null;
+  authority: Authority;
+  licence: string;
 }
 
 /** Where an answer came from, best first. Mirrors `aim_decoders::Authority`. */
@@ -1312,7 +1327,10 @@ export interface ProcedureMeasurement {
 /** What a vehicle taught, written to be shared, with no VIN in it. */
 export interface Contribution {
   text: string;
+  /** How many findings are offered: those no public source already has. */
   findings: number;
+  /** Left out because a public source already records them for this model. */
+  already_published?: { subject: string; claim: string; source: string }[];
   withheld: string[];
   send_to: string | null;
 }

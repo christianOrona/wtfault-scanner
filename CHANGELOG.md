@@ -3,6 +3,24 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
+## [Unreleased]
+
+### Added
+
+- **Your FORScan notes, beside the setting they describe.** As-built notes you
+  have read in the FORScan community can go in `catalog/forscan/` in the
+  profiles folder. Each setting's details then show what your notes say about
+  it, labelled as a community claim. They stay on your computer: they never
+  ship with the app and nothing you share carries them.
+
+### Changed
+
+- **Sharing what your vehicle taught leaves out what is already known.** A
+  finding the app's own catalogue or your FORScan notes already record for
+  your model is no longer offered, and the panel lists what was left out and
+  why. A finding that something does not work is always offered, and says
+  which source it contradicts.
+
 ## [0.7.2] — 2026-11-24
 
 *Ask* can now use the AI agents already on your computer, Claude Code, Codex

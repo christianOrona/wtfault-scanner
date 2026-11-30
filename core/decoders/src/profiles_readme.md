@@ -79,6 +79,33 @@ Change one thing at a time, or you will not know which bits belong to what.
 - A file that will not parse is reported in Settings and skipped. It will not
   stop the app from starting, and it will not silently do nothing.
 
+## FORScan community notes
+
+As-built notes you have read in the FORScan community can go in
+`catalog/forscan/`, one YAML file or several. They are shown beside the
+matching setting as a community claim, never as a measurement, and can never
+be written. They are not published under terms this project may pass on, so
+the app keeps them on this computer: they never ship, and nothing you share or
+export carries them.
+
+```yaml
+notes:
+  - name: "Lock the doors when driving"
+    feature: autolock_doors_when_driving   # optional: the setting it is about
+    makes: [Ford]
+    models: [F-250, F-350]                  # optional
+    model_years: [2017, 2019]               # optional
+    block: "726-15-01"                      # module-block-line, as FORScan writes it
+    byte: 4                                 # 0-4 within that line
+    mask: 0x01
+    on: 0x01
+    off: 0x00
+    source: "where you read it"
+```
+
+A note also lets the app leave a finding out of what it offers to share when
+the note already records it for your model.
+
 ## Sharing
 
 These files are plain text and safe to pass around — they contain no VIN and

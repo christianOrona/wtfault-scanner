@@ -191,6 +191,13 @@ pub enum Licence {
     OwnerSupplied,
     /// A published standard, used as a specification rather than copied.
     PublicStandard,
+    /// Third-party documentation the owner keeps on this machine, published
+    /// under no licence that lets this project pass it on.
+    ///
+    /// It may inform the owner's own local file. It may never be bundled into
+    /// a release or included in anything shared, which is why it is kept
+    /// apart rather than merged into the catalogues that ship.
+    LocalOnly,
 }
 
 impl Licence {
@@ -201,6 +208,7 @@ impl Licence {
             Licence::CcBySa4_0 => "cc_by_sa_4_0",
             Licence::OwnerSupplied => "owner_supplied",
             Licence::PublicStandard => "public_standard",
+            Licence::LocalOnly => "local_only",
         }
     }
 
@@ -210,7 +218,7 @@ impl Licence {
     /// be redistributed, which is the question an export or a profile-sharing
     /// feature has to ask.
     pub fn may_redistribute(&self) -> bool {
-        !matches!(self, Licence::OwnerSupplied)
+        !matches!(self, Licence::OwnerSupplied | Licence::LocalOnly)
     }
 
     /// The credit that must appear wherever this content does, if any.
@@ -219,6 +227,10 @@ impl Licence {
             Licence::CcBySa4_0 => Some(
                 "Community signal definitions from the OBDb project, CC BY-SA 4.0. See \
                  vehicle-profiles/catalog/obdb/ATTRIBUTION.md.",
+            ),
+            Licence::LocalOnly => Some(
+                "As-built notes transcribed from the FORScan community (forscan.org), kept on \
+                 this machine and never redistributed.",
             ),
             _ => None,
         }
@@ -803,6 +815,7 @@ mod tests {
     #[test]
     fn owner_supplied_data_is_never_redistributable() {
         assert!(!Licence::OwnerSupplied.may_redistribute());
+        assert!(!Licence::LocalOnly.may_redistribute());
         assert!(Licence::CcBySa4_0.may_redistribute());
         assert!(Licence::ProjectData.may_redistribute());
     }

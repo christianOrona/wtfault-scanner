@@ -1113,6 +1113,34 @@ The assistant is shown these marked as not measured. `vin` is optional: when
 absent the connected vehicle is used; naming one records against a vehicle that
 is not plugged in, for seeding history at a desk. An unknown `outcome` is `400`.
 
+#### `GET /vehicles/contribution`
+
+What the connected vehicle has taught that no public source already has,
+written to be shared through the report endpoint (#51). A read: nothing is sent.
+
+```json
+{
+  "text": "WTFault Scanner contribution\nApp version : 0.7.2\nVehicle     : Ford, F-250, model year 2019\nVIN         : not included\n...",
+  "findings": 3,
+  "already_published": [
+    { "subject": "feature.autolock_doors_when_driving", "claim": "...", "source": "the feature catalogue that ships with WTFault Scanner" }
+  ],
+  "withheld": [],
+  "send_to": "https://..."
+}
+```
+
+`findings` counts what is offered. A finding is left out, and listed under
+`already_published` instead, when the catalogue that ships with the app has a
+verified mapping for the feature that applies to this vehicle (verified write
+evidence, for a finding about a write), or a FORScan note kept on this machine
+records it for this model. The owner's own profile files do not count: they
+are not published. A `ruled_out` finding is never left out; when a source
+documents what it disproved, its line in `text` carries `note: contradicts …`.
+Other subjects (module maps, supported PIDs, bus rates) are always offered,
+because no source this app reads publishes them. The VIN is never in `text`,
+and `send_to` is `null` when this build has no report endpoint.
+
 ---
 
 ### Modules
@@ -1773,6 +1801,13 @@ best first: `measured_this_session`, `measured_earlier`,
 `community_related_model`, `generic_standard`, `model_knowledge`.
 `measured_on_this_vehicle: false` is the difference between a fact and a
 hypothesis, and the screen must say which it is showing.
+
+`community_notes` lists what FORScan community notes kept on this machine say
+about the same setting, matched by feature id or by the bits they point at:
+`name`, `technical`, `source`, `authority` (`community_this_model` or
+`community_related_model`) and `licence` (`local_only`). Shown beside the
+definition, never merged into it, and never part of anything shared. Empty
+unless the owner has put notes in `catalog/forscan/` in the profiles folder.
 
 #### `GET /features/{id}` → `ToolResult` — the current setting
 

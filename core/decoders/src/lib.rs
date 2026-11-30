@@ -20,6 +20,7 @@ pub mod dtc;
 pub mod explain;
 pub mod expr;
 pub mod features;
+pub mod forscan;
 pub mod gateways;
 pub mod import;
 pub mod knowledge;
@@ -80,6 +81,9 @@ pub struct DecoderSet {
     pub gateways: gateways::GatewayCatalog,
     /// The kinds of part a finding can be about, and what each looks like.
     pub parts: PartCatalog,
+    /// FORScan community as-built notes the owner keeps on this machine.
+    /// Never shipped, never shared; empty unless they put some there.
+    pub forscan: forscan::ForscanNotes,
 }
 
 impl DecoderSet {
@@ -96,6 +100,7 @@ impl DecoderSet {
             module_names: modules::ModuleNames::ford()?,
             gateways: gateways::GatewayCatalog::shipped()?,
             parts: PartCatalog::generic_obd()?,
+            forscan: forscan::ForscanNotes::default(),
         })
     }
 
@@ -123,6 +128,17 @@ impl DecoderSet {
         }
         // Local files win over the shipped copies.
         set.catalog.merge(community);
+
+        // FORScan community notes, in their own directory for the same reason
+        // and a stronger one: nothing in it may be redistributed at all.
+        let (forscan, warnings) = forscan::ForscanNotes::load_dir(dir.join("catalog/forscan"));
+        for w in &warnings {
+            tracing::warn!(detail = %w, "a FORScan notes file could not be loaded");
+        }
+        if !forscan.is_empty() {
+            tracing::info!(notes = forscan.len(), "loaded local FORScan as-built notes");
+        }
+        set.forscan = forscan;
 
         profiles::ensure_directory(dir);
         set.profiles = profiles::load_directory(
