@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The only folder SharePlugin may hand another app a read of: where the core
+     stages an export (src/android_share.rs). The database itself lives in the
+     app's data folder and is outside this on purpose; so is the rest of the
+     cache. Checked by EmulatorChecks in src/androidTest. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-  <external-path name="my_images" path="." />
-  <cache-path name="my_cache_images" path="." />
+  <cache-path name="exports" path="exports/" />
 </paths>

@@ -189,3 +189,76 @@ jobs:
           path: apps/desktop/src-tauri/gen/android/app/build/outputs/apk/**/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+  # The parts of a drive that need Android itself but not the truck: an export
+  # leaving through the share sheet, and the screen staying on. The tests are
+  # in `gen/android/app/src/androidTest`. The Bluetooth link still needs a
+  # phone and the paired adapter.
+  android-emulator:
+    name: android app in an emulator (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # x86_64, because that is what an emulator on this runner can run fast.
+      - name: Add the Android target
+        run: rustup target add x86_64-linux-android
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install UI dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      # Also writes the Gradle files Tauri generates and puts the core's
+      # library where Gradle looks for it, so the device tests below can skip
+      # the Rust build.
+      - name: Build an x86_64 debug APK
+        working-directory: apps/desktop
+        run: npx tauri android build --debug --apk --target x86_64 --ci
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the device tests in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          working-directory: apps/desktop/src-tauri/gen/android
+          script: ./gradlew :app:connectedX86_64DebugAndroidTest -x rustBuildX86_64Debug --stacktrace
+
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-report
+          path: apps/desktop/src-tauri/gen/android/app/build/reports/androidTests/
+          if-no-files-found: ignore
+          retention-days: 14
