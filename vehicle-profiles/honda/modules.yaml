@@ -1,0 +1,71 @@
+# Honda module types, by the base of the part number a module reports.
+#
+# Honda part numbers read BASE-MODEL-REVISION, e.g. 57114-THR-A110. The base
+# says what the part is and stays the same across models; THR is the model
+# (the 2018-on Odyssey), A110 the revision. Modules report it at F181, the
+# standard application software identifier: that is where openpilot reads it
+# on hundreds of Hondas. The engine and transmission also report one as their
+# service 09 calibration identification, which is how this build has already
+# seen two of them on a real car.
+#
+# Every module on the owner's 2023 Odyssey refused the standard name
+# identifiers and Ford's two (measured 2026-10-05, 13 of 13), so without this
+# 11 of them stay "Module at ...". F181 was not asked on that visit: nothing
+# here has been read from that car at F181 yet.
+#
+# The same rule as the Ford table. A base is listed only where two things
+# agree: the base, as public data has it at one address, and a module on the
+# owner's Odyssey answering at that address. `measured` says what was seen on
+# a real vehicle. A base public data has at two addresses (36161, at both the
+# radar's and the camera's) is left out, and so is any address on the Odyssey
+# no public source names (18DAF126, 18DAF127). A module whose base is not
+# listed keeps its address, with its part number beside it.
+#
+# Not a security gateway: Honda's gateway module (38897) is named here because
+# it is a module that answers, not because it blocks anything. Nothing public
+# says it gates writes, so it is not in gateways/gateways.yaml.
+version: 1
+maker: "Honda"
+makes: ["Honda", "Acura"]
+source: >-
+  Part numbers by address from openpilot's Honda firmware fingerprints
+  (commaai/opendbc, opendbc/car/honda/fingerprints.py, MIT), checked against
+  the addresses that answered on the owner's 2023 Odyssey
+part_number:
+  # Where a module reports it. Asked after the standard identifiers.
+  identifiers: ["F181"]
+  # Hyphen-separated groups and their lengths; 0 is any length.
+  groups: [5, 3, 4]
+  # Which group is the base, counting from 1.
+  base: 1
+modules:
+  - base: "37805"
+    name: "Engine control module (PGM-FI)"
+    measured: "18DAF110 on a 2023 Odyssey; its service 09 calibration identification reads 37805-5MR-C120"
+  - base: "28101"
+    name: "Transmission control module (TCM)"
+    measured: "Public data has it at 18DAF11E, where the 2023 Odyssey's transmission answered"
+  - base: "28102"
+    name: "Transmission control module (TCM)"
+    measured: "18DAF11E on a 2023 Odyssey; its service 09 calibration identification reads 28102-5MX-A200"
+  - base: "28103"
+    name: "Transmission control module (TCM)"
+    measured: "Public data has it at 18DAF11E, where the 2023 Odyssey's transmission answered"
+  - base: "54008"
+    name: "Shift-by-wire control module"
+    measured: "Public data has it at 18DAF10B on the Odyssey; the 2023 Odyssey answered there"
+  - base: "57114"
+    name: "Vehicle stability assist module (VSA)"
+    measured: "Public data has it at 18DAF128 on the Odyssey; the 2023 Odyssey answered there"
+  - base: "46114"
+    name: "Electric brake booster"
+    measured: "Public data has it at 18DAF12B on other Hondas, not the Odyssey; the 2023 Odyssey answered there"
+  - base: "39990"
+    name: "Electric power steering module (EPS)"
+    measured: "Public data has it at 18DAF130 on the Odyssey; the 2023 Odyssey answered there"
+  - base: "77959"
+    name: "Restraints control module (SRS)"
+    measured: "Public data has it at 18DAF153 on the Odyssey; the 2023 Odyssey answered there"
+  - base: "38897"
+    name: "Gateway module"
+    measured: "Public data has it at 18DAF1EF on the Odyssey; the 2023 Odyssey answered there"

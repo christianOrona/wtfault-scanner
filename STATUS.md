@@ -79,6 +79,15 @@ results were read from the engine. What it showed that the truck could not:
   (`7F 22 31` to F187, F188, F18A, F191, F195, F197 and Ford's two), so 11 of
   13 are still listed by address. The engine and transmission name themselves
   and report a calibration identification through service 09.
+  **Built, not yet seen on a car** (#15): Hondas report a part number at F181,
+  which that visit never asked. It is now asked on a Honda, and
+  `vehicle-profiles/honda/modules.yaml` names a module by its base, from
+  openpilot's public Odyssey part numbers at the addresses this car answered
+  on. Adding it showed the module-name model was Ford-shaped: Ford's
+  identifiers, part-number shape and make were in the code. They are data now,
+  and Honda added no Honda code. The recording replayed with F181 replies
+  added names five more modules; one (18DAF128) never reaches F181, because
+  its first identification request got no answer at all.
 - **Those calibration identifications were read and kept nowhere.** **Fixed**:
   the software identity read stores them on the module.
 - **One module's fault list was cut off** at 97 of 163 bytes, twice: it
