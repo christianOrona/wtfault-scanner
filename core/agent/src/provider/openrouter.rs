@@ -156,6 +156,17 @@ impl OpenRouterProvider {
         }
     }
 
+    /// Take a withdrawn model out of the cached catalogue, so the turns left
+    /// in this hour do not each spend an attempt on it.
+    fn forget(&self, model: &str) {
+        if let Ok(mut r) = self.rotation.lock() {
+            r.catalogue.retain(|m| m != model);
+            if r.preferred.as_deref() == Some(model) {
+                r.preferred = None;
+            }
+        }
+    }
+
     /// Turn a 429 that means "today's free allowance is gone" into an error
     /// that says so; leave every other error as it is.
     fn explain(&self, e: AgentError) -> AgentError {
@@ -184,9 +195,22 @@ fn order(mut catalogue: Vec<String>, preferred: Option<&str>) -> Vec<String> {
 fn worth_another_model(e: &AgentError) -> bool {
     match e {
         AgentError::RateLimited { .. } | AgentError::MalformedResponse { .. } => true,
-        AgentError::Api { status, .. } => matches!(status, 404 | 408 | 409 | 429) || *status >= 500,
+        AgentError::Api { status, .. } => {
+            matches!(status, 404 | 408 | 409 | 429) || *status >= 500 || withdrawn(e)
+        }
         _ => false,
     }
+}
+
+/// Whether `e` says the model id no longer exists.
+///
+/// OpenRouter answers a retired id with 400 "<id> is not a valid model ID"
+/// rather than 404. The catalogue is cached for an hour, so a model withdrawn
+/// inside that hour is still offered, and a 400 on its own would otherwise
+/// end the turn as if the request itself were wrong.
+fn withdrawn(e: &AgentError) -> bool {
+    matches!(e, AgentError::Api { status: 400, message, .. }
+        if message.to_ascii_lowercase().contains("not a valid model"))
 }
 
 /// When `e` is OpenRouter saying the account's free requests for the day are
@@ -233,6 +257,9 @@ impl LlmProvider for OpenRouterProvider {
                     let e = self.explain(e);
                     if !worth_another_model(&e) {
                         return Err(e);
+                    }
+                    if withdrawn(&e) {
+                        self.forget(&model);
                     }
                     tracing::warn!(model = %model, error = %e, "free model failed; trying the next");
                     last = Some(e);
@@ -353,6 +380,13 @@ mod tests {
         assert!(worth_another_model(&api(502)));
         assert!(worth_another_model(&api(404)));
         assert!(!worth_another_model(&api(400)));
+        let gone = AgentError::Api {
+            provider: "p".into(),
+            status: 400,
+            message: "qwen/qwen3.8-27b:free is not a valid model ID".into(),
+        };
+        assert!(withdrawn(&gone) && worth_another_model(&gone));
+        assert!(!withdrawn(&api(400)));
         assert!(!worth_another_model(&AgentError::Unauthorized {
             provider: "p".into(),
             status: 401

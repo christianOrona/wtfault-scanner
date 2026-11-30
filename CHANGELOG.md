@@ -3,6 +3,22 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
+## [Unreleased]
+
+### Fixed
+
+- **The VIN no longer reaches a hosted model through a tool result.** With
+  the privacy setting on its default, the VIN was kept out of the prompt but
+  went out anyway as the answer to "identify the vehicle", to OpenRouter,
+  Anthropic and xAI alike. Every tool result is now cleaned of it, and of its
+  serial half, before a model outside your network sees it. The maker, model
+  year and region still go.
+- **OpenRouter keeps free models that are due to retire** until the day they
+  go, instead of dropping them as soon as a date is announced.
+- **A free model OpenRouter has withdrawn** within the hour the model list is
+  kept no longer ends the inspection. The next one is tried, and the withdrawn
+  one is not offered again.
+
 ## [0.7.2] — 2026-11-24
 
 *Ask* can now use the AI agents already on your computer, Claude Code, Codex
