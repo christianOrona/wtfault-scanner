@@ -13,7 +13,16 @@
 # module named by its address, with its part number beside it; nothing here is
 # guessed at to fill a gap.
 version: 1
+maker: "Ford"
+makes: ["Ford"]
 source: "Ford part-number bases, checked against module addresses on a 2019 F-250"
+part_number:
+  # Where a module reports it: F113, else F111.
+  identifiers: ["F113", "F111"]
+  # Hyphen-separated groups and their lengths; 0 is any length.
+  groups: [4, 0, 0]
+  # Which group is the base, counting from 1.
+  base: 2
 modules:
   - base: "12A650"
     name: "Powertrain control module (PCM)"

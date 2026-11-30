@@ -93,7 +93,7 @@ impl DecoderSet {
             features: FeatureCatalog::embedded()?,
             profiles: ProfileReport::default(),
             catalog: catalog::SignalCatalog::embedded(),
-            module_names: modules::ModuleNames::ford()?,
+            module_names: modules::ModuleNames::embedded()?,
             gateways: gateways::GatewayCatalog::shipped()?,
             parts: PartCatalog::generic_obd()?,
         })

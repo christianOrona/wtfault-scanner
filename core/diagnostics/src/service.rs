@@ -1229,7 +1229,19 @@ impl DiagnosticService {
         // F187, F18A and F191 (requestOutOfRange), and 32 of 35 answered F188
         // (the standard ECU software number) and F113 and F111, which sit in
         // the manufacturer-specific range and carry Ford part numbers.
-        let standard_ids = [0xF197, 0xF187, 0xF18A, 0xF191, 0xF195, 0xF188, 0xF113, 0xF111];
+        //
+        // Then any identifier the vehicle's manufacturer table says its
+        // modules report a part number at and is not already asked: F181 on
+        // a Honda, where all 13 modules on a 2023 Odyssey refused the rest.
+        let decoders = Arc::clone(&self.decoders);
+        let maker_table =
+            self.vehicle_make().and_then(|make| decoders.module_names.for_make(&make));
+        let mut standard_ids = vec![0xF197, 0xF187, 0xF18A, 0xF191, 0xF195, 0xF188, 0xF113, 0xF111];
+        for &did in maker_table.map(|t| t.identifiers()).unwrap_or_default() {
+            if !standard_ids.contains(&did) {
+                standard_ids.push(did);
+            }
+        }
         let mut answered_once = false;
         let mut kept: Vec<(u16, Vec<u8>)> = Vec::new();
 
@@ -1316,25 +1328,33 @@ impl DiagnosticService {
             if placeholder {
                 module.name = name.clone();
             }
-        } else if placeholder && self.is_ford() {
-            // No system name, which is every module on a Ford. Its part number
-            // (F113, else F111) says what it is when the base is one this
-            // build knows; otherwise it keeps its address.
-            let part = [0xF113u16, 0xF111].iter().find_map(|did| {
+        } else if let (true, Some(table)) = (placeholder, maker_table) {
+            // No system name, which is every module on a Ford and a Honda. Its
+            // part number (F113 then F111 on a Ford, F181 on a Honda) says what
+            // it is when the base is one this build knows; otherwise it keeps
+            // its address.
+            let part = table.identifiers().iter().find_map(|did| {
                 kept.iter()
                     .find(|(d, _)| d == did)
                     .and_then(|(_, b)| aim_protocols::identification_text(b))
+                    .map(|text| (*did, text))
             });
-            if let Some(part) = part {
-                if let Some(kind) = self.decoders.module_names.name_for_part(&part) {
+            if let Some((did, part)) = part {
+                if let Some(kind) = table.name_for_part(&part) {
                     module.name = kind.to_string();
                     module.identity.system_name = Some(kind.to_string());
                     let module_key = module.module_key.clone();
                     self.learned(
                         &format!("module.{module_key}.identity"),
                         aim_session::FindingOutcome::Observed,
-                        format!("{module_key} reports Ford part number {part}: a {kind}."),
-                        "Read from identifier F113 or F111 and named by the part-number base                          in vehicle-profiles/ford/modules.yaml.",
+                        format!(
+                            "{module_key} reports {} part number {part}, which names it: {kind}.",
+                            table.maker()
+                        ),
+                        format!(
+                            "Read from identifier {did:04X} and named by the part-number base in {}.",
+                            table.path()
+                        ),
                     );
                     return;
                 }
@@ -1370,12 +1390,9 @@ impl DiagnosticService {
         }
     }
 
-    /// Whether the connected vehicle is a Ford, by its VIN or NHTSA's make.
-    fn is_ford(&self) -> bool {
-        self.knowledge_context()
-            .make
-            .as_deref()
-            .is_some_and(|m| aim_decoders::catalog::makes_match("Ford", m))
+    /// The connected vehicle's make, by its VIN or NHTSA's, when known.
+    fn vehicle_make(&self) -> Option<String> {
+        self.knowledge_context().make
     }
 
     /// Where to send this module something.
