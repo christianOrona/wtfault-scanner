@@ -45,6 +45,17 @@ in_front() {
   done
   echo "In front:"
   adb shell dumpsys activity activities | grep ResumedActivity
+  adb shell dumpsys power | grep -E 'mWakefulness=' || true
+  return 1
+}
+
+# Close the share sheet the way a person does, with Back.
+dismiss_share_sheet() {
+  for _ in 1 2 3; do
+    adb shell input keyevent KEYCODE_BACK
+    sleep 1
+    adb shell dumpsys activity activities | grep ResumedActivity | grep -q ChooserActivity || return 0
+  done
   return 1
 }
 
@@ -62,6 +73,11 @@ fi
 apk=$(ls app/build/outputs/apk/x86_64/debug/*.apk | head -1)
 echo "Installing $apk"
 adb install -r "$apk" > /dev/null || { fail "install"; exit 1; }
+# Screen on and unlocked for the rest: the screen test above let it sleep, and
+# a sleeping device drops key presses. An emulator is always "plugged in".
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell svc power stayon true
 adb logcat -c || true
 adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
 
@@ -113,7 +129,7 @@ if check_export "database export" "$reply"; then
   else
     fail "the share sheet did not come up for the database export"
   fi
-  adb shell input keyevent KEYCODE_BACK
+  dismiss_share_sheet || fail "Back did not close the share sheet"
   in_front "$pkg/.MainActivity" || fail "the app did not come back after the share sheet"
   curl -sf "$core/api/v1/health" > /dev/null || fail "the core stopped answering after the share sheet"
 fi
@@ -130,12 +146,13 @@ if check_export "CSV export" "$reply"; then
   else
     fail "the share sheet did not come up for the CSV export"
   fi
-  adb shell input keyevent KEYCODE_BACK
+  dismiss_share_sheet || fail "Back did not close the share sheet"
   in_front "$pkg/.MainActivity" || fail "the app did not come back after the share sheet"
 fi
 
 adb shell pidof "$pkg" > /dev/null || fail "the app is no longer running"
 
+adb shell svc power stayon false
 if [ "$failed" != 0 ]; then
   dump_log
   exit 1
