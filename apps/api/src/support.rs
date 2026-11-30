@@ -680,6 +680,25 @@ mod tests {
         assert_eq!(acceptable_endpoint("not a url"), None);
     }
 
+    /// A release built while the repository variable is unset compiles in an
+    /// empty address, and must come out with no Send button rather than a
+    /// broken one.
+    #[test]
+    fn an_empty_address_means_no_send() {
+        assert_eq!(acceptable_endpoint(""), None);
+        assert_eq!(acceptable_endpoint("   "), None);
+    }
+
+    /// A host may serve the endpoint under a path of its own; Send posts
+    /// below it.
+    #[test]
+    fn an_endpoint_may_live_under_a_path() {
+        assert_eq!(
+            acceptable_endpoint("https://example.org/wtfault/").as_deref(),
+            Some("https://example.org/wtfault")
+        );
+    }
+
     #[test]
     fn a_user_name_is_only_replaced_as_a_whole_path_component() {
         let out =

@@ -1,0 +1,14 @@
+# Only apps/report-endpoint/Dockerfile builds from here. Keep the context to
+# source: no build output, no Node, nothing measured on a vehicle.
+.git
+target
+**/target
+node_modules
+**/node_modules
+apps/desktop
+captures
+docs
+scripts
+*.sqlite
+*.sqlite-*
+*.db
