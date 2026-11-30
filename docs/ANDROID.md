@@ -154,6 +154,28 @@ whole core, the simulator included, on Android.
 Pass `-s emulator-5554` to every `adb` command: other Android devices on the
 network, such as a TV, can show up in `adb devices` too.
 
+### The emulator checks
+
+`scripts/android-device-tests.sh` checks what a drive needs from the phone,
+minus the adapter, on a running emulator (Linux, macOS or Git Bash). CI runs it
+in the `android-emulator` job on an x86_64 build:
+
+```bash
+cd apps/desktop && npx tauri android build --debug --apk --target x86_64 && cd ../..
+scripts/android-device-tests.sh
+```
+
+- The device tests in `gen/android/app/src/androidTest`: the share sheet can
+  hand over the export folder and nothing else (not the database), and
+  `KeepScreenOn` keeps the screen on past a 10 second timeout and lets it
+  sleep once cleared. The screen test uses an empty debug-only window, because
+  closing the main window ends Tauri's process and the test runner closes it
+  after every test.
+- The installed app, over adb: a database export and a CSV export through the
+  core are staged in the cache, the share sheet opens, and the app is still
+  running once Back closes it. Screenshots of the sheet go to
+  `gen/android/app/build/reports/share-sheet/`.
+
 ## Release signing
 
 Android refuses an update signed by a different key than the installed app. So
@@ -177,8 +199,10 @@ losing it means everyone has to uninstall and reinstall.
 |---|---|
 | `apps/desktop/src-tauri/gen/android/` | The Gradle project. Generated once by `tauri android init`, then edited and committed |
 | `…/java/com/wtfault/scanner/BluetoothClassicPlugin.kt` | The Bluetooth socket: list, open, write, read, close. Keeps the screen on while one is open |
+| `…/java/com/wtfault/scanner/KeepScreenOn.kt` | The window flag that stops the screen locking |
 | `apps/desktop/src-tauri/src/android.rs` | The core's `Transport` over that plugin, and the link provider |
-| `…/java/com/wtfault/scanner/SharePlugin.kt` | Opens the share sheet for one file in the app's cache |
+| `…/java/com/wtfault/scanner/SharePlugin.kt` | Opens the share sheet for one file in the app's export folder |
+| `…/res/xml/file_paths.xml` | The one folder another app may be granted a read of: `cache/exports` |
 | `apps/desktop/src-tauri/src/android_share.rs` | The core's file handoff over that plugin |
 | `apps/api/src/handoff.rs` | The seam: how a shell with no Downloads folder hands a file over |
 | `core/transport/src/platform.rs` | The seam: how a shell offers links the OS does not expose as ports |
