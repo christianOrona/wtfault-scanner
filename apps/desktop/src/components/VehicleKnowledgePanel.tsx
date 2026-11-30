@@ -132,12 +132,33 @@ export function VehicleKnowledgePanel() {
       {sharing && (
         <div style={{ marginTop: 10 }}>
           <p className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
-            What was measured here, for the next owner of the same model. The
-            vehicle is named by make, model and year; its VIN is not included
+            What was measured here and is not already published, for the next
+            owner of the same model. The vehicle is named by make, model and
+            year; its VIN is not included
             {sharing.withheld.length > 0 ? ` (taken out: ${sharing.withheld.join("; ")})` : ""}.
           </p>
+          {/* What was dropped, and why, so nothing disappears unexplained. */}
+          {(sharing.already_published?.length ?? 0) > 0 && (
+            <details className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
+              <summary>
+                {sharing.already_published!.length} left out: already published for this model
+              </summary>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                {sharing.already_published!.map((p) => (
+                  <li key={p.subject}>
+                    {p.claim} <span className="faint">(in {p.source})</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {sharing.findings === 0 && (
+            <p className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
+              Nothing new to share: everything measured here is already published.
+            </p>
+          )}
           <div className="row" style={{ gap: 8 }}>
-            {sharing.send_to && (
+            {sharing.send_to && sharing.findings > 0 && (
               <button className="primary" onClick={() => void sendShare()} disabled={shareSending}>
                 {shareSending ? "Sending…" : `Send to ${new URL(sharing.send_to).host}`}
               </button>

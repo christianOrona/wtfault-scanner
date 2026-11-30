@@ -768,3 +768,38 @@ async fn a_contribution_names_the_vehicle_without_its_vin() {
     assert!(text.contains("[ruled out]") && text.contains("[observed]"), "{text}");
     assert!(text.find("[ruled out]") < text.find("[observed]"), "ruled out leads: {text}");
 }
+
+/// What a public source already has is left out of the contribution and
+/// listed instead; what contradicts one is offered and says so (#51).
+#[tokio::test]
+async fn a_contribution_leaves_out_what_is_already_published() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    ok(&h.post("/adapter/connect", json!({})).await, "connect");
+    ok(&h.post("/vehicles/identify", json!({})).await, "identify");
+
+    // The virtual vehicle's own setting ships verified for its VIN, so a
+    // finding that it holds is already published.
+    for (subject, outcome) in [
+        ("feature.reference_body_setting", "established"),
+        ("feature.reference_body_setting.on_this_trim", "ruled_out"),
+    ] {
+        let r = h
+            .post(
+                "/vehicles/knowledge",
+                json!({ "subject": subject, "outcome": outcome, "claim": format!("claim {subject}"),
+                        "evidence": "checked by hand" }),
+            )
+            .await;
+        assert_eq!(r["recorded"], true, "{r}");
+    }
+
+    let c = h.get("/vehicles/contribution").await;
+    let text = c["text"].as_str().unwrap();
+    let left_out = c["already_published"].as_array().unwrap();
+    assert_eq!(left_out.len(), 1, "{c}");
+    assert_eq!(left_out[0]["subject"], "feature.reference_body_setting");
+    assert!(!text.contains("claim feature.reference_body_setting\n"), "{text}");
+    assert!(text.contains("1 more left out: already published"), "{text}");
+    assert!(text.contains("claim feature.reference_body_setting.on_this_trim"), "{text}");
+    assert!(text.contains("note: contradicts the feature catalogue"), "{text}");
+}

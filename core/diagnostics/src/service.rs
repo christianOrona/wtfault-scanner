@@ -3054,6 +3054,23 @@ impl DiagnosticService {
                     "authority": k.authority.as_str(),
                     "authority_explanation": k.authority.explain(),
                     "measured_on_this_vehicle": k.authority.is_about_this_vehicle(),
+                    // What FORScan community notes the owner keeps say about
+                    // the same setting. Shown beside the definition and never
+                    // merged into it: a note is a claim, read-only, and not
+                    // ours to pass on (#51).
+                    "community_notes": self
+                        .decoders
+                        .forscan
+                        .about(f, &context)
+                        .into_iter()
+                        .map(|(n, authority)| serde_json::json!({
+                            "name": n.definition.name,
+                            "technical": n.definition.technical,
+                            "source": n.definition.source,
+                            "authority": authority.as_str(),
+                            "licence": aim_decoders::forscan::FORSCAN.licence.as_str(),
+                        }))
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
