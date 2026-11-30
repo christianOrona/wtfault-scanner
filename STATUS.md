@@ -379,7 +379,8 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - #64 the Android build against the paired adapter, then the screen staying
   on and a database export through the share sheet. A recorded drive waits on
   all three.
-- #65 one inspection on a real OpenRouter key.
+- #65 one inspection on a real OpenRouter key. Everything else, rotation
+  and the daily cap included, is tested against a fake OpenRouter.
 - #50 host the report endpoint, then build a release with `AIM_REPORT_ENDPOINT`.
 - #62 SignPath approval, then #48's unattended install.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car
