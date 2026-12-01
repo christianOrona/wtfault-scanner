@@ -862,6 +862,238 @@ pids:
         unit: "lambda"
         range: { min: 0, max: 2 }
 
+  # The other six wide-range sensors, in 24 and 28's layout. No vehicle seen so
+  # far lists them; they are here so the first one that does is read.
+  - pid: 0x25
+    signal_id: o2_wide_s2_voltage
+    name: "Wide-range oxygen sensor 2 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s2_lambda
+        name: "Wide-range oxygen sensor 2 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x26
+    signal_id: o2_wide_s3_voltage
+    name: "Wide-range oxygen sensor 3 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s3_lambda
+        name: "Wide-range oxygen sensor 3 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x27
+    signal_id: o2_wide_s4_voltage
+    name: "Wide-range oxygen sensor 4 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s4_lambda
+        name: "Wide-range oxygen sensor 4 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x29
+    signal_id: o2_wide_s6_voltage
+    name: "Wide-range oxygen sensor 6 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s6_lambda
+        name: "Wide-range oxygen sensor 6 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x2A
+    signal_id: o2_wide_s7_voltage
+    name: "Wide-range oxygen sensor 7 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s7_lambda
+        name: "Wide-range oxygen sensor 7 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x2B
+    signal_id: o2_wide_s8_voltage
+    name: "Wide-range oxygen sensor 8 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s8_lambda
+        name: "Wide-range oxygen sensor 8 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  # The same eight sensors read the other way: bytes A-B are lambda as in
+  # 24-2B, and C-D the pumping current the sensor draws, centred on 0x8000:
+  # (256C+D)/256 - 128 mA, as python-OBD and the public PID table have it.
+  # An engine lists one family or the other for a given sensor. The lambda
+  # here carries its own id so the two families never collide.
+
+  - pid: 0x34
+    signal_id: o2_wide_s1_current
+    name: "Wide-range oxygen sensor 1 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s1_lambda_pid34
+        name: "Wide-range oxygen sensor 1 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x35
+    signal_id: o2_wide_s2_current
+    name: "Wide-range oxygen sensor 2 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s2_lambda_pid35
+        name: "Wide-range oxygen sensor 2 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x36
+    signal_id: o2_wide_s3_current
+    name: "Wide-range oxygen sensor 3 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s3_lambda_pid36
+        name: "Wide-range oxygen sensor 3 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x37
+    signal_id: o2_wide_s4_current
+    name: "Wide-range oxygen sensor 4 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s4_lambda_pid37
+        name: "Wide-range oxygen sensor 4 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x38
+    signal_id: o2_wide_s5_current
+    name: "Wide-range oxygen sensor 5 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s5_lambda_pid38
+        name: "Wide-range oxygen sensor 5 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x39
+    signal_id: o2_wide_s6_current
+    name: "Wide-range oxygen sensor 6 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s6_lambda_pid39
+        name: "Wide-range oxygen sensor 6 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x3A
+    signal_id: o2_wide_s7_current
+    name: "Wide-range oxygen sensor 7 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s7_lambda_pid3a
+        name: "Wide-range oxygen sensor 7 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x3B
+    signal_id: o2_wide_s8_current
+    name: "Wide-range oxygen sensor 8 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s8_lambda_pid3b
+        name: "Wide-range oxygen sensor 8 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
   # Fuel tank vapour pressure: a signed sixteen-bit count of quarter pascals,
   # so the formula takes 65536 off when the top bit of A is set. Two sources.
   - pid: 0x32

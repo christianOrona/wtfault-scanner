@@ -7,6 +7,11 @@ with the caveat that everything below 1.0 is allowed to move.
 
 ### Added
 
+- **Every wide-range oxygen sensor the standard defines.** Sensors 1 to 8 are
+  read as voltage and air-fuel ratio (PIDs 24 to 2B) or as current and air-fuel
+  ratio (PIDs 34 to 3B), whichever the engine lists. Only 24 and 28 were read
+  before. None has been read on a vehicle yet, and each says so.
+
 - **Your FORScan notes, beside the setting they describe.** As-built notes you
   have read in the FORScan community can go in `catalog/forscan/` in the
   profiles folder. Each setting's details then show what your notes say about

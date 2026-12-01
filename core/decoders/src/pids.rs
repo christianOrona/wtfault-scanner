@@ -882,6 +882,36 @@ pids:
             ]
         );
 
+        // The other six voltage-type sensors share 24's layout and numbering.
+        for (pid, n) in [(0x25, 2), (0x26, 3), (0x27, 4), (0x29, 6), (0x2A, 7), (0x2B, 8)] {
+            assert_eq!(
+                read(pid, &[0x80, 0x00, 0xFF, 0xFF]),
+                [
+                    (format!("o2_wide_s{n}_voltage"), Value::Number(8.0)),
+                    (format!("o2_wide_s{n}_lambda"), Value::Number(1.0)),
+                ],
+                "{pid:02X}"
+            );
+        }
+
+        // The current-type sensors: 0x8000 on C-D is no current, each count
+        // either side 1/256 mA. Lambda is the same as in 24-2B.
+        for n in 1..=8u8 {
+            let pid = 0x33 + n;
+            assert_eq!(
+                read(pid, &[0x80, 0x00, 0x80, 0x00]),
+                [
+                    (format!("o2_wide_s{n}_current"), Value::Number(0.0)),
+                    (format!("o2_wide_s{n}_lambda_pid{pid:02x}"), Value::Number(1.0)),
+                ],
+                "{pid:02X}"
+            );
+        }
+        assert_eq!(one(0x34, &[0x80, 0x00, 0x81, 0x00]), 1.0);
+        assert_eq!(one(0x34, &[0x80, 0x00, 0x7F, 0x80]), -0.5);
+        assert_eq!(one(0x34, &[0x80, 0x00, 0x00, 0x00]), -128.0);
+        assert_eq!(one(0x3B, &[0x80, 0x00, 0xFF, 0xFF]), 127.996094);
+
         // Signed: the top bit of A takes it below zero.
         assert_eq!(one(0x32, &[0x00, 0x04]), 1.0);
         assert_eq!(one(0x32, &[0xFF, 0xFC]), -1.0);
@@ -906,7 +936,8 @@ pids:
             [("supported_pids_a1_c0".to_string(), Value::Text("A6".into()))]
         );
 
-        for pid in [0x24, 0x28, 0x32, 0x55, 0x56, 0x57, 0x58, 0x8E] {
+        let wide = (0x24..=0x2B).chain(0x34..=0x3B);
+        for pid in wide.chain([0x32, 0x55, 0x56, 0x57, 0x58, 0x8E]) {
             assert_eq!(
                 r.get(1, pid).unwrap().def.verification,
                 VerificationStatus::Unverified,
