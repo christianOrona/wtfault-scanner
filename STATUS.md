@@ -378,10 +378,6 @@ removed, not yet against the 2012 truck.
 ## Pending, as of 2026-10-04
 
 Desk work that is ready to pick up:
-- Wideband oxygen sensors: 24 and 28 are decoded, voltage and lambda, because
-  the Odyssey lists them. The rest of 24-2B are the same layout, and 34-3B
-  (current, `(256C+D)/256 - 128` mA, checked against python-OBD) are not
-  written. A numeric PID can now give a second value.
 - PID 13 (which O2 sensors are present): the two sources disagree on which
   nibble is bank 1. Needs a third source before it is decoded.
 - PID 41 (monitors this drive cycle) has PID 01's layout and no decoder.

@@ -277,6 +277,90 @@ signals:
   - id: o2_wide_s5_lambda
     easy: "How close the fuel mixture is to ideal at a second oxygen sensor, usually on the engine's other row of cylinders. 1.0 is exactly right, above 1 is lean, below 1 is rich. The two rows should read about the same."
     technical: "Service 01 PID 28, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 5. A sustained difference between banks points at one bank rather than at fuelling as a whole."
+  - id: o2_wide_s2_voltage
+    easy: "The voltage from wide-range oxygen sensor 2 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 25, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 2; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s2_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 2. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 25, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 2."
+  - id: o2_wide_s3_voltage
+    easy: "The voltage from wide-range oxygen sensor 3 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 26, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 3; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s3_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 3. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 26, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 3."
+  - id: o2_wide_s4_voltage
+    easy: "The voltage from wide-range oxygen sensor 4 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 27, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 4; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s4_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 4. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 27, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 4."
+  - id: o2_wide_s6_voltage
+    easy: "The voltage from wide-range oxygen sensor 6 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 29, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 6; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s6_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 6. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 29, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 6."
+  - id: o2_wide_s7_voltage
+    easy: "The voltage from wide-range oxygen sensor 7 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 2A, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 7; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s7_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 7. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 2A, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 7."
+  - id: o2_wide_s8_voltage
+    easy: "The voltage from wide-range oxygen sensor 8 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 2B, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 8; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s8_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 8. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 2B, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 8."
+  - id: o2_wide_s1_current
+    easy: "The current wide-range oxygen sensor 1 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 34, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 1; positive is lean, negative rich."
+  - id: o2_wide_s1_lambda_pid34
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 1. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 34, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 1, sent alongside its current rather than its voltage."
+  - id: o2_wide_s2_current
+    easy: "The current wide-range oxygen sensor 2 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 35, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 2; positive is lean, negative rich."
+  - id: o2_wide_s2_lambda_pid35
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 2. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 35, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 2, sent alongside its current rather than its voltage."
+  - id: o2_wide_s3_current
+    easy: "The current wide-range oxygen sensor 3 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 36, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 3; positive is lean, negative rich."
+  - id: o2_wide_s3_lambda_pid36
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 3. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 36, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 3, sent alongside its current rather than its voltage."
+  - id: o2_wide_s4_current
+    easy: "The current wide-range oxygen sensor 4 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 37, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 4; positive is lean, negative rich."
+  - id: o2_wide_s4_lambda_pid37
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 4. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 37, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 4, sent alongside its current rather than its voltage."
+  - id: o2_wide_s5_current
+    easy: "The current wide-range oxygen sensor 5 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 38, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 5; positive is lean, negative rich."
+  - id: o2_wide_s5_lambda_pid38
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 5. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 38, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 5, sent alongside its current rather than its voltage."
+  - id: o2_wide_s6_current
+    easy: "The current wide-range oxygen sensor 6 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 39, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 6; positive is lean, negative rich."
+  - id: o2_wide_s6_lambda_pid39
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 6. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 39, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 6, sent alongside its current rather than its voltage."
+  - id: o2_wide_s7_current
+    easy: "The current wide-range oxygen sensor 7 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 3A, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 7; positive is lean, negative rich."
+  - id: o2_wide_s7_lambda_pid3a
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 7. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 3A, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 7, sent alongside its current rather than its voltage."
+  - id: o2_wide_s8_current
+    easy: "The current wide-range oxygen sensor 8 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 3B, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 8; positive is lean, negative rich."
+  - id: o2_wide_s8_lambda_pid3b
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 8. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 3B, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 8, sent alongside its current rather than its voltage."
   - id: evap_vapor_pressure
     easy: "The pressure of the fuel fumes in the tank, compared with the air outside. It sits near zero and drifts a little either way as the tank warms and cools. The car uses it to check the tank is sealed, which is the test a loose fuel cap fails."
     technical: "Service 01 PID 32. EVAP system vapour pressure, signed 16-bit, 0.25 Pa per count, gauge. The leak monitor's verdict is in service 06; this is the sensor it uses."
