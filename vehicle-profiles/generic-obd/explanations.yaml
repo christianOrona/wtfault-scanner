@@ -53,6 +53,9 @@ signals:
   - id: monitor_status
     easy: "Whether the car has finished checking itself. A car runs its own tests while you drive, and this says which have finished and whether the warning light is on. If they have not finished, the car has not been driven much since someone reset it."
     technical: "Service 01 PID 01. MIL state, stored DTC count, and supported/incomplete flags for each continuous and non-continuous readiness monitor. Byte B bit 3 selects the compression-ignition monitor set."
+  - id: monitor_status_this_cycle
+    easy: "Which of the car's self-checks have finished on this drive. The other readiness reading counts since the codes were last cleared; this one starts again each time the engine starts, so a check can be done for today while still showing unfinished overall."
+    technical: "Service 01 PID 41. PID 01's layout for the current drive cycle: enabled and incomplete flags for each continuous and non-continuous monitor. Byte A is not read; the MIL, the DTC count and the compression-ignition flag come from PID 01."
   - id: dtc_count
     easy: "How many fault codes the car has stored. Zero is what you want. Each code is the note the car wrote to itself when something went wrong."
     technical: "Emissions-related stored DTC count from PID 01. Excludes pending and permanent codes, which come from services 07 and 0A."

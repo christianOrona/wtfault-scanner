@@ -509,6 +509,43 @@ pids:
     bytes: 4
     verification: verified
 
+  - pid: 0x41
+    signal_id: monitor_status_this_cycle
+    name: "Monitor status this drive cycle"
+    kind: bitfield
+    bytes: 4
+    verification: unverified
+    # PID 01's layout, for the current drive cycle rather than since the codes
+    # were cleared (SAE J1979; python-OBD decodes it with PID 01's decoder).
+    # A monitor PID 01 calls incomplete may still have run and passed today,
+    # which is what this says. Byte A is unused here: the warning lamp and the
+    # code count belong to PID 01, and so does the engine type that decides
+    # whether bytes C and D carry the spark or the diesel set, so neither is
+    # read from this reply. "Enabled" means the monitor may run this cycle.
+    flags:
+      - { id: misfire_enabled, label: "Misfire monitoring enabled this cycle", byte: 1, bit: 0 }
+      - { id: fuel_enabled, label: "Fuel system monitoring enabled this cycle", byte: 1, bit: 1 }
+      - { id: component_enabled, label: "Comprehensive component monitoring enabled this cycle", byte: 1, bit: 2 }
+      - { id: misfire_incomplete, label: "Misfire monitoring incomplete this cycle", byte: 1, bit: 4 }
+      - { id: fuel_incomplete, label: "Fuel system monitoring incomplete this cycle", byte: 1, bit: 5 }
+      - { id: component_incomplete, label: "Comprehensive component monitoring incomplete this cycle", byte: 1, bit: 6 }
+      - { id: catalyst_enabled, label: "Catalyst monitoring enabled this cycle", byte: 2, bit: 0 }
+      - { id: heated_catalyst_enabled, label: "Heated catalyst monitoring enabled this cycle", byte: 2, bit: 1 }
+      - { id: evap_enabled, label: "Evaporative system monitoring enabled this cycle", byte: 2, bit: 2 }
+      - { id: secondary_air_enabled, label: "Secondary air system monitoring enabled this cycle", byte: 2, bit: 3 }
+      - { id: ac_refrigerant_enabled, label: "A/C refrigerant monitoring enabled this cycle", byte: 2, bit: 4 }
+      - { id: o2_sensor_enabled, label: "Oxygen sensor monitoring enabled this cycle", byte: 2, bit: 5 }
+      - { id: o2_heater_enabled, label: "Oxygen sensor heater monitoring enabled this cycle", byte: 2, bit: 6 }
+      - { id: egr_enabled, label: "EGR system monitoring enabled this cycle", byte: 2, bit: 7 }
+      - { id: catalyst_incomplete, label: "Catalyst monitoring incomplete this cycle", byte: 3, bit: 0 }
+      - { id: heated_catalyst_incomplete, label: "Heated catalyst monitoring incomplete this cycle", byte: 3, bit: 1 }
+      - { id: evap_incomplete, label: "Evaporative system monitoring incomplete this cycle", byte: 3, bit: 2 }
+      - { id: secondary_air_incomplete, label: "Secondary air system monitoring incomplete this cycle", byte: 3, bit: 3 }
+      - { id: ac_refrigerant_incomplete, label: "A/C refrigerant monitoring incomplete this cycle", byte: 3, bit: 4 }
+      - { id: o2_sensor_incomplete, label: "Oxygen sensor monitoring incomplete this cycle", byte: 3, bit: 5 }
+      - { id: o2_heater_incomplete, label: "Oxygen sensor heater monitoring incomplete this cycle", byte: 3, bit: 6 }
+      - { id: egr_incomplete, label: "EGR system monitoring incomplete this cycle", byte: 3, bit: 7 }
+
   - pid: 0x42
     signal_id: control_module_voltage
     name: "Control module power supply voltage"

@@ -12,6 +12,10 @@ with the caveat that everything below 1.0 is allowed to move.
   profiles folder. Each setting's details then show what your notes say about
   it, labelled as a community claim. They stay on your computer: they never
   ship with the app and nothing you share carries them.
+- **Which self-checks finished on this drive.** PID 41 is read: the same
+  monitors as the readiness reading, for the current drive cycle rather than
+  since the codes were cleared. The 2023 Odyssey lists it; not yet read on a
+  vehicle.
 
 ### Changed
 
