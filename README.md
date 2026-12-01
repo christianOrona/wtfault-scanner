@@ -235,8 +235,8 @@ the setting change.
 the `-setup.exe` for most people, the `.msi` for managed installs. They are
 built by [the release workflow](.github/workflows/release.yml) from a tagged
 commit, and each release lists SHA-256 checksums. They are **not code signed
-yet**, so Windows SmartScreen warns before the installer runs. Signing has been
-applied for through SignPath Foundation ([policy](docs/CODE_SIGNING.md)).
+yet**, so Windows SmartScreen warns before the installer runs. How releases
+will be signed is not decided yet ([policy](docs/CODE_SIGNING.md)).
 
 **2. Connect.** Plug an adapter into the car, or pick the virtual vehicle.
 

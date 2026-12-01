@@ -151,7 +151,8 @@ needs touching while the vehicle moves.
      Anything else (a 401, "no free model answered", a broken reply) is worth
      a copy of the message and the time, since OpenRouter may have changed.
   7. Android: steps 2 to 5 again in the emulator or on the phone.
-- **SignPath (#62)** is waiting on their approval.
+- **Signing** is not decided: the SignPath Foundation route did not go ahead
+  (#62, closed). #48's unattended install waits on whichever is chosen.
 - **The report endpoint (#50)** is built (`apps/report-endpoint`, see
   `docs/REPORTS.md`) and needs somewhere to run. A release then needs
   `AIM_REPORT_ENDPOINT` set to its address.
