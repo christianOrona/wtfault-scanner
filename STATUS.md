@@ -355,6 +355,21 @@ removed, not yet against the 2012 truck.
   K-line and reported the silence as the vehicle's. The frame format now
   follows the ELM327's documented output; no pre-CAN vehicle has been
   connected.
+- **The agents already on the computer, and a Mechanic council** (0.7.2).
+  *Ask* can run on Claude Code, Codex or Gemini CLI under the owner's own
+  sign-in, with each agent's own tools off, so every read of the vehicle
+  still goes through the same tool registry and safety gate as any other
+  model. A council of two to five models gives its view of the same readings
+  and the answer shown is the merged one, with each member's opinion folded
+  under it. The VIN is held back unless every member may have it. Ask only:
+  inspection reports still use one model. Tested against the simulator and
+  scripted models; a real signed-in Claude Code answered in the expected
+  shape, Codex and Gemini have not answered a real turn, and the Windows
+  discovery paths are unit-tested only (`docs/MECHANIC-COUNCIL.md`).
+- **Free models through OpenRouter.** A key with no credit uses free models,
+  picks the next when one fails or is withdrawn, and stops at the daily
+  allowance with the reset time. Tested against a fake OpenRouter; one real
+  inspection on a real key is still to do (#65).
 - **Updates are checked before they are kept.** A downloaded installer must
   match the SHA-256 its release states, in `SHA256SUMS.txt` and in GitHub's
   record of the file. That catches a damaged or swapped download; it does not
@@ -384,7 +399,8 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - #50 host the report endpoint (container image and compose file ready in
   `apps/report-endpoint/`), then set the `AIM_REPORT_ENDPOINT` repository
   variable and build a release.
-- #62 SignPath approval, then #48's unattended install.
+- A way to sign releases, then #48's unattended install. The SignPath
+  Foundation route did not go ahead (#62 is closed), and none is chosen yet.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car
   is its real test.
 
