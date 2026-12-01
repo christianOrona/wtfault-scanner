@@ -74,7 +74,8 @@ results were read from the engine. What it showed that the truck could not:
   oxygen sensor voltage and lambda (24, 28), fuel tank vapour pressure (32),
   secondary oxygen sensor trims (55-58), engine friction (8E) and the two PID
   lists above 80. Its first session asked for none of them, so nothing recorded
-  checks them. Six have no decoder: 13, 41, 6C, 9D, 9E and 9F.
+  checks them. Five have no decoder: 13, 6C, 9D, 9E and 9F. PID 41 has been
+  decoded since, and has not been read either.
 - **Every module refused every standard identification identifier**
   (`7F 22 31` to F187, F188, F18A, F191, F195, F197 and Ford's two), so 11 of
   13 are still listed by address. The engine and transmission name themselves
@@ -380,7 +381,6 @@ removed, not yet against the 2012 truck.
 Desk work that is ready to pick up:
 - PID 13 (which O2 sensors are present): the two sources disagree on which
   nibble is bank 1. Needs a third source before it is decoded.
-- PID 41 (monitors this drive cycle) has PID 01's layout and no decoder.
 
 Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - #54 cold-start baseline on the F-250 (`dev-core.ps1 -Db` is ready).
