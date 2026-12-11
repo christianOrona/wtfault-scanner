@@ -1,0 +1,35 @@
+# Serve the report endpoint publicly through Cloudflare Tunnel, on top of
+# compose.yml. No port is opened on the router or the host: cloudflared dials
+# out to Cloudflare and carries requests back to the endpoint, and Cloudflare
+# supplies the HTTPS certificate.
+#
+#   TUNNEL_TOKEN=... docker compose \
+#     -f apps/report-endpoint/compose.yml \
+#     -f apps/report-endpoint/compose.tunnel.yml up -d --build
+#
+# The token comes from creating a tunnel in the Cloudflare dashboard, with a
+# public hostname (say reports.example.org) whose service is
+# http://report-endpoint:8790. Keep it in an .env file next to these files or
+# in the shell, never in the repository. See docs/REPORTS.md.
+
+services:
+  report-endpoint:
+    # Only the tunnel reaches it.
+    ports: !reset []
+    # Every request arrives from cloudflared, so the sender's address comes
+    # from the header Cloudflare sets. Safe only because nothing else can
+    # reach the endpoint.
+    command:
+      ["--dir", "/data", "--bind", "0.0.0.0", "--port", "8790",
+       "--client-ip-header", "CF-Connecting-IP"]
+
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN to the tunnel's token}
+    depends_on: [report-endpoint]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

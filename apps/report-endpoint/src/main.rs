@@ -3,7 +3,8 @@
 //!     aim-report-endpoint --dir /var/lib/wtfault-reports --port 8790
 //!
 //! Put it behind a TLS-terminating proxy; pass `--trust-forwarded-for` only
-//! then. See `docs/REPORTS.md`.
+//! then, or `--client-ip-header CF-Connecting-IP` behind Cloudflare Tunnel.
+//! See `docs/REPORTS.md`.
 
 use aim_report_endpoint::{router, Config};
 use clap::Parser;
@@ -35,6 +36,10 @@ struct Args {
     /// Take the client address from X-Forwarded-For (only behind a proxy).
     #[arg(long)]
     trust_forwarded_for: bool,
+    /// Take the client address from this header (only behind a tunnel that
+    /// sets it, such as CF-Connecting-IP for Cloudflare Tunnel).
+    #[arg(long, value_name = "HEADER")]
+    client_ip_header: Option<String>,
 }
 
 #[tokio::main]
@@ -54,6 +59,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         window: Duration::from_secs(3600),
         per_day: args.per_day,
         trust_forwarded_for: args.trust_forwarded_for,
+        client_ip_header: args.client_ip_header,
     };
     let addr = SocketAddr::new(args.bind, args.port);
     let listener = tokio::net::TcpListener::bind(addr).await?;

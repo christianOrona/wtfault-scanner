@@ -64,6 +64,13 @@ pub struct Config {
     /// Take the client address from `X-Forwarded-For`. Only behind a proxy
     /// that sets it; anywhere else a client could name any address it liked.
     pub trust_forwarded_for: bool,
+    /// Take the client address from this header instead, when a tunnel in
+    /// front sets it to the one address it saw (Cloudflare Tunnel sets
+    /// `CF-Connecting-IP`). Behind a tunnel every request reaches here from
+    /// the tunnel's own connector, so without it every sender shares one
+    /// limit. Only when nothing but that tunnel can reach the endpoint;
+    /// anywhere else a client could name any address it liked.
+    pub client_ip_header: Option<String>,
 }
 
 /// One report, as the app posts it.
@@ -148,11 +155,21 @@ fn label_ok(s: &str) -> bool {
 
 /// Who sent this, for the rate limit.
 ///
+/// Behind a tunnel that names the sender in a header of its own, that header.
 /// Behind a proxy, the last `X-Forwarded-For` entry: the one the proxy itself
 /// appended. Every entry before it came from the client, which can write any
 /// address it likes there and so dodge the limit with each request.
-fn client_address(headers: &HeaderMap, peer: SocketAddr, trust_forwarded_for: bool) -> IpAddr {
-    if trust_forwarded_for {
+fn client_address(headers: &HeaderMap, peer: SocketAddr, config: &Config) -> IpAddr {
+    if let Some(name) = &config.client_ip_header {
+        let named = headers
+            .get(name.as_str())
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse().ok());
+        if let Some(ip) = named {
+            return ip;
+        }
+    }
+    if config.trust_forwarded_for {
         let forwarded = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
@@ -204,7 +221,7 @@ async fn receive(
         );
     }
 
-    let address = client_address(&headers, peer, state.config.trust_forwarded_for);
+    let address = client_address(&headers, peer, &state.config);
     let now = Instant::now();
     let today = unix_now().as_secs() / 86_400;
     let sequence = {
