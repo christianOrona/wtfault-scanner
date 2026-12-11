@@ -12,3 +12,5 @@ scripts
 *.sqlite
 *.sqlite-*
 *.db
+# The tunnel token sits beside the compose files; it must never enter an image.
+**/.env

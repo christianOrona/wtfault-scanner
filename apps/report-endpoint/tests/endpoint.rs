@@ -16,6 +16,7 @@ fn config(dir: &Path, per_address: u32, per_day: u32, trust: bool) -> Config {
         window: Duration::from_secs(3600),
         per_day,
         trust_forwarded_for: trust,
+        client_ip_header: None,
     }
 }
 
@@ -142,6 +143,39 @@ async fn a_forwarded_address_counts_only_behind_a_proxy() {
         post(&spoofed, report("2"), Some("2.2.2.2, 198.51.100.9")).await.0,
         StatusCode::TOO_MANY_REQUESTS
     );
+}
+
+/// Behind a tunnel every request comes from the tunnel's connector; the
+/// header it names the sender in is what counts, and only when configured.
+#[tokio::test]
+async fn a_tunnel_header_counts_only_when_named() {
+    async fn post_as(app: &axum::Router, text: &str, sender: &str) -> StatusCode {
+        let request = Request::post("/v1/reports")
+            .header("content-type", "application/json")
+            .header("cf-connecting-ip", sender)
+            .body(Body::from(report(text)))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+    let dir = tempfile::tempdir().unwrap();
+
+    let ignored = app(config(dir.path(), 1, 100, false), "172.18.0.5:5000");
+    assert_eq!(post_as(&ignored, "1", "198.51.100.1").await, StatusCode::CREATED);
+    assert_eq!(
+        post_as(&ignored, "2", "198.51.100.2").await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the header is ignored unless named"
+    );
+
+    let mut tunnelled = config(dir.path(), 1, 100, false);
+    tunnelled.client_ip_header = Some(String::from("CF-Connecting-IP"));
+    let tunnelled = app(tunnelled, "172.18.0.5:5000");
+    assert_eq!(post_as(&tunnelled, "1", "198.51.100.1").await, StatusCode::CREATED);
+    assert_eq!(post_as(&tunnelled, "2", "198.51.100.2").await, StatusCode::CREATED);
+    assert_eq!(post_as(&tunnelled, "3", "198.51.100.1").await, StatusCode::TOO_MANY_REQUESTS);
+    // Something that is not an address falls back to the connector's.
+    assert_eq!(post_as(&tunnelled, "4", "not an address").await, StatusCode::CREATED);
+    assert_eq!(post_as(&tunnelled, "5", "also not").await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 /// Text under the limit is kept however much escaping it needs as JSON.

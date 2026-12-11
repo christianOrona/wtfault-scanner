@@ -392,9 +392,9 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
   and the screen flag themselves now run in an emulator in CI.
 - #65 one inspection on a real OpenRouter key. Everything else, rotation
   and the daily cap included, is tested against a fake OpenRouter.
-- #50 host the report endpoint (container image and compose file ready in
-  `apps/report-endpoint/`), then set the `AIM_REPORT_ENDPOINT` repository
-  variable and build a release.
+- #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
+  ready in `apps/report-endpoint/`), then set the `AIM_REPORT_ENDPOINT`
+  repository variable and build a release.
 - A way to sign releases, then #48's unattended install. The SignPath
   Foundation route did not go ahead (#62 is closed), and none is chosen yet.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car

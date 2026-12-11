@@ -1,0 +1,35 @@
+# Serve the report endpoint publicly behind an existing Traefik, on top of
+# compose.yml. Traefik terminates HTTPS; the endpoint is reachable only
+# through Traefik's Docker network.
+#
+#   REPORTS_HOST=reports.example.org docker compose \
+#     -f apps/report-endpoint/compose.yml \
+#     -f apps/report-endpoint/compose.traefik.yml up -d --build
+#
+# Needs, on the host: a DNS name pointing at it, port 443 forwarded to
+# Traefik, and a Traefik certificate resolver for Let's Encrypt. Names below
+# can be changed with TRAEFIK_NETWORK, TRAEFIK_ENTRYPOINT and
+# TRAEFIK_CERTRESOLVER. See docs/REPORTS.md.
+
+services:
+  report-endpoint:
+    # Only Traefik reaches it.
+    ports: !reset []
+    # Traefik appends the address it saw to X-Forwarded-For; the endpoint
+    # counts that one for the rate limit.
+    command:
+      ["--dir", "/data", "--bind", "0.0.0.0", "--port", "8790", "--trust-forwarded-for"]
+    networks: [traefik]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.routers.wtfault-reports.rule=Host(`${REPORTS_HOST:?set REPORTS_HOST to the public name}`)
+      - traefik.http.routers.wtfault-reports.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.wtfault-reports.tls=true
+      - traefik.http.routers.wtfault-reports.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      - traefik.http.services.wtfault-reports.loadbalancer.server.port=8790
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-traefik}
+    external: true

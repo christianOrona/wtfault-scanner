@@ -6,10 +6,9 @@
 #   docker compose -f apps/report-endpoint/compose.yml up --build
 #   $env:AIM_REPORT_ENDPOINT = "http://127.0.0.1:8790"   # then start the app
 #
-# To serve it publicly, put it behind a proxy that terminates TLS (Traefik,
-# Caddy, a tunnel), drop the `ports` mapping, and add --trust-forwarded-for so
-# the rate limit counts the real sender rather than the proxy. The commented
-# lines show the Traefik form. See docs/REPORTS.md.
+# To serve it publicly, add one of the override files beside this one:
+# compose.tunnel.yml (Cloudflare Tunnel, no open port) or compose.traefik.yml
+# (an existing Traefik with a forwarded port). See docs/REPORTS.md.
 
 services:
   report-endpoint:
@@ -20,7 +19,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8790:8790"
-    # command: ["--dir", "/data", "--bind", "0.0.0.0", "--port", "8790", "--trust-forwarded-for"]
     volumes:
       - reports:/data
     # Nothing it receives is run, and it writes only to /data; the container
@@ -28,12 +26,6 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # labels:
-    #   - traefik.enable=true
-    #   - traefik.http.routers.wtfault-reports.rule=Host(`reports.example.org`)
-    #   - traefik.http.routers.wtfault-reports.entrypoints=websecure
-    #   - traefik.http.routers.wtfault-reports.tls.certresolver=letsencrypt
-    #   - traefik.http.services.wtfault-reports.loadbalancer.server.port=8790
 
 volumes:
   reports:
