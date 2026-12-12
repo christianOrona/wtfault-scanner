@@ -1220,6 +1220,11 @@ export interface AsBuiltStatus {
   supported_on_this_make?: boolean;
   /** Why the import is not offered on this make, when it is not. */
   why_not_supported?: string | null;
+  /**
+   * Where the manufacturer publishes the file. Null when no public page is
+   * known (a Mazda); absent from an older server, which always meant Ford's.
+   */
+  download_page?: string | null;
 }
 
 /** The result of importing one. */

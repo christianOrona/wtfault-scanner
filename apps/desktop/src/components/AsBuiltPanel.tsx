@@ -51,6 +51,11 @@ export function AsBuiltPanel({ connected }: { connected: boolean }) {
 
   const data = status?.data;
   if (!connected || !data) return null;
+  // Ford's page unless the server says otherwise. Null means no public page is
+  // known for this make (a Mazda), and Ford's would only mislead.
+  const downloadPage = data.download_page === undefined ? MOTORCRAFT : data.download_page;
+  // On a Mazda the file is accepted but its block numbering is not confirmed.
+  const layoutNote = status?.warnings.find((w) => w.code === "as_built_layout_unmeasured");
 
   // No VIN, no file to look for. Say which of the two reasons it is — a
   // disagreement between two sources is a different problem from not having
@@ -64,8 +69,9 @@ export function AsBuiltPanel({ connected }: { connected: boolean }) {
     );
   }
 
-  // An as-built file is a Ford document and its blocks are numbered for Ford's
-  // layout, so on any other make there is nothing here to import. Say that,
+  // An as-built file is a Ford-format document (Ford's marques and Mazda) and
+  // its blocks are numbered for Ford's layout, so on any other make there is
+  // nothing here to import. Say that,
   // rather than offering a Ford download page and a file picker that would
   // refuse the file anyway (#60). An absent field means a server that does not
   // report this yet, which keeps the previous behaviour.
@@ -129,6 +135,13 @@ export function AsBuiltPanel({ connected }: { connected: boolean }) {
 
       <ErrorBanner error={error} />
 
+      {layoutNote && (
+        <div className="banner caution" style={{ marginTop: 10, marginBottom: 0 }}>
+          <span className="b-code">not yet checked</span>
+          <span>{layoutNote.message}</span>
+        </div>
+      )}
+
       {data.held ? (
         <>
           <div className="faint" style={{ marginTop: 8 }}>
@@ -163,9 +176,11 @@ export function AsBuiltPanel({ connected }: { connected: boolean }) {
             >
               {copied ? "Copied" : `Copy VIN ${data.vin}`}
             </button>
-            <a className="mini button" href={MOTORCRAFT} target="_blank" rel="noreferrer">
-              Open the download page
-            </a>
+            {downloadPage && (
+              <a className="mini button" href={downloadPage} target="_blank" rel="noreferrer">
+                Open the download page
+              </a>
+            )}
           </div>
         </>
       )}

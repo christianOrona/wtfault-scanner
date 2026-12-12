@@ -3658,9 +3658,19 @@ impl DiagnosticService {
 
 // ------------------------------------------------------------- as-built
 
-/// Ford issues these configuration documents only for its own marques.
-/// Treating another manufacturer's identifiers as Ford blocks would make
-/// live values unsafe to interpret or write.
+/// The makes whose as-built files come in Ford's format.
+///
+/// Ford's own marques, and Mazda. Measured 2026-12-11 on a 2016 Mazda3
+/// (BM): its as-built file is the same XML, with lines labelled like
+/// `726-01-01` and a checksum byte closing each line, and the modules it names
+/// (720, 726, 731, 737, 7B7) all answered on the bus and gave the same
+/// Ford-style part-number reads (F111, F113, F188). Treating any other
+/// manufacturer's identifiers as Ford blocks would make live values unsafe to
+/// interpret.
+///
+/// What is *not* measured on a Mazda is the block-to-identifier
+/// correspondence (block N ↔ `0xDE00 + (N - 1)`). See
+/// [`as_built_layout_measured`].
 ///
 /// The make reaching here is whatever decoding the VIN's world manufacturer
 /// identifier produced, and that is a description of the manufacturer rather
@@ -3670,9 +3680,43 @@ impl DiagnosticService {
 /// reads a Ford as somebody else's vehicle and refuses the very file that was
 /// issued for it.
 fn make_has_as_built(make: &str) -> bool {
+    ["Ford", "Lincoln", "Mercury", "Mazda"]
+        .iter()
+        .any(|marque| aim_decoders::catalog::makes_match(marque, make))
+}
+
+/// Whether block N ↔ `0xDE00 + (N - 1)` has been measured on this make.
+///
+/// Only on Ford's marques, where a block holding the VIN matched the live read
+/// of its identifier byte for byte. On a Mazda the file is accepted as a
+/// factory record, but anything that reads it through that correspondence is
+/// unconfirmed until a live comparison shows the blocks line up.
+fn as_built_layout_measured(make: &str) -> bool {
     ["Ford", "Lincoln", "Mercury"]
         .iter()
         .any(|marque| aim_decoders::catalog::makes_match(marque, make))
+}
+
+/// Said wherever a Mazda's file is held or imported.
+const AS_BUILT_LAYOUT_UNMEASURED: &str =
+    "On this make the file's format is confirmed but its block numbering has not been checked \
+     against the modules yet. Block N is read as data identifier 0xDE00 + (N - 1), which is \
+     measured on Ford only. Run \"compare to factory\" while connected: if the blocks match the \
+     live reads, the numbering holds on this car too; if every block differs, it does not, and \
+     the differences are not changes.";
+
+/// Where the manufacturer publishes the file, when that is known.
+///
+/// Ford's, for a Ford and for a vehicle whose make is not known yet (the
+/// behaviour before makes were told apart). None for a Mazda: this project
+/// does not know of a public download page for it, and will not invent one.
+fn as_built_download_page(make: Option<&str>) -> Option<&'static str> {
+    const MOTORCRAFT: &str = "https://www.motorcraftservice.com/AsBuilt";
+    match make {
+        None => Some(MOTORCRAFT),
+        Some(m) if as_built_layout_measured(m) => Some(MOTORCRAFT),
+        Some(_) => None,
+    }
 }
 
 /// What a silent second bus means on a make whose second network is not
@@ -3699,7 +3743,7 @@ fn second_bus_note_for_make(make: &str) -> Option<&'static str> {
 fn as_built_unsupported_reason(make: Option<&str>) -> Option<String> {
     match make {
             Some(make) if !make_has_as_built(make) => Some(format!(
-                "as-built files are issued by Ford, and this vehicle is a {make}. Importing one here is not supported: its blocks are numbered for Ford's layout (block N is data identifier 0xDE00 + (N - 1)), so on another make its values would be written against identifiers that mean something else."
+                "as-built files in this format are issued for Ford and Mazda vehicles, and this vehicle is a {make}. Importing one here is not supported: its blocks are numbered for Ford's layout (block N is data identifier 0xDE00 + (N - 1)), so on another make its values would be read against identifiers that mean something else."
             )),
             _ => None,
         }
@@ -3766,7 +3810,35 @@ impl DiagnosticService {
 
         let held = self.store.as_built(&vin).ok().flatten();
         let modules_awake = self.store.modules(&self.session.id).map(|m| m.len()).unwrap_or(0);
-        let unsupported_reason = as_built_unsupported_reason(identity.settled("make"));
+        let make = identity.settled("make");
+        let unsupported_reason = as_built_unsupported_reason(make);
+        let download_page = as_built_download_page(make);
+        let how_to_get_one = match download_page {
+            Some(_) => serde_json::json!([
+                "Ford publishes it per VIN on the Motorcraft service site. The account is \
+                 free; knowing the file exists is the hard part.",
+                format!("Search for this VIN: {vin}"),
+                "Download the .ab file and import it below. It stays on this machine.",
+            ]),
+            None => serde_json::json!([
+                "The manufacturer keeps one per VIN, in the same .ab format Ford uses.",
+                format!("It is filed under this VIN: {vin}"),
+                "If you have the .ab file, import it below. It stays on this machine.",
+            ]),
+        };
+        let mut warnings = Vec::new();
+        if held.is_none() {
+            warnings.push(Warning::info(
+                "as_built_not_imported",
+                format!(
+                    "No as-built file has been imported for {vin}. Without one, this app only \
+                     knows about the {modules_awake} module(s) currently answering on the bus."
+                ),
+            ));
+        }
+        if unsupported_reason.is_none() && make.is_some_and(|m| !as_built_layout_measured(m)) {
+            warnings.push(Warning::info("as_built_layout_unmeasured", AS_BUILT_LAYOUT_UNMEASURED));
+        }
 
         Payload {
             data: Some(serde_json::json!({
@@ -3777,34 +3849,20 @@ impl DiagnosticService {
                 "modules_awake_on_the_bus": modules_awake,
                 "supported_on_this_make": unsupported_reason.is_none(),
                 "why_not_supported": unsupported_reason.as_deref(),
+                "download_page": download_page,
                 "what_it_would_add":
                     "The manufacturer's record of how this exact vehicle was configured at the \
                      factory, for every module on it - including any asleep right now, and any \
                      on a bus this adapter cannot reach. It is also the only way to see what a \
                      setting was originally, which is what tells you whether something has been \
                      changed since.",
-                "how_to_get_one": [
-                    "Ford publishes it per VIN on the Motorcraft service site. The account is \
-                     free; knowing the file exists is the hard part.",
-                    format!("Search for this VIN: {vin}"),
-                    "Download the .ab file and import it below. It stays on this machine.",
-                ],
+                "how_to_get_one": how_to_get_one,
                 "what_it_is_not":
                     "A snapshot of how the vehicle left the factory, not how it is now. Anything \
                      a dealer or a previous owner changed since is not in it - which is exactly \
                      what makes comparing it against a live read worth doing.",
             })),
-            warnings: match held {
-                Some(_) => Vec::new(),
-                None => vec![Warning::info(
-                    "as_built_not_imported",
-                    format!(
-                        "No as-built file has been imported for {vin}. Without one, this app \
-                         only knows about the {modules_awake} module(s) currently answering on \
-                         the bus."
-                    ),
-                )],
-            },
+            warnings,
             ..Default::default()
         }
     }
@@ -3850,7 +3908,7 @@ impl DiagnosticService {
             AimError::new(
                 ErrorCode::BadRequest,
                 format!(
-                    "this does not look like an as-built file: {e}. Ford's is XML with elements \
+                    "this does not look like an as-built file: {e}. One is XML with elements \
                      labelled like \"726-15-01\"."
                 ),
             )
@@ -3868,6 +3926,8 @@ impl DiagnosticService {
         if let Some(reason) = as_built_unsupported_reason(identity.settled("make")) {
             return Err(AimError::new(ErrorCode::PreconditionFailed, reason));
         }
+        let layout_unmeasured =
+            identity.settled("make").is_some_and(|m| !as_built_layout_measured(m));
 
         let Some(file_vin) = data.vin.as_deref() else {
             return Err(AimError::new(
@@ -3932,7 +3992,14 @@ impl DiagnosticService {
                      never uploaded, and it will never be included in a profile shared with \
                      anybody else.",
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(
+                layout_unmeasured.then(|| {
+                    Warning::info("as_built_layout_unmeasured", AS_BUILT_LAYOUT_UNMEASURED)
+                }),
+            )
+            .collect(),
             ..Default::default()
         })
     }
@@ -8780,9 +8847,30 @@ mod tests {
         }
     }
 
+    /// A 2016 Mazda3's file is Ford's format, and its VIN decodes as
+    /// "Mazda (Japan)". Accepted, but its block numbering is not treated as
+    /// measured, and the Motorcraft page is not offered for it.
     #[test]
-    fn as_built_rejects_non_ford_marques() {
-        for make in ["Mazda", "Honda"] {
+    fn as_built_accepts_mazda_without_claiming_its_layout_is_measured() {
+        for make in ["Mazda", "MAZDA", "Mazda (Japan)"] {
+            assert!(make_has_as_built(make), "{make:?} issues Ford-format as-built files");
+            assert_eq!(as_built_unsupported_reason(Some(make)), None);
+            assert!(!as_built_layout_measured(make), "{make:?}: numbering not measured yet");
+            assert_eq!(as_built_download_page(Some(make)), None, "no Motorcraft page for {make:?}");
+        }
+        for make in ["Ford", "Ford Motor Company (US, truck)", "Lincoln", "Mercury"] {
+            assert!(as_built_layout_measured(make), "{make:?}");
+            assert!(as_built_download_page(Some(make)).is_some());
+        }
+        // An unidentified make keeps the behaviour from before makes were
+        // told apart.
+        assert!(as_built_download_page(None).is_some());
+        assert!(AS_BUILT_LAYOUT_UNMEASURED.contains("0xDE00"));
+    }
+
+    #[test]
+    fn as_built_rejects_other_marques() {
+        for make in ["Honda", "Toyota"] {
             assert!(!make_has_as_built(make), "{make} must not support Ford as-built files");
             assert!(as_built_unsupported_reason(Some(make)).is_some());
         }
@@ -8793,9 +8881,9 @@ mod tests {
     #[test]
     fn as_built_unknown_make_is_not_refused_and_message_names_ford_layout() {
         assert_eq!(as_built_unsupported_reason(None), None);
-        let reason = as_built_unsupported_reason(Some("Mazda"))
-            .expect("a known non-Ford make must be refused");
-        assert!(reason.contains("Mazda"));
+        let reason = as_built_unsupported_reason(Some("Honda"))
+            .expect("a known make without these files must be refused");
+        assert!(reason.contains("Honda"));
         assert!(reason.contains("0xDE00"));
     }
 

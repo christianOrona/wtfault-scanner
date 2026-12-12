@@ -16,6 +16,8 @@ use std::time::Duration;
 struct Harness {
     base: String,
     client: reqwest::Client,
+    // Held so the folder outlives the server. Read only by the Unix-only test.
+    #[cfg_attr(not(unix), allow(dead_code))]
     dir: tempfile::TempDir,
 }
 

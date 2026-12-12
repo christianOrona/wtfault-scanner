@@ -45,6 +45,13 @@
 //! exactly what makes comparing it against a live read worth doing: the
 //! difference is the history.
 //!
+//! # Mazda
+//!
+//! A 2016 Mazda3's file (measured 2026-12-11) is the same format, module
+//! addresses and all. Its block-to-identifier correspondence has not been
+//! measured, so the mapping above is Ford's until a live comparison on a
+//! Mazda confirms it.
+//!
 //! It is also **specific to one VIN and contains that VIN**. A file belongs to
 //! the vehicle it describes and should not be treated as a template for another
 //! one. What generalises is the *labelling* - which block and byte holds which
@@ -238,6 +245,30 @@ mod tests {
         // A single-line block with one data byte, which the real file contains.
         assert_eq!(module[&3].bytes, vec![1]);
         assert_eq!(module[&3].line_checksums, vec![0x32]);
+    }
+
+    /// A 2016 Mazda3's file is the same format. Lines quoted from the real
+    /// file, including its short final line and the PCM entries whose labels
+    /// are not module-block-line and must be skipped. The VIN is a stand-in:
+    /// the real one belongs to the owner, not to this repository.
+    #[test]
+    fn a_mazda_file_has_the_same_shape() {
+        const MAZDA: &str = r#"<AS_BUILT_DATA><VEHICLE><VIN>JM1BM1X7XG0000000</VIN>
+<PCM_MODULE><DATA LABEL="PCM 1"><CODE>FFFF</CODE><CODE>FFFF</CODE><CODE>FF0C</CODE></DATA></PCM_MODULE>
+<BCE_MODULE>
+<DATA LABEL="720-01-06"><CODE>0000</CODE><CODE>0000</CODE><CODE>002E</CODE></DATA>
+<DATA LABEL="720-01-07"><CODE>0000</CODE><CODE>2F</CODE><CODE /></DATA>
+<DATA LABEL="726-01-03"><CODE>5811</CODE><CODE>AAE6</CODE><CODE>2A</CODE></DATA>
+<DATA LABEL="737-01-02"><CODE>B883</CODE><CODE>2CA8</CODE><CODE /></DATA>
+</BCE_MODULE></VEHICLE></AS_BUILT_DATA>"#;
+        let data = AsBuiltData::parse(MAZDA).unwrap();
+        assert_eq!(data.vin.as_deref(), Some("JM1BM1X7XG0000000"));
+        assert_eq!(data.modules.keys().collect::<Vec<_>>(), ["720", "726", "737"]);
+        assert_eq!(data.line_count(), 4);
+        assert_eq!(data.module("720").unwrap()[&1].bytes, vec![0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(data.module("720").unwrap()[&1].line_checksums, vec![0x2E, 0x2F]);
+        assert_eq!(data.module("726").unwrap()[&1].bytes, vec![0x58, 0x11, 0xAA, 0xE6]);
+        assert_eq!(data.module("737").unwrap()[&1].line_checksums, vec![0xA8]);
     }
 
     #[test]
