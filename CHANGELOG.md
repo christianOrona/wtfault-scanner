@@ -3,10 +3,21 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
-## [Unreleased]
+## [0.7.3] — 2026-12-11
+
+Mazda owners can import their as-built file: the manufacturer's record of how
+the car's modules were set up at the factory. Your FORScan notes can sit
+beside the settings they describe, more of your engine's sensors are read, and
+the VIN no longer reaches a hosted model by way of a tool result.
 
 ### Added
 
+- **As-built import on a Mazda.** A Mazda's file comes in the same format as
+  Ford's, and the app used to refuse it on anything that was not a Ford. It is
+  checked against your VIN before anything is kept, and it stays on your
+  computer. One thing is not confirmed on a Mazda yet: that the file's
+  sections line up with the settings the car reports live. The app says so,
+  and *compare to factory*, run while connected, checks it on your car.
 - **Every wide-range oxygen sensor the standard defines.** Sensors 1 to 8 are
   read as voltage and air-fuel ratio (PIDs 24 to 2B) or as current and air-fuel
   ratio (PIDs 34 to 3B), whichever the engine lists. Only 24 and 28 were read
@@ -24,6 +35,7 @@ with the caveat that everything below 1.0 is allowed to move.
 
 ### Changed
 
+- **On a Mazda, the as-built card no longer offers Ford's download page.**
 - **Sharing what your vehicle taught leaves out what is already known.** A
   finding the app's own catalogue or your FORScan notes already record for
   your model is no longer offered, and the panel lists what was left out and

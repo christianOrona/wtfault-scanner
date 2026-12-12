@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-11-30**
+Last reviewed: **2026-12-11**
 
 ---
 
@@ -13,10 +13,10 @@ Evidence, not intention. Everything here has run against a vehicle.
 
 | | |
 |---|---|
-| Vehicles seen | 4 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
+| Vehicles seen | 5 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey, 2016 Mazda3), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
 | Adapters | FTDI USB at 500000 baud, Bluetooth ELM327 clone at 38400, OBDLink MX+ (STN) |
-| Sessions recorded | 41 on a real adapter |
-| Adapter exchanges logged | ~54,500 |
+| Sessions recorded | 43 on a real adapter |
+| Adapter exchanges logged | ~59,500 |
 
 OBD-II services 01–0A, UDS 0x10/0x19/0x22/0x2E/0x3E, full-bus module sweep,
 Mode 06, readiness, live data, session comparison, flight recorder.
@@ -103,6 +103,27 @@ results were read from the engine. What it showed that the truck could not:
 
 The owner read 27,224 on the odometer that day, which is what PID A6 will be
 checked against.
+
+### A Mazda, and its as-built file
+
+A 2016 Mazda3 through the OBDLink MX+ on 2026-12-11: two sessions, about
+4,950 exchanges. The main bus is 11-bit CAN at 500 kbit/s with 15 modules; the
+second, on pins 3 and 11, runs at 125 kbit/s with four. The VIN decodes as
+"Mazda (Japan)", 2016, with no model.
+
+- **Its body modules answer Ford's own identifiers.** 720, 726, 731, 737 and
+  7B7 refused the standard names (F187, F18A, F195, F197) and gave part
+  numbers through F111, F113 and F188, as the F-250 does. 726 also answered
+  F191.
+- **Its as-built file is Ford's format**, lines labelled like `726-01-01`
+  with a closing checksum byte, for the same five modules, and all five were
+  awake on the bus. The import refused it because it allowed Ford's marques
+  only. **Fixed**: Mazda files are accepted.
+- **Whether its blocks follow Ford's numbering is not measured.** Nothing read
+  `DE00`-`DEFF` on those modules, so block N ↔ `0xDE00 + (N - 1)` is
+  still Ford-only evidence, and the app says so on a Mazda until a comparison
+  against the live modules settles it.
+- 7F1 refused to report its faults.
 
 ### Self-tests were shown under the wrong names
 
@@ -507,6 +528,9 @@ Honest gaps, in the order they matter.
   FCA / Stellantis Secure Gateway, from public documentation. A listed vehicle
   is told about it and its write plans say so; a module measured accepting
   writes overrules the listing. No gateway vehicle has been connected.
+- **Mazda as-built files are imported, not yet checked against the car.**
+  The file's format is confirmed on a 2016 Mazda3; its block numbering is
+  not, and *compare to factory* on that car is what would settle it.
 - **No configuration mapping can be obtained without a vehicle.** There is no
   open, redistributable dataset of as-built bit meanings for any manufacturer:
   OBDb documents signals rather than configuration, the one open Ford decoder
