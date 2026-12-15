@@ -15,6 +15,7 @@ import type { Region } from "../api/types";
 import { createHologram, type Hologram } from "../hologram/scene";
 import type { BodyShape } from "../hologram/vehicles";
 import { VehicleMap } from "./VehicleMap";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 declare global {
   interface Window {
@@ -81,6 +82,9 @@ export default function VehicleHologram({
   const label = useRef<HTMLDivElement>(null);
   const lead = useRef<SVGPolylineElement>(null);
   const hologram = useRef<Hologram | null>(null);
+  // On a phone the shape buttons sat over the zone label on a 360 px stage.
+  // They go under the picture there, as a row of their own.
+  const phone = useIsPhone();
 
   useEffect(() => {
     const host = stage.current;
@@ -158,6 +162,21 @@ export default function VehicleHologram({
   if (region === "unknown") return null;
   if (failed) return <VehicleMap region={region} what={what} generic={!!partId} />;
 
+  const shapes = (
+    <div className={phone ? "holo-shapes pc-holo-shapes" : "holo-shapes"} role="group" aria-label="Vehicle shape">
+      {SHAPES.map((s) => (
+        <button
+          key={s.id}
+          className={s.id === shape ? "on" : ""}
+          onClick={() => choose(s.id)}
+          aria-pressed={s.id === shape}
+        >
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="holo">
       <div
@@ -176,20 +195,10 @@ export default function VehicleHologram({
           <span className="holo-dot" />
           {ZONE_LABEL[region]}
         </div>
-        <div className="holo-shapes">
-          {SHAPES.map((s) => (
-            <button
-              key={s.id}
-              className={s.id === shape ? "on" : ""}
-              onClick={() => choose(s.id)}
-              aria-pressed={s.id === shape}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <div className="holo-hint" aria-hidden="true">drag to turn</div>
+        {!phone && shapes}
+        <div className="holo-hint" aria-hidden="true">{phone ? "drag sideways to turn" : "drag to turn"}</div>
       </div>
+      {phone && shapes}
       <div className="holo-caption">
         <strong>{ZONE_LABEL[region]}</strong>
         <span className="faint">

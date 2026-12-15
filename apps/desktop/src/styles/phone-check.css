@@ -1,0 +1,266 @@
+/* Phone layout: see docs/PHONE-UI.md. Rules that change desktop belong inside @media (max-width: 760px). */
+
+/* The check screens on a phone: Check (the inspection and the quick checks),
+   Codes (this module, and the whole-car scan), and the "where is it?"
+   pictures they share. Every class here starts pc- and every rule sits inside
+   the phone query, so a desktop window is untouched even where the same
+   element carries the class. */
+
+@media (max-width: 760px) {
+  /* ---------- small print ----------
+     12 px is the floor on a phone. Inline 11 px sizes are written for a
+     desktop window and overridden here by class. */
+  .pc-small,
+  .pc-small-caps { font-size: 12px !important; }
+  .pc-sans { font-family: var(--sans); }
+  .pc-break { overflow-wrap: anywhere; word-break: break-all; }
+  .pc-fold > summary { font-size: 14px !important; }
+
+  /* ---------- numbers in a grid ---------- */
+  .pc-stat-grid {
+    display: grid !important;
+    gap: 8px !important;
+  }
+  .pc-stat-grid.pc-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pc-stat-grid.pc-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pc-stat {
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: 8px;
+    background: var(--bg-inset);
+  }
+  .pc-stat-label {
+    font-size: 12px !important;
+    letter-spacing: 0.03em !important;
+    line-height: 1.3;
+  }
+  .pc-stat-value {
+    font-size: 20px !important;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .pc-cols-3 .pc-stat-value { font-size: 18px !important; }
+
+  /* ---------- a quick check, folded to one line ---------- */
+  .pc-check { padding: 0; }
+  .pc-check > summary.pc-check-sum {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 60px;
+    padding: 10px 14px;
+    list-style: none;
+    cursor: pointer;
+  }
+  .pc-check > summary.pc-check-sum::-webkit-details-marker { display: none; }
+  .pc-check-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .pc-check-title { font-weight: 600; font-size: 16px; color: var(--text); }
+  .pc-check-line { font-size: 14px; color: var(--text-dim); line-height: 1.35; }
+  .pc-check-chev {
+    flex: 0 0 auto;
+    font-size: 22px;
+    line-height: 1;
+    color: var(--text-faint);
+    transition: transform 120ms ease;
+  }
+  .pc-check[open] > summary .pc-check-chev { transform: rotate(90deg); }
+  .pc-check[open] > summary { border-bottom: 1px solid var(--line-soft); }
+  .pc-check-body { padding: 10px 14px 14px; }
+  .pc-check-intro { font-size: 14px; line-height: 1.45; }
+  .pc-check-action { margin-top: 10px; }
+
+  /* ---------- tables, as rows ----------
+     No sideways scrolling. A key/value table becomes a list of rows, a wider
+     one becomes a stack of labelled lines. */
+  table.pc-kv,
+  table.pc-kv > tbody { display: block; width: 100%; overflow: visible; }
+  table.pc-kv > tbody > tr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 44px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  table.pc-kv td { border: none; padding: 0; width: auto !important; }
+
+  table.pc-stack,
+  table.pc-stack > tbody,
+  table.pc-stack > tbody > tr,
+  table.pc-stack > tbody > tr > td { display: block; width: auto !important; overflow: visible; }
+  table.pc-stack > thead { display: none; }
+  table.pc-stack > tbody > tr { padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+  table.pc-stack > tbody > tr > td {
+    border: none;
+    padding: 2px 0;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+  table.pc-stack td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .pc-identity-what { font-size: 13px; color: var(--text-dim); }
+
+  /* Self-test rows: the name across the top, the bar and its verdict under it. */
+  table.pc-monitor,
+  table.pc-monitor > tbody { display: block; width: 100%; overflow: visible; }
+  table.pc-monitor > tbody > tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  table.pc-monitor > tbody > tr > td { display: block; border: none; padding: 0; width: auto !important; }
+  table.pc-monitor > tbody > tr > td:first-child { grid-column: 1 / -1; }
+  .pc-margin { min-width: 0; }
+
+  /* A tag with an explanation beside it keeps the ⓘ small enough to sit in
+     the tag's line. */
+  .tag .hint-button { min-height: 28px; min-width: 28px; padding: 0 2px; font-size: 14px; }
+
+  /* ---------- where is it? ---------- */
+  .pc-where-button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 8px 12px;
+    text-align: left;
+    border-radius: 8px;
+  }
+  .pc-where-q { flex: 0 0 auto; font-weight: 600; color: var(--accent); }
+  .pc-where-name {
+    min-width: 0;
+    font-size: 13px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pc-where-hide { align-self: flex-end; }
+
+  /* The part drawing over its description, not squeezed beside it. */
+  .where-part { flex-direction: column; align-items: stretch; }
+  .where-part .psk { width: 100%; max-width: 200px; flex: none; margin: 0 auto; }
+  .where-text { font-size: 13px; }
+  .holo-caption,
+  .vmap-caption { font-size: 12px; }
+
+  /* The three.js controls set touch-action: none on the canvas, which made a
+     260 px block of the page impossible to scroll past. A vertical swipe
+     scrolls; a sideways drag still turns the vehicle. */
+  .holo-canvas { touch-action: pan-y !important; }
+
+  /* The shape buttons under the picture, as one segmented row. */
+  .holo-shapes.pc-holo-shapes {
+    position: static;
+    display: flex;
+    gap: 0;
+    margin-top: 8px;
+  }
+  .pc-holo-shapes button {
+    flex: 1;
+    min-height: 40px;
+    padding: 6px 4px;
+    font-size: 14px;
+    border-radius: 0;
+    background: var(--bg-raised);
+  }
+  .pc-holo-shapes button + button { border-left-width: 0; }
+  .pc-holo-shapes button:first-child { border-radius: 8px 0 0 8px; }
+  .pc-holo-shapes button:last-child { border-radius: 0 8px 8px 0; }
+
+  /* ---------- Check tab ---------- */
+  .pc-ai-card .disclosure { margin-bottom: 0; }
+  .pc-quick { margin-top: 16px; }
+  .pc-quick .card + .card { margin-top: 8px; }
+  .pc-advanced { margin-top: 8px; }
+  .pc-advanced > .disclosure-body { padding: 8px; }
+
+  .pc-progress-now { margin: 10px 0 4px; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+  .pc-steps { font-size: 13px; overflow-wrap: anywhere; }
+  .pc-step { display: flex; gap: 8px; padding: 3px 0; }
+  .pc-step > span:first-child { flex: 0 0 14px; }
+
+  .pc-report-head { flex-wrap: nowrap !important; justify-content: space-between; margin-bottom: 10px; }
+  .pc-report-head > span { flex: 1; min-width: 0; font-size: 13px; }
+  .pc-share-status { margin-bottom: 10px; }
+
+  .pc-band .value-big { font-size: 20px; }
+  .pc-band .disclosure { margin-bottom: 0; }
+  .pc-report-part > summary { color: var(--text); font-weight: 600; }
+  .pc-report-part > .disclosure-body > .card:first-child,
+  .pc-report-part > .disclosure-body > .banner:first-child { margin-top: 0; }
+
+  .pc-finding-title { display: block; font-size: 16px; line-height: 1.35; }
+  .pc-finding-tags { gap: 6px; margin-top: 6px; }
+
+  /* The assistant's working: long JSON wraps rather than pushing the screen
+     sideways. */
+  .pc-trace .events { overflow-wrap: anywhere; word-break: break-word; }
+  .pc-trace .pc-json { white-space: pre-wrap; word-break: break-all; }
+  .pc-trace .events .ev-row { grid-template-columns: 1fr; gap: 2px; }
+
+  /* ---------- Codes: this module ---------- */
+  .pc-dtc-list { display: flex; flex-direction: column; gap: 8px; }
+  .pc-dtc-list > .card + .card { margin-top: 0; }
+  .pc-dtc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .pc-dtc-code { font-size: 22px; font-weight: 700; letter-spacing: 0.02em; }
+  .pc-dtc-desc { margin: 6px 0 4px; font-size: 15px; line-height: 1.4; }
+  .grid-2.pc-one-col { grid-template-columns: 1fr !important; }
+
+  /* Clearing codes takes the whole screen: it is the one write, and the
+     warning should not share the screen with anything. */
+  .overlay.pc-clear-overlay { z-index: 70; padding: 0 !important; align-items: stretch !important; }
+  .dialog.pc-clear {
+    display: flex;
+    flex-direction: column;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100%;
+    max-height: 100% !important;
+    border: none;
+    border-radius: 0;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .pc-clear-list { margin: 6px 0 0; padding-left: 18px; }
+  .pc-clear-list li { margin-bottom: 4px; }
+  .pc-clear-buttons {
+    flex-direction: column;
+    align-items: stretch !important;
+    margin-top: auto !important;
+    padding-top: 12px;
+  }
+  .pc-clear-buttons > button { width: 100%; min-height: 48px; }
+
+  /* ---------- Codes: whole car ---------- */
+  .pc-verdict-head { display: block; font-size: 16px; line-height: 1.35; }
+  .pc-faults { display: flex; flex-direction: column; margin-top: 8px; }
+  .pc-fault { padding: 10px 0; border-top: 1px solid var(--line-soft); }
+  .pc-fault-code { display: block; margin-bottom: 2px; font-size: 16px; font-weight: 700; }
+  .pc-quiet-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .pc-quiet-row:last-child { border-bottom: none; }
+  .pc-quiet-text { flex: 1; min-width: 0; }
+  .pc-quiet-name { font-weight: 500; }
+  .pc-quiet-row > button { flex: 0 0 auto; }
+}

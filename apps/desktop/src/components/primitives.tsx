@@ -233,7 +233,7 @@ export function Value({
         <div style={{ minWidth: 0 }}>
           {/* The identifier is what an expert searches for and pure noise to
               everyone else, so it only exists in Advanced. */}
-          {!easy && <div className="faint mono" style={{ fontSize: 11 }}>{value.signal_id}</div>}
+          {!easy && <div className="faint mono pc-small" style={{ fontSize: 11 }}>{value.signal_id}</div>}
           <div style={{ fontWeight: 500 }}>{value.name}</div>
         </div>
         {/* Only an actual number gets the big-number treatment.
@@ -270,7 +270,7 @@ export function Value({
       )}
 
       {stale && (
-        <div className="faint" style={{ fontSize: 11, marginTop: 4 }}>
+        <div className="faint pc-small" style={{ fontSize: 11, marginTop: 4 }}>
           from an earlier sample — the adapter has not answered this one yet
         </div>
       )}
@@ -282,7 +282,7 @@ export function Value({
           On a single card it is the point and stays open. */}
       {explanation && (compact ? (
         <details>
-          <summary className="faint" style={{ cursor: "pointer", fontSize: 11 }}>
+          <summary className="faint pc-small" style={{ cursor: "pointer", fontSize: 11 }}>
             what is this?
           </summary>
           <div className="explain">{easy ? explanation.easy : explanation.technical}</div>

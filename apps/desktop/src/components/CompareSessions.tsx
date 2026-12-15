@@ -11,10 +11,30 @@
 // different numbers for entirely honest reasons — so this reports movement and
 // leaves the conclusion to the reader.
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type { ComparisonResponse, SessionSummary } from "../api/types";
 import { ErrorBanner, Spinner, localTime } from "./primitives";
+import { PhoneActions } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+
+/**
+ * A scan's start as a person names it: "Mar 4, 3:12 PM", with the year only
+ * when it is not this one. `localTime` gives the time alone, which in a list
+ * of scans months apart is three entries all called "3:12 PM".
+ */
+export function dateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const thisYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: thisYear ? undefined : "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
 
 export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
   const [before, setBefore] = useState("");
@@ -22,6 +42,13 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
   const [result, setResult] = useState<ComparisonResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const phone = useIsPhone();
+  // On a phone the pickers fill the screen, so a finished comparison is
+  // brought into view rather than left below the fold.
+  const resultsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (phone && result) resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [phone, result]);
 
   async function run() {
     if (!before || !after || before === after) return;
@@ -44,19 +71,58 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
 
   const options = sessions.map((s) => (
     <option key={s.session.id} value={s.session.id}>
-      {localTime(s.session.started_at)}
+      {phone ? dateTime(s.session.started_at) : localTime(s.session.started_at)}
       {s.session.label ? ` — ${s.session.label}` : ""}
     </option>
   ));
 
+  const canCompare = !busy && !!before && !!after && before !== after;
+  const compareButton = (
+    <button className="primary" onClick={() => void run()} disabled={!canCompare}>
+      {busy ? <Spinner label="Comparing" /> : "Compare"}
+    </button>
+  );
+
+  // On a phone this is a screen of its own, so it is laid out directly in the
+  // pane (its action bar has to be the pane's last child to stay pinned).
+  const wrap = (children: ReactNode) =>
+    phone ? (
+      <div className="compare-phone">{children}</div>
+    ) : (
+      <div className="section" style={{ marginTop: 24 }}>{children}</div>
+    );
+
   return (
-    <div className="section" style={{ marginTop: 24 }}>
+    <>
+    {wrap(
+    <>
       <h2>Compare two scans</h2>
       <div className="explain">
         A single scan says what is true today. Two say whether something is drifting — which
         is the only way a fuel trim or a catalyst measurement can tell you anything.
       </div>
 
+      {phone ? (
+        <div className="compare-pickers">
+          <div className="field">
+            <label>Earlier scan</label>
+            <select value={before} onChange={(e) => setBefore(e.target.value)}>
+              <option value="">Choose a scan…</option>
+              {options}
+            </select>
+          </div>
+          <div className="field">
+            <label>Later scan</label>
+            <select value={after} onChange={(e) => setAfter(e.target.value)}>
+              <option value="">Choose a scan…</option>
+              {options}
+            </select>
+          </div>
+          {before && before === after && (
+            <div className="faint">Choose two different scans.</div>
+          )}
+        </div>
+      ) : (
       <div className="row" style={{ marginTop: 10 }}>
         <select value={before} onChange={(e) => setBefore(e.target.value)}>
           <option value="">earlier scan…</option>
@@ -66,17 +132,13 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
           <option value="">later scan…</option>
           {options}
         </select>
-        <button
-          className="primary"
-          onClick={() => void run()}
-          disabled={busy || !before || !after || before === after}
-        >
-          {busy ? <Spinner label="Comparing" /> : "Compare"}
-        </button>
+        {compareButton}
       </div>
+      )}
 
       <ErrorBanner error={error} />
 
+      <div ref={resultsRef} />
       {c && (
         <>
           {/* Comparing two different vehicles produces confident nonsense, so
@@ -97,7 +159,7 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
             </div>
           )}
 
-          <div className="row" style={{ gap: 24, marginTop: 12 }}>
+          <div className="row compare-stats" style={{ gap: 24, marginTop: 12 }}>
             <Stat
               label="Apart"
               value={
@@ -161,7 +223,34 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
             </div>
           )}
 
-          {c.signals.length > 0 && (
+          {c.signals.length > 0 && phone && (
+            <div className="compare-signals">
+              {c.signals.slice(0, 20).map((s) => (
+                <div className="card compare-signal" key={s.signal_id}>
+                  <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+                    <span className="mono compare-signal-name">{s.signal_id}</span>
+                    <span
+                      className="mono"
+                      style={{ color: notable.has(s.signal_id) ? "var(--caution)" : undefined }}
+                    >
+                      {s.delta >= 0 ? "+" : ""}
+                      {s.delta.toFixed(2)}
+                      {s.relative != null && ` (${(s.relative * 100).toFixed(0)}%)`}
+                    </span>
+                  </div>
+                  <div className="faint">
+                    was {s.before.toFixed(2)}{s.unit ? ` ${s.unit}` : ""}, now{" "}
+                    {s.after.toFixed(2)}{s.unit ? ` ${s.unit}` : ""}
+                    {/* A mean over one reading is not an average. Saying so
+                        stops a single noisy sample reading as a trend. */}
+                    {(s.samples_before < 3 || s.samples_after < 3) && " · few samples"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {c.signals.length > 0 && !phone && (
             <table style={{ marginTop: 12 }}>
               <thead>
                 <tr>
@@ -215,7 +304,10 @@ export function CompareSessions({ sessions }: { sessions: SessionSummary[] }) {
           )}
         </>
       )}
-    </div>
+    </>,
+    )}
+    {phone && <PhoneActions>{compareButton}</PhoneActions>}
+    </>
   );
 }
 
@@ -223,7 +315,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
   return (
     <div>
       <div
-        className="faint"
+        className="faint stat-label"
         style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}
       >
         {label}

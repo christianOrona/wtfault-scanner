@@ -5,10 +5,13 @@
 // that fail to open are shown WITH their reason - "COM3 is in use by another
 // program" is usually the answer the user actually needs.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type { Health, PortsResponse, ProbedPort, SerialPortInfo, ToolResult, ConnectData } from "../api/types";
 import { ErrorBanner, FailedResult, Spinner } from "./primitives";
+import { Disclosure } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 /** The Android build reaches a paired adapter by name, not through a COM port. */
 const onAndroid = /Android/i.test(navigator.userAgent);
@@ -19,12 +22,20 @@ export function ConnectDialog({
   health,
   onConnected,
   onDismiss,
+  onBack,
 }: {
   health: Health | null;
   onConnected: () => void;
   /** Close without connecting, to browse stored sessions. */
   onDismiss?: () => void;
+  /** What Android Back does while this is open. Defaults to `onDismiss`. */
+  onBack?: () => void;
 }) {
+  const phone = useIsPhone();
+  // On a phone this is a full screen, so Back should close it like one rather
+  // than leave the app from behind it.
+  const back = onBack ?? onDismiss;
+  useBackHandler(phone && !!back, () => back?.());
   const [transport, setTransport] = useState<Transport>(
     health?.default_transport === "serial" ? "serial" : "simulator",
   );
@@ -92,8 +103,8 @@ export function ConnectDialog({
   const canConnect = !busy && (transport === "simulator" ? !!scenario : !!port);
 
   return (
-    <div className="overlay">
-      <div className="dialog">
+    <div className="overlay connect-overlay">
+      <div className="dialog connect-dialog">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
           <h1>Connect</h1>
           {/* Dismissable on purpose: every past scan is stored, and blocking the
@@ -101,7 +112,9 @@ export function ConnectDialog({
               unreachable without a vehicle to hand. */}
           {onDismiss && (
             <button onClick={onDismiss} title="Close and browse past scans">
-              Close
+              {/* Said in full on a phone, where there is no tooltip to say
+                  where Close goes. */}
+              {phone ? "Browse past scans" : "Close"}
             </button>
           )}
         </div>
@@ -160,8 +173,38 @@ export function ConnectDialog({
           <div className="field">
             <label>{onAndroid ? "Paired adapter" : "Serial port"}</label>
             <ErrorBanner error={portError} />
-            <div className="row">
+            {/* On a phone, each adapter is a row to tap rather than an entry
+                in a drop-down, so the list and the hints on it are visible
+                without opening anything. */}
+            {phone && !!ports?.ports.length && (
+              <div className="menu-list connect-ports" role="radiogroup" aria-label={onAndroid ? "Paired adapter" : "Serial port"}>
+                {ports.ports.map((p) => {
+                  const info = isProbed(p) ? p.port : p;
+                  const sub = [
+                    onAndroid && info.product ? info.name : info.kind,
+                    info.likely_obd_adapter ? "likely OBD (by name)" : null,
+                    info.unusable_because ? "can't use, see below" : null,
+                  ].filter(Boolean).join(" · ");
+                  return (
+                    <button
+                      key={info.name}
+                      className="menu-row"
+                      role="radio"
+                      aria-checked={port === info.name}
+                      onClick={() => setPort(info.name)}
+                    >
+                      <span className="menu-label">
+                        {onAndroid && info.product ? info.product : info.name}
+                      </span>
+                      {sub && <span className="menu-detail">{sub}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="row connect-port-row">
               <select
+                className="desktop-only"
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
                 style={{ flex: 1, minWidth: 180 }}
@@ -179,9 +222,13 @@ export function ConnectDialog({
                 })}
               </select>
               <button onClick={() => void loadPorts(false)} disabled={probing}>Refresh</button>
-              <button onClick={() => void loadPorts(true)} disabled={probing}>
-                {probing ? <Spinner label="Probing" /> : "Probe"}
-              </button>
+              {/* Probing opens serial ports; Android has none to open, it
+                  reaches a paired adapter by name. */}
+              {!onAndroid && (
+                <button onClick={() => void loadPorts(true)} disabled={probing}>
+                  {probing ? <Spinner label="Probing" /> : "Probe"}
+                </button>
+              )}
             </div>
 
             <UnusablePort ports={ports} port={port} />
@@ -190,7 +237,7 @@ export function ConnectDialog({
               {onAndroid
                 ? "Adapters paired in Android's Bluetooth settings are listed by name. "
                 : "A paired Bluetooth ELM327 shows up as an outgoing COM port. "}
-              The &quot;likely OBD&quot; hint is name-based only - probe to confirm.
+              The &quot;likely OBD&quot; hint is name-based only{onAndroid ? "." : " - probe to confirm."}
             </span>
 
             {ports?.probed && <ProbeResults ports={ports.ports} />}
@@ -204,11 +251,14 @@ export function ConnectDialog({
               <div className="banner info" style={{ marginTop: 8 }}>
                 <span className="b-code">no adapter</span>
                 <div>
-                  <div>
+                  {phone && (
+                    <div>No paired adapters yet, so there is nothing to connect to.</div>
+                  )}
+                  <PhoneCollapse phone={phone} summary="How to pair one">
                     {onAndroid ? (
                       <>
-                        No paired adapters yet, so there is nothing to connect to. To pair one:
-                        Settings &gt; Connected devices &gt; Pair new device (PIN is usually 1234
+                        {!phone && "No paired adapters yet, so there is nothing to connect to. "}
+                        To pair one: Settings &gt; Connected devices &gt; Pair new device (PIN is usually 1234
                         or 0000), then press Refresh.
                       </>
                     ) : (
@@ -219,11 +269,11 @@ export function ConnectDialog({
                         &gt; COM Ports.
                       </>
                     )}
-                  </div>
-                  <div style={{ marginTop: 8 }}>
-                    You do not need one to try the app. The virtual vehicles (a 2019 F-250, a
-                    2023 Odyssey and a 2004 Toyota) have real faults to find.
-                  </div>
+                    <div style={{ marginTop: 8 }}>
+                      You do not need one to try the app. The virtual vehicles (a 2019 F-250, a
+                      2023 Odyssey and a 2004 Toyota) have real faults to find.
+                    </div>
+                  </PhoneCollapse>
                   <button
                     className="primary"
                     style={{ marginTop: 8 }}
@@ -247,7 +297,9 @@ export function ConnectDialog({
           />
         </div>
 
-        <div className="row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+        {/* On a phone this row is pinned to the bottom of the screen and the
+            button takes its width, so it is never scrolled out of reach. */}
+        <div className="row connect-actions" style={{ justifyContent: "flex-end", marginTop: 16 }}>
           <button className="primary" disabled={!canConnect} onClick={() => void connect()}>
             {busy ? <Spinner label="Connecting" /> : "Connect"}
           </button>
@@ -278,7 +330,7 @@ function UnusablePort({ ports, port }: { ports: PortsResponse | null; port: stri
 function ProbeResults({ ports }: { ports: (SerialPortInfo | ProbedPort)[] }) {
   return (
     <div className="card" style={{ marginTop: 8 }}>
-      <table>
+      <table className="probe-table">
         <thead>
           <tr><th>Port</th><th>Answered</th><th>Detail</th></tr>
         </thead>
@@ -289,14 +341,14 @@ function ProbeResults({ ports }: { ports: (SerialPortInfo | ProbedPort)[] }) {
             const err = isProbed(p) ? p.error : null;
             return (
               <tr key={info.name}>
-                <td className="mono">{info.name}</td>
-                <td>
+                <td className="mono" data-label="Port">{info.name}</td>
+                <td data-label="Answered">
                   {err ? <span className="tag">no</span>
                     : id?.elm327_compatible ? <span className="tag confirmed" style={{ color: "var(--ok)", borderColor: "#1e4a26", background: "#12251a" }}>ELM327</span>
                     : id?.responded ? <span className="tag">responded</span>
                     : <span className="tag">silent</span>}
                 </td>
-                <td className="faint">
+                <td className="faint" data-label="Detail">
                   {err ? `${err.code}: ${err.message}`
                     : id?.banner ?? id?.description ?? "no banner at any line speed"}
                   {id?.elapsed_ms != null && <span className="mono"> ({id.elapsed_ms} ms)</span>}
@@ -314,6 +366,21 @@ function ProbeResults({ ports }: { ports: (SerialPortInfo | ProbedPort)[] }) {
       </table>
     </div>
   );
+}
+
+/** On a phone, long help folds into a disclosure; the desktop shows it as it
+ *  always has. The words are the same either way. */
+function PhoneCollapse({
+  phone,
+  summary,
+  children,
+}: {
+  phone: boolean;
+  summary: string;
+  children: ReactNode;
+}) {
+  if (!phone) return <div>{children}</div>;
+  return <Disclosure summary={summary}>{children}</Disclosure>;
 }
 
 function isProbed(p: SerialPortInfo | ProbedPort): p is ProbedPort {

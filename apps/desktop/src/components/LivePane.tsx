@@ -11,10 +11,12 @@ import { api, describeError } from "../api/client";
 import { useLive } from "../hooks/useLive";
 import type { DecodedValue, SignalsData, SupportedPid, ToolResult } from "../api/types";
 import type { Sample } from "../hooks/useLive";
-import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitives";
+import { AnimatedNumber, ErrorBanner, FailedResult, Spinner, Value, Warnings, formatScalar } from "./primitives";
 import { Explain, PaneIntro, useExplain } from "../explain";
 import { Sparkline } from "./Sparkline";
 import { saveFile, scanFilename, toCsv, whereSaved } from "./exportFile";
+import { ActionMenu, Disclosure, PhoneActions, Sheet } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 const MAX_SIGNALS = 32;
 
@@ -55,6 +57,13 @@ export function LivePane({
   const [savedTo, setSavedTo] = useState<string | null>(null);
 
   const live = useLive(!!moduleKey);
+  const phone = useIsPhone();
+  /** Phone: the signal picker, in a sheet instead of a 280 px side column. */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  /** Phone: the reading whose full card (explanation, provenance) is open. */
+  const [detail, setDetail] = useState<string | null>(null);
+  /** Phone: the "adapter cannot keep up" sentence, behind its chip. */
+  const [slowOpen, setSlowOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!moduleKey) return;
@@ -99,6 +108,7 @@ export function LivePane({
   useEffect(() => {
     setSignals(null);
     setSelected([]);
+    setDetail(null);
     live.unsubscribe();
     void load();
     // `live.unsubscribe` is stable; re-running this when it changes identity
@@ -180,6 +190,48 @@ export function LivePane({
     if (moduleKey && selected.length) live.subscribe(moduleKey, selected, interval);
   }
 
+  // Every sample still in the buffer, not just the one on screen. A strip
+  // chart you cannot take away with you is a strip chart you have to sit and
+  // watch.
+  function exportCsv() {
+    void saveFile(
+      scanFilename("live", null, "csv"),
+      toCsv(
+        ["time", "signal", "value", "unit", "verification"],
+        live.history.flatMap((s) =>
+          Object.entries(s.values).map(([id, v]) => [
+            new Date(s.at).toISOString(),
+            id,
+            v.value.type === "number" || v.value.type === "integer"
+              ? v.value.value
+              : JSON.stringify(v.value),
+            v.unit ?? "",
+            v.provenance.verification,
+          ]),
+        ),
+      ),
+    )
+      .then((r) => setSavedTo(whereSaved(r)))
+      .catch((e) => setSavedTo(`could not save: ${describeError(e).message}`));
+  }
+
+  const intervalSelect = (
+    <select
+      id="interval"
+      className="live-interval"
+      aria-label={easy ? "Refresh every" : "Sample interval"}
+      value={interval}
+      onChange={(e) => setIntervalMs(Number(e.target.value))}
+      disabled={streaming}
+    >
+      {[100, 250, 500, 1000, 2000].map((ms) => (
+        <option key={ms} value={ms} disabled={ms < minInterval}>{ms} ms</option>
+      ))}
+    </select>
+  );
+  const roundTrip = live.latest?.execution_time_ms ?? null;
+  const behind = !!live.subscribed && roundTrip != null && roundTrip > live.subscribed.interval_ms;
+
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   // Said rather than shown as an empty list. This module is working perfectly
@@ -211,6 +263,41 @@ export function LivePane({
     <div className="pane">
       <PaneIntro kind="concept" id="live_data" />
 
+      {phone ? (
+        // Phone: one line. Start/Stop and the interval sit in the action bar at
+        // the bottom where a thumb reaches them; reloading and exporting are
+        // occasional, so they go behind More.
+        <div className="live-phone-head">
+          <div className="live-phone-title">
+            <strong>Live data</strong>
+            {signals?.data && (
+              <span className="faint">
+                {easy
+                  ? `${decodable.length} available`
+                  : `${signals.data.count} PIDs, ${decodable.length} decodable`}
+              </span>
+            )}
+          </div>
+          <ActionMenu
+            items={[
+              {
+                label: easy ? "Refresh the list" : "Reload PIDs",
+                detail: "Ask the module again which readings it supports.",
+                onSelect: () => void load(),
+                disabled: busy,
+              },
+              {
+                label: "Export as a spreadsheet",
+                detail: live.history.length
+                  ? "Save every reading captured so far as a CSV file."
+                  : "Nothing captured yet. Start a stream first.",
+                onSelect: exportCsv,
+                disabled: !live.history.length,
+              },
+            ]}
+          />
+        </div>
+      ) : (
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
         <div className="row">
           <strong>Live data</strong>
@@ -227,16 +314,7 @@ export function LivePane({
           <label className="faint" htmlFor="interval">
             {easy ? "refresh" : "interval"}
           </label>
-          <select
-            id="interval"
-            value={interval}
-            onChange={(e) => setIntervalMs(Number(e.target.value))}
-            disabled={streaming}
-          >
-            {[100, 250, 500, 1000, 2000].map((ms) => (
-              <option key={ms} value={ms} disabled={ms < minInterval}>{ms} ms</option>
-            ))}
-          </select>
+          {intervalSelect}
           {streaming ? (
             <button className="danger" onClick={live.unsubscribe}>Stop</button>
           ) : (
@@ -247,38 +325,17 @@ export function LivePane({
           <button onClick={() => void load()} disabled={busy}>
             {busy ? <Spinner /> : easy ? "Refresh list" : "Reload PIDs"}
           </button>
-          {/* Every sample still in the buffer, not just the one on screen. A
-              strip chart you cannot take away with you is a strip chart you
-              have to sit and watch. */}
+          {/* Every sample still in the buffer; see exportCsv. */}
           <button
             disabled={!live.history.length}
             title="Save every reading captured so far as a spreadsheet."
-            onClick={() =>
-              void saveFile(
-                scanFilename("live", null, "csv"),
-                toCsv(
-                  ["time", "signal", "value", "unit", "verification"],
-                  live.history.flatMap((s) =>
-                    Object.entries(s.values).map(([id, v]) => [
-                      new Date(s.at).toISOString(),
-                      id,
-                      v.value.type === "number" || v.value.type === "integer"
-                        ? v.value.value
-                        : JSON.stringify(v.value),
-                      v.unit ?? "",
-                      v.provenance.verification,
-                    ]),
-                  ),
-                ),
-              )
-                .then((r) => setSavedTo(whereSaved(r)))
-                .catch((e) => setSavedTo(`could not save: ${describeError(e).message}`))
-            }
+            onClick={exportCsv}
           >
             Export
           </button>
         </div>
       </div>
+      )}
 
       {savedTo && (
         <div className="banner info">
@@ -297,7 +354,38 @@ export function LivePane({
       )}
       <Warnings warnings={live.warnings} />
 
-      {live.subscribed && (
+      {live.subscribed && phone && (
+        <>
+          <div className="live-status">
+            <span className="pill"><span className="dot ready" />streaming</span>
+            <span className="live-status-what">
+              {live.subscribed.signals.length} · every {live.subscribed.interval_ms} ms
+              {live.subscribed.interval_ms !== interval && ` (asked ${interval})`}
+            </span>
+            {roundTrip != null && (
+              behind ? (
+                <button
+                  className="live-slow-chip"
+                  aria-expanded={slowOpen}
+                  onClick={() => setSlowOpen((o) => !o)}
+                >
+                  behind ⓘ
+                </button>
+              ) : (
+                <span className="faint live-status-rt">{roundTrip} ms trip</span>
+              )
+            )}
+          </div>
+          {behind && slowOpen && (
+            <div className="hint-text" role="note">
+              The last round trip took {roundTrip} ms, longer than the{" "}
+              {live.subscribed.interval_ms} ms interval: the adapter cannot keep up with this
+              set. Drop a signal or slow down.
+            </div>
+          )}
+        </>
+      )}
+      {live.subscribed && !phone && (
         <div className="row faint" style={{ marginBottom: 10 }}>
           <span className="pill"><span className="dot ready" />streaming</span>
           <span>
@@ -316,9 +404,45 @@ export function LivePane({
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 280px", gap: 16 }}>
+      <div className="live-layout">
         <div>
-          {live.latest ? (
+          {phone && (
+            // The picker is a sheet on a phone. This row says what is chosen
+            // and opens it; the dashboard keeps the whole width.
+            <button className="live-choose" onClick={() => setPickerOpen(true)}>
+              <span>
+                {easy ? "Choose what to watch" : "Choose signals"} ({selected.length})
+              </span>
+              <span className="faint live-choose-sub">
+                {streaming ? "stop to change" : `up to ${affordable} at ${interval} ms`}
+              </span>
+            </button>
+          )}
+          {live.latest && phone ? (
+            <>
+              <div className="live-tiles">
+                {live.subscribed?.signals.map((id) => {
+                  // The last value ever seen, not only this sample's: see the
+                  // desktop branch below for why a sample is a subset.
+                  const v = live.latest!.values[id] ?? lastSeen(live.history, id);
+                  const fresh = !!live.latest!.values[id];
+                  return (
+                    <LiveTile
+                      key={id}
+                      name={v?.name ?? friendlyName(id, decodable)}
+                      value={v}
+                      fresh={fresh}
+                      series={seriesOf(live.history, id)}
+                      onOpen={() => setDetail(id)}
+                    />
+                  );
+                })}
+              </div>
+              <div className="faint live-tiles-note">
+                Tap a reading for what it means and where the number came from.
+              </div>
+            </>
+          ) : live.latest ? (
             <div className="grid-2">
               {live.subscribed?.signals.map((id) => {
                 // The last value we ever saw, not just the one in this sample.
@@ -360,12 +484,21 @@ export function LivePane({
           ) : (
             <div className="empty">
               {streaming ? <Spinner label="Waiting for the first sample" />
-                : selected.length ? "Press Start."
+                : selected.length ? (phone ? "Tap Start." : "Press Start.")
                 : "Choose at least one signal."}
+              {/* Why Start is greyed out, on the phone where no tooltip can say. */}
+              {phone && !streaming && live.socket !== "open" && (
+                <div className="faint live-socket">
+                  {live.socket === "connecting"
+                    ? "Opening the live connection…"
+                    : "The live connection is closed."}
+                </div>
+              )}
             </div>
           )}
         </div>
 
+        {!phone && (
         <div>
           <div className="section">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
@@ -447,7 +580,141 @@ export function LivePane({
             </div>
           )}
         </div>
+        )}
       </div>
+
+      {phone && (
+        <Sheet
+          open={pickerOpen}
+          onClose={() => setPickerOpen(false)}
+          tall
+          title={`${easy ? "What to watch" : "Signals"} (${selected.length}/${affordable})`}
+          footer={
+            <button className="primary" onClick={() => setPickerOpen(false)}>
+              Done
+            </button>
+          }
+        >
+          {streaming && (
+            <div className="banner info">
+              <span className="b-code">streaming</span>
+              <span>Stop the stream to change what is watched.</span>
+            </div>
+          )}
+          <div className="live-bulk">
+            <button
+              onClick={selectAll}
+              disabled={streaming || allSelected || !measurements.length}
+            >
+              All ({Math.min(measurements.length, affordable)})
+            </button>
+            <button onClick={() => setSelected([])} disabled={streaming || !selected.length}>
+              None
+            </button>
+          </div>
+          {/* The reason for the cap, said rather than hidden in a tooltip a
+              touch screen never shows. */}
+          {overCap && (
+            <div className="faint live-cap">
+              At {interval} ms this adapter carries about {affordable}; more and every sample
+              arrives incomplete.
+            </div>
+          )}
+          <div className="live-pick-list">
+            {measurements.map((p) => (
+              <PidRow
+                key={p.pid}
+                pid={p}
+                checked={selected.includes(p.signal_id!)}
+                disabled={
+                  streaming || (!selected.includes(p.signal_id!) && selected.length >= maxSignals)
+                }
+                onToggle={() => toggle(p.signal_id!)}
+              />
+            ))}
+            {!measurements.length && !busy && (
+              <span className="faint">This module reported nothing this build can read.</span>
+            )}
+            {busy && <Spinner label="Asking the module what it supports" />}
+          </div>
+
+          <Disclosure summary={easy ? "What is live data?" : "About live data"}>
+            <Explain kind="concept" id="live_data" />
+          </Disclosure>
+          {/* Listed rather than hidden, as on desktop: someone who ticked
+              "Monitor status" last time deserves to know where it went. */}
+          {notGauges.length > 0 && (
+            <Disclosure
+              summary={`${easy ? "Not gauges" : "Status, not measurements"} (${notGauges.length})`}
+            >
+              <div className="explain">
+                These are lists and flags rather than numbers, so they do not plot on a graph.
+                You can see them on the Check screen, where they are read once and explained
+                properly.
+              </div>
+              <div className="faint live-small-list">
+                {notGauges.map((p) => p.name ?? p.signal_id).join(" · ")}
+              </div>
+            </Disclosure>
+          )}
+          {undecodable.length > 0 && (
+            <Disclosure
+              summary={`${easy ? "Offered, but we can't read these" : "Supported, not decodable"} (${undecodable.length})`}
+            >
+              <Explain kind="concept" id="supported_not_decodable" />
+              {/* Bare identifiers on purpose: naming them would be guessing. */}
+              <div className="mono faint live-small-list">
+                {undecodable.map((p) => p.hex).join("  ")}
+              </div>
+            </Disclosure>
+          )}
+        </Sheet>
+      )}
+
+      {phone && (() => {
+        // Read live, so the open card keeps moving with the stream.
+        const v = detail
+          ? (live.latest?.values[detail] ?? lastSeen(live.history, detail))
+          : null;
+        const fresh = !!(detail && live.latest?.values[detail]);
+        const series = detail ? seriesOf(live.history, detail) : [];
+        return (
+          <Sheet
+            open={!!detail}
+            onClose={() => setDetail(null)}
+            title={detail ? (v?.name ?? friendlyName(detail, decodable)) : ""}
+          >
+            {v ? (
+              <>
+                <Value
+                  value={v}
+                  onEvidence={(ref) => { setDetail(null); onEvidence(ref); }}
+                  animate={fresh}
+                  stale={!fresh}
+                />
+                {series.length > 1 && <Sparkline points={series} unit={v.unit} />}
+              </>
+            ) : (
+              <div className="empty">No reading yet.</div>
+            )}
+          </Sheet>
+        );
+      })()}
+
+      <PhoneActions>
+        {intervalSelect}
+        {streaming ? (
+          <button className="primary" onClick={live.unsubscribe}>Stop</button>
+        ) : (
+          <button
+            className="primary"
+            onClick={start}
+            disabled={!selected.length || live.socket !== "open"}
+          >
+            Start
+          </button>
+        )}
+      </PhoneActions>
     </div>
   );
 }
@@ -488,6 +755,134 @@ function PidCheck({
       {unverified && <span className="tag unverified">{easy ? "unchecked" : "unver"}</span>}
     </label>
   );
+}
+
+/**
+ * One signal in the phone picker: a whole row to tap, with the explanation the
+ * desktop puts in a hover tooltip written out underneath, since a finger never
+ * hovers.
+ */
+function PidRow({
+  pid,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  pid: SupportedPid;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const unverified = pid.verification && pid.verification !== "verified";
+  const { easy, text } = useExplain();
+  const explanation = pid.signal_id ? text("signal", pid.signal_id) : null;
+  const ident = easy
+    ? (pid.unit ?? "")
+    : `${pid.hex} ${pid.signal_id}${pid.unit ? ` (${pid.unit})` : ""}`;
+  return (
+    <label className={`live-pick-row${disabled ? " disabled" : ""}${checked ? " checked" : ""}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />
+      <span className="live-pick-main">
+        <span className="live-pick-name">
+          {pid.name ?? pid.signal_id}
+          {unverified && <span className="tag unverified">{easy ? "unchecked" : "unverified"}</span>}
+        </span>
+        {explanation && <span className="live-pick-why">{explanation}</span>}
+        {ident && <span className="mono faint live-pick-id">{ident}</span>}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * A reading on the phone dashboard: the name, the number large enough to read
+ * at arm's length, its unit, and which way it is going.
+ *
+ * The full card - what the reading means, the unverified and out-of-range
+ * banners in words, the decoder and the evidence link - is one tap away in a
+ * sheet. What may not wait for that tap stays on the tile as a tag: a reading
+ * that is unverified, suspect, or carried over from an earlier sample says so
+ * here, because a big number with no qualifier reads as a measurement.
+ */
+function LiveTile({
+  name,
+  value,
+  fresh,
+  series,
+  onOpen,
+}: {
+  name: string;
+  value: DecodedValue | null;
+  fresh: boolean;
+  series: { at: number; y: number }[];
+  onOpen: () => void;
+}) {
+  const { easy } = useExplain();
+  if (!value) {
+    return (
+      <div className="live-tile live-tile-waiting">
+        <span className="live-tile-name">{name}</span>
+        <span className="faint live-tile-sub">waiting for the first reading</span>
+      </div>
+    );
+  }
+  const numeric = value.value.type === "number" || value.value.type === "integer";
+  const unverified = value.provenance.verification !== "verified";
+  const n = numeric ? (value.value as { value: number }).value : 0;
+  return (
+    <div
+      className={`live-tile${value.out_of_range ? " live-tile-suspect" : ""}`}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+    >
+      <span className="live-tile-name">{name}</span>
+      {numeric ? (
+        <span className={`live-tile-value${fresh ? "" : " value-stale"}${value.out_of_range ? " value-suspect" : ""}`}>
+          <span className="live-tile-num">
+            {fresh ? (
+              <AnimatedNumber
+                value={n}
+                format={(x) => (Number.isInteger(n) ? String(Math.round(x)) : x.toFixed(2))}
+              />
+            ) : (
+              formatScalar(value.value)
+            )}
+          </span>
+          {value.unit && <span className="live-tile-unit">{value.unit}</span>}
+        </span>
+      ) : (
+        <span className={`value-text live-tile-text${fresh ? "" : " value-stale"}`}>
+          {formatScalar(value.value)}
+          {value.unit ? ` ${value.unit}` : ""}
+        </span>
+      )}
+      {(unverified || value.out_of_range || !fresh) && (
+        <span className="live-tile-tags">
+          {unverified && <span className="tag unverified">{easy ? "unchecked" : "unverified"}</span>}
+          {value.out_of_range && <span className="tag confirmed">suspect</span>}
+          {!fresh && <span className="tag">earlier sample</span>}
+        </span>
+      )}
+      {series.length > 1 && <Sparkline points={series} unit={value.unit} height={40} compact />}
+    </div>
+  );
+}
+
+/** A signal's numeric history, for its trend line. */
+function seriesOf(history: Sample[], id: string): { at: number; y: number }[] {
+  const out: { at: number; y: number }[] = [];
+  for (const s of history) {
+    const val = s.values[id]?.value;
+    if (val && (val.type === "number" || val.type === "integer")) out.push({ at: s.at, y: val.value });
+  }
+  return out;
 }
 
 /**

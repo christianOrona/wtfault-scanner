@@ -1,0 +1,427 @@
+/* Phone layout: see docs/PHONE-UI.md. Rules that change desktop belong inside @media (max-width: 760px).
+
+   Live data, Guided tests, Ask, and the change flow shared by Ask and Settings
+   on the car. The few rules outside the query below only restate, as classes,
+   what used to be inline styles, so a desktop window looks exactly as before. */
+
+/* Was an inline grid on LivePane. A 280 px picker column left about 74 px for
+   the gauges on a 400 px phone; on desktop it is the same two columns as ever. */
+.live-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
+
+/* Was an inline style on the "type an answer" line under a question. */
+.asked-back-hint { margin-top: 6px; font-size: 11px; }
+
+@media (max-width: 760px) {
+  /* ---------- live data ---------- */
+
+  .live-layout { display: block; }
+
+  .live-phone-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .live-phone-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .live-phone-title .faint { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Streaming status: one line. Each part keeps its words together, and the
+     middle one gives way first. */
+  .live-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: var(--text-faint);
+    min-width: 0;
+  }
+  .live-status > * { white-space: nowrap; }
+  .live-status .pill { flex: 0 0 auto; }
+  .live-status-what { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .live-status-rt { flex: 0 0 auto; }
+  .live-slow-chip {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 13px;
+    border-radius: 16px;
+    color: var(--caution);
+    border-color: #5c4a1e;
+    background: #2a2413;
+  }
+  .live-status + .hint-text { margin-top: -4px; margin-bottom: 10px; }
+
+  /* The row that opens the signal picker. */
+  .live-choose {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-height: 56px;
+    padding: 8px 32px 8px 14px;
+    margin-bottom: 10px;
+    text-align: left;
+    border-radius: 10px;
+  }
+  .live-choose::after {
+    content: "›";
+    position: absolute;
+    right: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 22px;
+    color: var(--text-faint);
+  }
+  .live-choose-sub { font-size: 13px; }
+  .live-socket { margin-top: 6px; font-size: 13px; }
+
+  /* The dashboard: two tiles a row, number first. */
+  .live-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .live-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    min-height: 112px;
+    padding: 10px 10px 6px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .live-tile:active { border-color: var(--accent); }
+  .live-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .live-tile-suspect { border-color: #5c2b2b; }
+  .live-tile-waiting { cursor: default; }
+  .live-tile-name {
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--text-dim);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .live-tile-sub { font-size: 12px; margin-top: 6px; }
+  .live-tile-value {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    column-gap: 4px;
+    min-width: 0;
+    margin-top: 2px;
+  }
+  .live-tile-num {
+    font-family: var(--mono);
+    font-size: clamp(26px, 8.4vw, 36px);
+    font-weight: 600;
+    line-height: 1.1;
+    /* Tabular figures: a tweening number must not shuffle its own width. */
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .live-tile-unit { font-size: 13px; color: var(--text-dim); }
+  .live-tile-text { margin-top: 4px; font-size: 14px; }
+  .live-tile-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .live-tile-tags .tag { font-size: 12px; padding: 0 5px; }
+  .live-tile .chart-box { margin-top: auto; padding-top: 4px; }
+  .live-tiles-note { font-size: 12px; margin: 8px 2px 0; }
+
+  /* A narrow phone turned sideways: three or four tiles a row. */
+  @media (orientation: landscape) {
+    .live-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  }
+
+  /* The picker sheet. */
+  .live-bulk { display: flex; gap: 8px; margin-bottom: 6px; }
+  .live-bulk > button { flex: 1; min-height: 44px; }
+  .live-cap { font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
+  .live-pick-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+  .live-pick-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: 52px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .live-pick-row.checked { border-color: var(--accent-dim); background: rgba(41, 182, 246, 0.06); }
+  .live-pick-row.disabled { cursor: not-allowed; opacity: 0.6; }
+  .live-pick-row input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--accent); }
+  .live-pick-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .live-pick-name { font-size: 15px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .live-pick-why {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-dim);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .live-pick-id { font-size: 12px; overflow-wrap: anywhere; }
+  .live-small-list { font-size: 12px; line-height: 1.7; margin-top: 6px; overflow-wrap: anywhere; }
+
+  /* Start/Stop and the interval, in the bar above the bottom navigation. */
+  .phone-actions > .live-interval {
+    flex: 0 0 auto;
+    width: 112px;
+    min-height: 52px;
+  }
+
+  /* ---------- guided tests ---------- */
+
+  .guided-head { margin-bottom: 12px; }
+  .guided-head .faint { font-size: 14px; margin-top: 2px; }
+  .guided-list { margin-bottom: 12px; }
+  .guided-card { min-height: 64px; }
+  .guided-card:disabled { opacity: 1; cursor: not-allowed; }
+  .guided-card:disabled .menu-label { color: var(--text-faint); }
+  .guided-why-not { color: var(--caution); }
+  .guided-back {
+    min-height: 44px;
+    margin: 0 0 8px -6px;
+    padding: 6px 10px;
+    border: none;
+    background: none;
+    color: var(--accent);
+  }
+  .guided-title { font-size: 18px; margin: 4px 0 4px; font-weight: 600; }
+  .guided-purpose { margin-bottom: 10px; }
+  .guided-next { font-size: 15px; }
+  .guided-conds { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .guided-conds li {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    background: var(--bg-raised);
+  }
+  .guided-mark {
+    flex: 0 0 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .guided-conds li.met .guided-mark { color: var(--ok); background: rgba(53, 208, 127, 0.12); }
+  .guided-conds li.unmet .guided-mark { color: var(--caution); background: rgba(255, 171, 46, 0.12); }
+  .guided-cond-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .guided-cond-value { font-size: 13px; }
+  .guided-small { font-size: 13px; margin: 6px 0; }
+
+  /* "Keep checking": a whole row, with a switch at the end. */
+  .guided-watch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 56px;
+    margin: 10px 0;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-raised);
+    cursor: pointer;
+  }
+  .guided-watch.disabled { opacity: 0.55; cursor: not-allowed; }
+  .guided-watch-text { display: flex; flex-direction: column; }
+  .guided-watch-text .faint { font-size: 13px; }
+  .guided-watch input.switch {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: 0 0 auto;
+    position: relative;
+    width: 48px;
+    height: 28px;
+    margin: 0;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--bg-inset);
+    cursor: inherit;
+    transition: background 120ms ease;
+  }
+  .guided-watch input.switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: transform 120ms ease;
+  }
+  .guided-watch input.switch:checked { background: var(--accent-dim); border-color: var(--accent); }
+  .guided-watch input.switch:checked::after { transform: translateX(20px); background: var(--accent-bright); }
+  .guided-watch input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .guided-results { margin-top: 16px; }
+  .guided-results .value-card + .value-card { margin-top: 8px; }
+
+  /* Measure says on itself why it is not ready, where a tooltip would be. */
+  .guided-measure {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.2;
+  }
+  .guided-measure-why { font-size: 12px; font-weight: 400; color: var(--text-dim); margin-top: 2px; }
+
+  /* ---------- ask ---------- */
+
+  .ask-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px 4px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    min-height: 48px;
+  }
+  .ask-council { font-size: 13px; min-width: 0; }
+  .ask-list { padding: 12px !important; overscroll-behavior: contain; }
+  .ask-empty { padding: 8px 4px 4px; }
+  .ask-empty p { margin: 6px 0 0; font-size: 14px; }
+
+  .ask-bubble-user {
+    margin: 12px 0 12px auto;
+    max-width: 85%;
+    width: fit-content;
+    padding: 10px 14px;
+    border-radius: 16px 16px 4px 16px;
+    background: var(--accent-dim);
+    border: 1px solid rgba(41, 182, 246, 0.35);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .ask-card { margin: 12px 0; padding: 12px; overflow-wrap: anywhere; }
+  .ask-card + .ask-card { margin-top: 12px; }
+  .ask-who {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 4px;
+  }
+  .ask-trace > details > summary { font-size: 13px !important; }
+  .ask-trace .events { overflow-wrap: anywhere; }
+
+  /* The assistant's question: its answers as large buttons, one a row. */
+  .asked-back-q { font-size: 15px; }
+  .asked-back-why { font-size: 13px; }
+  .asked-back .row { flex-direction: column; align-items: stretch; }
+  .asked-back button.mini {
+    width: 100%;
+    min-height: 48px;
+    font-size: 15px;
+    text-align: left;
+    padding: 10px 14px;
+  }
+  .asked-back-hint { font-size: 12px; }
+
+  /* Pinned at the bottom of the pane, above the bottom navigation. */
+  .ask-composer {
+    flex: 0 0 auto;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+    padding: 8px 10px 10px;
+  }
+  .ask-chips {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .ask-chips::-webkit-scrollbar { display: none; }
+  .ask-chip {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 6px 14px;
+    font-size: 14px;
+    border-radius: 18px;
+    white-space: nowrap;
+  }
+  .ask-compose-row { display: flex; align-items: flex-end; gap: 8px; }
+  .ask-box {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    max-height: 140px;
+    padding: 10px 14px;
+    resize: none;
+    border-radius: 22px;
+    line-height: 1.4;
+    font: inherit;
+    font-size: 16px;
+    color: var(--text);
+    background: var(--bg-inset);
+    border: 1px solid var(--line);
+    overflow-y: auto;
+  }
+  .ask-send {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 20px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ---------- change flow (Ask and Settings on the car) ---------- */
+
+  .change-actions > button { flex: 1 1 100%; min-height: 48px; }
+  .change-confirm-row { flex-direction: column; align-items: stretch; }
+  .change-confirm-row > input,
+  .change-confirm-row > button { width: 100%; min-height: 48px; }
+  .change-confirm-input { letter-spacing: 0.08em; }
+
+  /* The checks: a marker and the question beside it, wrapping, never wider
+     than the screen. */
+  table.change-checks, table.change-bytes { display: block; width: 100%; }
+  .change-checks tbody, .change-bytes tbody { display: block; }
+  .change-checks tr { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+  .change-checks td { display: block; padding: 0; border: none; min-width: 0; }
+  .change-checks td:first-child { flex: 0 0 18px; width: auto !important; font-weight: 700; }
+  .change-checks td:last-child { flex: 1; overflow-wrap: anywhere; }
+
+  /* The two records: the label above its bytes, and the bytes wrap. */
+  .change-bytes-wrap { overflow-x: visible !important; }
+  .change-bytes tr { display: block; padding: 4px 0; }
+  .change-bytes td { display: block; padding: 0; border: none; width: auto !important; }
+  .change-bytes td.faint { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .record-bytes { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
+}

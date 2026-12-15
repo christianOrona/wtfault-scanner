@@ -15,6 +15,9 @@ import { api } from "../api/client";
 import type { DownloadState, UpdateStatus } from "../api/types";
 import { highlightsOf } from "../releaseNotes";
 import { Spinner } from "./primitives";
+import { Sheet } from "./phone";
+import { PhoneStrip } from "./shell/PhoneShell";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 /** How long after the core comes up before asking.
  *
@@ -30,6 +33,9 @@ export function UpdateBanner({ coreUp }: { coreUp: boolean }) {
   const [quitting, setQuitting] = useState(false);
   const [notes, setNotes] = useState(false);
   const [download, setDownload] = useState<DownloadState | null>(null);
+  const phone = useIsPhone();
+  /** The phone's detail sheet. */
+  const [sheetOpen, setSheetOpen] = useState(false);
 
   useEffect(() => {
     if (!coreUp) return;
@@ -139,6 +145,98 @@ export function UpdateBanner({ coreUp }: { coreUp: boolean }) {
   // would sit on a spinner forever and look like a slow network.
   const downloadError = download?.stage === "failed" ? download.error : null;
 
+  // A phone gets one line, and the rest — notes, size, the checksum, both
+  // buttons — in a sheet. Same states, same two presses, same quiet line after
+  // "Not now" when something is already downloaded.
+  if (phone) {
+    if (dismissed && !(ready || downloading || installing || quitting)) return null;
+    const line = dismissed
+      ? ready || installing || quitting
+        ? `${status.latest} downloaded · restart to install`
+        : `Downloading ${status.latest}${percent != null ? ` (${percent}%)` : ""}…`
+      : ready
+      ? `${status.latest} is ready to install`
+      : downloading
+      ? `Downloading ${status.latest}${percent != null ? ` (${percent}%)` : ""}…`
+      : `${status.latest} is available`;
+    const action =
+      ready || installing || quitting ? (
+        <button className="primary" onClick={install} disabled={installing}>
+          {quitting ? <Spinner label="Restarting" /> : installing ? <Spinner label="Installing" /> : "Install and restart"}
+        </button>
+      ) : downloading ? (
+        <button className="primary" disabled>
+          <Spinner label={percent === null ? "Starting the download" : `Downloading ${percent}%`} />
+        </button>
+      ) : (
+        <button className="primary" onClick={startDownload}>
+          {downloadError ? "Try the download again" : "Download"}
+        </button>
+      );
+    return (
+      <>
+        <PhoneStrip
+          tone={failed || downloadError ? "serious" : "info"}
+          onClick={() => setSheetOpen(true)}
+        >
+          {line}
+        </PhoneStrip>
+        <Sheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          title={`${status.latest} is available`}
+          footer={
+            <>
+              {action}
+              {!dismissed && (
+                <button
+                  onClick={() => { setDismissed(true); setSheetOpen(false); }}
+                  disabled={installing}
+                >
+                  Not now
+                </button>
+              )}
+            </>
+          }
+        >
+          <p className="muted" style={{ marginTop: 0 }}>
+            You have {status.current}
+            {status.size != null && !ready && !downloading
+              ? ` · ${Math.max(1, Math.round(status.size / 1_000_000))} MB`
+              : ""}
+          </p>
+          {ready && (
+            <p className="muted">
+              Downloaded and checked — installs when you say so.
+              {download.verified_against.length
+                ? ` SHA-256 matched: ${download.verified_against.join(", ")}.`
+                : ""}
+            </p>
+          )}
+          {(failed || downloadError) && <p className="text-danger">{failed ?? downloadError}</p>}
+          {status.notes && (
+            <div className="update-notes">
+              {highlightsOf(status.notes).map((h) => (
+                <div className="update-note" key={h.headline}>
+                  <span className="update-note-mark" aria-hidden="true" />
+                  <div className="update-note-text">
+                    <div className="update-note-head">{h.headline}</div>
+                    {h.body && <div className="update-note-body">{h.body}</div>}
+                  </div>
+                </div>
+              ))}
+              {status.url && (
+                <a className="update-note-more" href={status.url} target="_blank" rel="noopener noreferrer">
+                  All of it on GitHub
+                </a>
+              )}
+            </div>
+          )}
+        </Sheet>
+      </>
+    );
+  }
+
   // "Not now" puts the offer away, not an update somebody already fetched.
   // Once the bytes are on disk, or on their way, the one thing left to say is
   // that a restart finishes it, so that stays: one line, no notes, nothing to
@@ -153,7 +251,7 @@ export function UpdateBanner({ coreUp }: { coreUp: boolean }) {
             : `Downloading ${status.latest}${percent != null ? ` (${percent}%)` : ""}…`}
         </span>
         {(failed || downloadError) && (
-          <span className="cls-bus_error">{failed ?? downloadError}</span>
+          <span className="text-danger">{failed ?? downloadError}</span>
         )}
         {(ready || installing || quitting) && (
           <button className="mini" onClick={install} disabled={installing}>
@@ -190,7 +288,7 @@ export function UpdateBanner({ coreUp }: { coreUp: boolean }) {
           <span className="faint">{Math.max(1, Math.round(status.size / 1_000_000))} MB</span>
         )}
         {(failed || downloadError) && (
-          <span className="cls-bus_error">{failed ?? downloadError}</span>
+          <span className="text-danger">{failed ?? downloadError}</span>
         )}
       </div>
       <div className="row" style={{ gap: 8 }}>
