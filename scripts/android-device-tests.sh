@@ -6,12 +6,14 @@
 # 2. The real app, end to end: launch it, ask its core for a database export
 #    and a CSV export, and check that each is staged and the share sheet comes
 #    up, and that the app is still there once the sheet is dismissed.
+# 3. Pictures of the phone layout on the virtual vehicle (not a test).
 #
 # Runs against the one emulator or phone adb sees. Needs an x86_64 build first,
 # which also writes Tauri's generated Gradle files:
 #   (cd apps/desktop && npx tauri android build --debug --apk --target x86_64)
 # Used by the android-emulator job in .github/workflows/check.yml. Screenshots
-# of the share sheet go to gen/android/app/build/reports/share-sheet/.
+# of the share sheet go to gen/android/app/build/reports/share-sheet/, and
+# pictures of each phone screen (3, not a test) to .../reports/phone-ui/.
 set -u
 android="$(cd "$(dirname "$0")/../apps/desktop/src-tauri/gen/android" && pwd)"
 cd "$android"
@@ -149,6 +151,86 @@ if check_export "CSV export" "$reply"; then
   dismiss_share_sheet || fail "Back did not close the share sheet"
   in_front "$pkg/.MainActivity" || fail "the app did not come back after the share sheet"
 fi
+
+
+# --- 3. Pictures of the phone layout -----------------------------------------
+# Not a test: screenshots of each phone screen against the virtual vehicle, so
+# a layout change can be looked at without a phone. A step that cannot find its
+# button says so and the pictures carry on; nothing here fails the job.
+phone_ui=app/build/reports/phone-ui
+mkdir -p "$phone_ui"
+
+# tap TEXT: tap the on-screen element whose text or description is TEXT. The
+# WebView's own accessibility tree is what uiautomator reads, so this finds the
+# app's buttons by their words rather than by guessed coordinates.
+tap() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb exec-out cat /sdcard/ui.xml > "$phone_ui/last-ui.xml" 2>/dev/null
+  local at
+  at=$(python3 - "$1" "$phone_ui/last-ui.xml" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+want, path = sys.argv[1], sys.argv[2]
+try:
+    root = ET.parse(path).getroot()
+except Exception:
+    sys.exit(0)
+hits = []
+for n in root.iter("node"):
+    words = [(n.get("text") or "").strip(), (n.get("content-desc") or "").strip()]
+    if want in words:
+        m = re.findall(r"\d+", n.get("bounds") or "")
+        if len(m) == 4:
+            x1, y1, x2, y2 = map(int, m)
+            if x2 > x1 and y2 > y1:
+                hits.append(((x1 + x2) // 2, (y1 + y2) // 2))
+if hits:
+    # The bottom-most match: the nav button rather than a heading of the same name.
+    x, y = max(hits, key=lambda p: p[1])
+    print(x, y)
+PY
+)
+  if [ -z "$at" ]; then
+    echo "phone pictures: no \"$1\" on screen"
+    return 1
+  fi
+  adb shell input tap $at
+  sleep "${2:-2}"
+}
+
+shot() {
+  adb exec-out screencap -p > "$phone_ui/$1.png" || echo "phone pictures: no picture of $1"
+}
+
+back() {
+  adb shell input keyevent KEYCODE_BACK
+  sleep 1.5
+}
+
+echo "--- phone layout pictures"
+adb shell wm size
+adb shell wm density
+in_front "$pkg/.MainActivity" || adb shell am start -W -n "$pkg/.MainActivity" > /dev/null
+sleep 2
+shot 01-connect
+if tap "Virtual vehicle" 1 && tap "Connect" 10; then
+  shot 02-check
+  tap "Connected" && { shot 03-connection-sheet; back; }
+  tap "Codes" 3 && shot 04-codes
+  tap "Whole car" && shot 05-whole-car
+  tap "Live" && shot 06-live
+  tap "Start" 6 && shot 07-live-running
+  tap "Stop" 1 || true
+  tap "Guided tests" && shot 08-guided-tests
+  tap "Ask" && shot 09-ask
+  tap "More" && shot 10-more
+  tap "Sessions" 3 && shot 11-sessions
+  back && shot 12-back-to-more
+  tap "App settings" 3 && shot 13-app-settings
+  back; back && shot 14-back-to-check
+else
+  echo "phone pictures: could not connect to the virtual vehicle from the screen"
+fi
+ls "$phone_ui"
 
 adb shell pidof "$pkg" > /dev/null || fail "the app is no longer running"
 

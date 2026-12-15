@@ -261,6 +261,7 @@ jobs:
           path: |
             apps/desktop/src-tauri/gen/android/app/build/reports/androidTests/
             apps/desktop/src-tauri/gen/android/app/build/reports/share-sheet/
+            apps/desktop/src-tauri/gen/android/app/build/reports/phone-ui/
             apps/desktop/src-tauri/gen/android/app/build/reports/logcat.txt
           if-no-files-found: ignore
           retention-days: 14
