@@ -74,8 +74,11 @@ async function connect() {
   return false;
 }
 
+// userGesture: a press made here counts as the person's, as a real tap does.
+// Without it the page's history entries are made without a gesture, Chromium
+// skips them, and Back would leave the app where a real tap would not.
 async function js(expression) {
-  const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  const r = await cdp("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true });
   return r.result?.value;
 }
 
