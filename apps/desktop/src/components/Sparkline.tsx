@@ -36,12 +36,22 @@ export function Sparkline({
   unit,
   height = 90,
   tone,
+  compact = false,
 }: {
   points: { at: number; y: number }[];
   unit: string | null;
   height?: number;
   /** CSS colour for the trace. Defaults to the accent. */
   tone?: string;
+  /**
+   * A trend line under a phone dashboard tile, about 160 px wide.
+   *
+   * The 40 px left gutter for the axis numbers would take a quarter of a tile
+   * that small, and labels at 10 px under a 32 px reading are noise. The tile
+   * already shows the number and its unit; the line only has to show which way
+   * it is going. Tapping the tile opens the full chart, with its axis.
+   */
+  compact?: boolean;
 }) {
   const [, forceFrame] = useState(0);
   const axis = useRef<{ min: number; max: number } | null>(null);
@@ -76,10 +86,10 @@ export function Sparkline({
   // looked wrong without looking obviously broken.
   const W = width || 400;
   const H = height;
-  const PAD_L = 40;
-  const PAD_R = 10;
-  const PAD_T = 10;
-  const PAD_B = 16;
+  const PAD_L = compact ? 2 : 40;
+  const PAD_R = compact ? 4 : 10;
+  const PAD_T = compact ? 4 : 10;
+  const PAD_B = compact ? 3 : 16;
 
   // The window ends now, not at the last sample, so the gap a slow adapter
   // leaves is visible rather than compressed away.
@@ -123,12 +133,15 @@ export function Sparkline({
   const stroke = tone ?? "var(--accent)";
 
   return (
-    <div ref={setBox} className="chart-box">
+    <div ref={setBox} className={`chart-box${compact ? " chart-box-compact" : ""}`}>
     <svg
       className="chart"
       viewBox={`0 0 ${W} ${H}`}
       width={W}
       height={H}
+      // `.chart` sets a 120 px height for the full chart; a compact trace is
+      // exactly as tall as it says, so the tile does not grow a blank band.
+      style={compact ? { height: H } : undefined}
       role="img"
       aria-label={`trend over the last ${Math.round(WINDOW_MS / 1000)} seconds`}
     >
@@ -139,13 +152,17 @@ export function Sparkline({
         </linearGradient>
       </defs>
 
-      <line className="grid" x1={PAD_L} y1={y(max)} x2={W - PAD_R} y2={y(max)} />
-      <line className="grid" x1={PAD_L} y1={y(min)} x2={W - PAD_R} y2={y(min)} />
-      <text className="chart-label" x={2} y={y(max) + 3.5}>{fmt(max)}</text>
-      <text className="chart-label" x={2} y={y(min) + 3.5}>{fmt(min)}</text>
-      <text className="chart-label" x={W - PAD_R} y={H - 4} textAnchor="end">
-        {Math.round(WINDOW_MS / 1000)}s{unit ? ` - ${unit}` : ""}
-      </text>
+      {!compact && (
+        <>
+          <line className="grid" x1={PAD_L} y1={y(max)} x2={W - PAD_R} y2={y(max)} />
+          <line className="grid" x1={PAD_L} y1={y(min)} x2={W - PAD_R} y2={y(min)} />
+          <text className="chart-label" x={2} y={y(max) + 3.5}>{fmt(max)}</text>
+          <text className="chart-label" x={2} y={y(min) + 3.5}>{fmt(min)}</text>
+          <text className="chart-label" x={W - PAD_R} y={H - 4} textAnchor="end">
+            {Math.round(WINDOW_MS / 1000)}s{unit ? ` - ${unit}` : ""}
+          </text>
+        </>
+      )}
 
       <path className="area" d={area} fill={`url(#${gradientId.current})`} />
       <path className="line" d={d} stroke={stroke} vectorEffect="non-scaling-stroke" />

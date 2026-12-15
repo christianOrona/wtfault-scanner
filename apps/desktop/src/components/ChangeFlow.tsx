@@ -43,6 +43,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { ApplyResult, ChangePlan, ToolResult } from "../api/types";
 import { ErrorBanner, FailedResult, Spinner, Warnings } from "./primitives";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 const PHRASE = "CHANGE";
 
@@ -73,6 +75,11 @@ export function ChangeFlow({
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const phone = useIsPhone();
+  // While bytes are going to the car, Android's Back does nothing. Falling
+  // through to the screen's own Back would unmount this flow and lose the
+  // read-back that says whether the module took the change.
+  useBackHandler(step.kind === "working", () => false);
 
   const preview = useCallback(async () => {
     setStep({ kind: "previewing" });
@@ -164,7 +171,7 @@ export function ChangeFlow({
       )}
 
       {step.kind === "planned" && p && (
-        <div className="row" style={{ marginTop: 10, gap: 8 }}>
+        <div className="row change-actions" style={{ marginTop: 10, gap: 8 }}>
           {offerable && (
             <button className="primary" onClick={() => setStep({ kind: "confirming" })}>
               {desired === "on" ? "Turn it on" : "Turn it off"}
@@ -222,18 +229,23 @@ export function ChangeFlow({
           <label htmlFor={`confirm-${featureId}`} className="faint" style={{ fontSize: 12 }}>
             Type {PHRASE} to confirm
           </label>
-          <div className="row" style={{ gap: 8, marginTop: 4 }}>
+          <div className="row change-confirm-row" style={{ gap: 8, marginTop: 4 }}>
             <input
               id={`confirm-${featureId}`}
               type="text"
+              className="change-confirm-input"
               value={typed}
-              autoFocus
+              // Not on a phone: the keyboard would come up over the warning
+              // above before anyone had read it. The box is one tap away.
+              autoFocus={!phone}
               spellCheck={false}
               autoComplete="off"
+              autoCapitalize="characters"
+              enterKeyHint="done"
               placeholder={PHRASE}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && armed) void go(); }}
-              style={{ width: 140 }}
+              style={phone ? undefined : { width: 140 }}
             />
             <button className="primary" disabled={!armed} onClick={() => void go()}>
               Change it
@@ -352,7 +364,7 @@ export function PlanChecks({ plan }: { plan: ChangePlan }) {
   return (
     <div style={{ marginTop: 12 }}>
       {shownFailed.length > 0 && (
-        <table>
+        <table className="change-checks">
           <tbody>
             {shownFailed.map((c) => (
               <tr key={c.id}>
@@ -375,7 +387,7 @@ export function PlanChecks({ plan }: { plan: ChangePlan }) {
           {passed.length} check{passed.length === 1 ? "" : "s"} passed
           {plan.needs_write_gate_probe && " — and one the app will do first"}
         </summary>
-        <table>
+        <table className="change-checks">
           <tbody>
             {passed.map((c) => (
               <tr key={c.id}>
@@ -419,8 +431,8 @@ export function BytesToChange({ bytes }: { bytes: NonNullable<ChangePlan["bytes"
           back exactly as it was read.
         </p>
       )}
-      <div style={{ overflowX: "auto", marginTop: 6 }}>
-        <table>
+      <div className="change-bytes-wrap" style={{ overflowX: "auto", marginTop: 6 }}>
+        <table className="change-bytes">
           <tbody>
             <tr>
               <td className="faint" style={{ width: 60 }}>now</td>
@@ -444,7 +456,7 @@ export function BytesToChange({ bytes }: { bytes: NonNullable<ChangePlan["bytes"
 function RecordBytes({ hex, mark }: { hex: string; mark: number }) {
   const bytes = hex.replace(/\s+/g, "").match(/.{1,2}/g) ?? [];
   return (
-    <span className="mono" style={{ letterSpacing: "0.04em" }}>
+    <span className="mono record-bytes" style={{ letterSpacing: "0.04em" }}>
       {bytes.map((b, i) => (
         <span
           key={i}

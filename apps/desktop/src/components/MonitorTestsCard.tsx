@@ -27,6 +27,9 @@ import { api, describeError } from "../api/client";
 import type { MonitorReading, MonitorTestsData, ToolResult } from "../api/types";
 import { ErrorBanner, Spinner } from "./primitives";
 import { WhereItIs, isPlaced } from "./WhereItIs";
+import { Disclosure } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { CheckCard, Stat, StatGrid } from "./stats";
 
 /** Under this much of the limit band left, a passing result is worth flagging. */
 const MARGINAL = 0.1;
@@ -86,20 +89,21 @@ export function MonitorTestsCard({
   const data = result?.success ? result.data : null;
 
   return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div>
-          <strong>Self-test measurements</strong>
-          <div className="faint">
-            What the car measured, next to the limit it judges itself by — this is where a
-            part that is wearing out shows up before it sets a code.
-          </div>
-        </div>
+    <CheckCard
+      title="Self-test measurements"
+      intro={
+        <>
+          What the car measured, next to the limit it judges itself by — this is where a
+          part that is wearing out shows up before it sets a code.
+        </>
+      }
+      action={
         <button onClick={() => void read()} disabled={busy}>
           {busy ? <Spinner label="Reading" /> : "Re-check"}
         </button>
-      </div>
-
+      }
+      {...summarise(busy, !!error, result, data)}
+    >
       <ErrorBanner error={error} />
 
       {result && !result.success && (
@@ -133,8 +137,36 @@ export function MonitorTestsCard({
       {data && data.supported && (
         <MonitorBody data={data} result={result!} onEvidence={onEvidence} />
       )}
-    </div>
+    </CheckCard>
   );
+}
+
+/** The folded line on a phone. */
+function summarise(
+  busy: boolean,
+  errored: boolean,
+  result: ToolResult<MonitorTestsData> | null,
+  data: MonitorTestsData | null | undefined,
+): { summary?: string; tone?: string } {
+  if (busy) return { summary: "Reading…" };
+  if (errored || (result && !result.success)) return { summary: "Could not be read", tone: "var(--caution)" };
+  if (!data) return {};
+  if (!data.supported) {
+    return { summary: data.layout_not_decoded ? "Older layout, not decoded" : "Not offered on this vehicle" };
+  }
+  const threshold = data.marginal_threshold ?? MARGINAL;
+  const s = data.monitors.map((m) => standing(m, threshold));
+  const failed = s.filter((x) => x === "failed").length;
+  const marginal = s.filter((x) => x === "marginal").length;
+  if (!s.length) return { summary: "No results yet" };
+  if (failed) {
+    return {
+      summary: `${failed} outside limits${marginal ? ` · ${marginal} close` : ""}`,
+      tone: TONE.failed,
+    };
+  }
+  if (marginal) return { summary: `${marginal} of ${s.length} close to the limit`, tone: TONE.marginal };
+  return { summary: `All ${s.length} within limits`, tone: TONE.passed };
 }
 
 function MonitorBody({
@@ -150,6 +182,7 @@ function MonitorBody({
   const rows = data.monitors.map((m) => ({ m, s: standing(m, threshold) }));
   const failed = rows.filter((r) => r.s === "failed");
   const marginal = rows.filter((r) => r.s === "marginal");
+  const phone = useIsPhone();
 
   if (rows.length === 0) {
     return (
@@ -165,7 +198,7 @@ function MonitorBody({
 
   return (
     <>
-      <div className="row" style={{ marginTop: 12, gap: 20 }}>
+      <StatGrid style={{ marginTop: 12, gap: 20 }} columns={3}>
         <Stat label="Tests reported" value={String(rows.length)} />
         <Stat
           label="Outside limits"
@@ -177,9 +210,42 @@ function MonitorBody({
           value={String(marginal.length)}
           tone={marginal.length ? "var(--caution)" : "var(--ok)"}
         />
-      </div>
+      </StatGrid>
 
-      {marginal.length > 0 && (
+      {/* On a phone: the verdict in one bold line, the reasoning behind Why?.
+          The names of the parts stay in view, because they are the finding. */}
+      {phone && marginal.length > 0 && (
+        <div className="banner caution" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">wearing out</span>
+          <div>
+            <strong>
+              {marginal.length} passing but close to failing: {marginal.map((r) => r.m.name).join(", ")}.
+            </strong>
+            <Disclosure summary="Why?">
+              Nothing here has set a warning light, and nothing has to be fixed today. But
+              these are the parts heading for a code. Worth pricing before you buy, and worth
+              re-checking after a longer drive, since a single test can be unrepresentative.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+      {phone && failed.length > 0 && (
+        <div className="banner serious" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">failing</span>
+          <div>
+            <strong>
+              {failed.length} outside the car&apos;s own limits: {failed.map((r) => r.m.name).join(", ")}.
+            </strong>
+            <Disclosure summary="Why?">
+              {failed.length === 1 ? "This self-test" : "These self-tests"} measured outside the
+              limits the car itself sets. A failure here normally becomes a stored code and a
+              warning light once the car has confirmed it on a second drive.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+
+      {!phone && marginal.length > 0 && (
         <div className="banner caution" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">wearing out</span>
           <div>
@@ -197,7 +263,7 @@ function MonitorBody({
         </div>
       )}
 
-      {failed.length > 0 && (
+      {!phone && failed.length > 0 && (
         <div className="banner serious" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">failing</span>
           <div>
@@ -222,7 +288,20 @@ function MonitorBody({
         </div>
       ))}
 
-      {!failed.length && !marginal.length && (
+      {phone && !failed.length && !marginal.length && (
+        <div className="banner info" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">all clear</span>
+          <div>
+            <strong>Every self-test is comfortably inside its limits.</strong>
+            <Disclosure summary="Why?">
+              Every self-test the car reported is comfortably inside its own limits — not just
+              passing, but with room to spare. This is the strongest emissions evidence an
+              OBD-II scan can give.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+      {!phone && !failed.length && !marginal.length && (
         <div className="banner info" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">all clear</span>
           <span>
@@ -233,19 +312,24 @@ function MonitorBody({
         </div>
       )}
 
-      <table style={{ marginTop: 12 }}>
+      {phone && (
+        <div className="faint pc-small" style={{ marginTop: 12 }}>
+          Each bar fills toward the car&apos;s own limit: a full bar is about to fail.
+        </div>
+      )}
+      <table style={{ marginTop: 12 }} className="pc-monitor">
         <tbody>
           {rows.map(({ m, s }) => (
             <tr key={`${m.mid}-${m.tid}`}>
               <td>
                 {m.name}
                 {m.unknown_monitor && (
-                  <span className="faint" style={{ marginLeft: 6, fontSize: 11 }}>
+                  <span className="faint pc-small" style={{ marginLeft: 6, fontSize: 11 }}>
                     not in this build's catalogue
                   </span>
                 )}
                 {m.system && (
-                  <div className="faint" style={{ fontSize: 11 }}>
+                  <div className="faint pc-small" style={{ fontSize: 11 }}>
                     {m.system}
                   </div>
                 )}
@@ -263,7 +347,7 @@ function MonitorBody({
         </tbody>
       </table>
 
-      <details style={{ marginTop: 10 }}>
+      <details style={{ marginTop: 10 }} className="pc-fold">
         <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
           the numbers behind each test
         </summary>
@@ -276,7 +360,7 @@ function MonitorBody({
             against a real vehicle by this project. Raw counts are shown alongside.
           </span>
         </div>
-        <table style={{ marginTop: 6 }}>
+        <table style={{ marginTop: 6 }} className="pc-stack">
           <thead>
             <tr>
               <th>Test</th>
@@ -288,14 +372,15 @@ function MonitorBody({
           <tbody>
             {rows.map(({ m }) => (
               <tr key={`raw-${m.mid}-${m.tid}`}>
-                <td className="mono">
+                <td className="mono" data-label="Test">
                   {hex(m.mid)}.{hex(m.tid)}
+                  {phone && <span className="faint pc-sans"> {m.name}</span>}
                 </td>
-                <td className="mono">{scaled(m.value, m.unit)}</td>
-                <td className="mono">
+                <td className="mono" data-label="Measured">{scaled(m.value, m.unit)}</td>
+                <td className="mono" data-label="Limits">
                   {scaled(m.min, m.unit)} – {scaled(m.max, m.unit)}
                 </td>
-                <td className="mono faint">
+                <td className="mono faint" data-label="Raw">
                   {m.raw.value} in {m.raw.min}–{m.raw.max}
                 </td>
               </tr>
@@ -328,22 +413,6 @@ function distinctPlaces(tests: MonitorReading[]): MonitorReading[] {
   });
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
-  return (
-    <div>
-      <div
-        className="faint"
-        style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}
-      >
-        {label}
-      </div>
-      <div className="value-big" style={{ fontSize: 16, color: tone }}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
 /**
  * How much of the limit band is left, drawn.
  *
@@ -354,7 +423,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 function MarginBar({ margin, standing }: { margin: number | null; standing: Standing }) {
   if (margin == null) {
     return (
-      <span className="faint" style={{ fontSize: 11 }}>
+      <span className="faint pc-small" style={{ fontSize: 11 }}>
         limits give no range
       </span>
     );
@@ -363,7 +432,7 @@ function MarginBar({ margin, standing }: { margin: number | null; standing: Stan
   // grows as the part gets worse.
   const used = standing === "failed" ? 1 : Math.min(1, Math.max(0, 1 - margin / 0.5));
   return (
-    <div title={`${Math.round(margin * 100)}% of the limit band remaining`}>
+    <div className="pc-margin" title={`${Math.round(margin * 100)}% of the limit band remaining`}>
       <div
         style={{
           height: 6,
@@ -375,7 +444,7 @@ function MarginBar({ margin, standing }: { margin: number | null; standing: Stan
       >
         <div style={{ width: `${used * 100}%`, height: "100%", background: TONE[standing] }} />
       </div>
-      <div className="faint" style={{ fontSize: 11, marginTop: 2 }}>
+      <div className="faint pc-small" style={{ fontSize: 11, marginTop: 2 }}>
         {standing === "failed" ? "past the limit" : `${Math.round(margin * 100)}% margin left`}
       </div>
     </div>

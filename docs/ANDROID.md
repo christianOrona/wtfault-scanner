@@ -9,8 +9,9 @@ contract and the React interface are shared. Android only owns two things:
 - **How it reaches the adapter.** A phone has no serial ports. A Kotlin plugin
   owns the Bluetooth socket and the shell installs it as the core's *platform
   link* provider, so paired adapters are listed and opened like ports.
-- **Its layout.** Below 760 px wide the interface stacks, and anything wider
-  than the screen scrolls inside its own box.
+- **Its layout.** Below 760 px wide the interface switches to a phone
+  layout: a bottom bar, one main action per screen, sheets instead of side
+  panels. [PHONE-UI.md](PHONE-UI.md) explains it.
 
 If a bug ever has to be fixed twice, once per platform, the split is in the
 wrong place.

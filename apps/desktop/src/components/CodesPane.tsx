@@ -15,6 +15,8 @@ import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitive
 import { PaneIntro, useExplain } from "../explain";
 import { saveFile, scanFilename, toCsv, whereSaved } from "./exportFile";
 import { ClearCodesDialog } from "./ClearCodesDialog";
+import { ActionMenu, PhoneActions } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
   moduleKey,
@@ -67,9 +69,27 @@ export function CodesPane({
   const { easy } = useExplain();
   const [clearing, setClearing] = useState(false);
   const [cleared, setCleared] = useState<ToolResult<ClearResult> | null>(null);
+  const phone = useIsPhone();
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   const dtcs = result?.data?.dtcs ?? [];
+
+  function exportCodes() {
+    void saveFile(
+      scanFilename("codes", null, "csv"),
+      toCsv(
+        ["code", "status", "module", "description", "source", "structural"],
+        dtcs.map((d) => [
+          d.code,
+          d.status,
+          d.module,
+          d.description ?? "",
+          d.verification ?? "",
+          d.structural_summary ?? "",
+        ]),
+      ),
+    ).then((r) => setSavedTo(whereSaved(r))).catch(() => setSavedTo("could not save"));
+  }
 
   return (
     <div className="pane">
@@ -79,6 +99,33 @@ export function CodesPane({
           <strong>Trouble codes</strong>
           {!easy && <span className="faint mono">{moduleKey}</span>}
         </div>
+        {/* On a phone the one main action, Re-read, is pinned at the bottom
+            and the rest go in a menu, with Clear last and marked. */}
+        {phone ? (
+          <ActionMenu
+            items={[
+              {
+                label: frameBusy ? "Reading freeze frame…" : "Read freeze frame",
+                detail: "The snapshot the engine saved when a fault was recorded.",
+                onSelect: () => void readFreezeFrame(),
+                disabled: frameBusy || !result?.success,
+              },
+              {
+                label: "Export",
+                detail: "The codes as a spreadsheet file.",
+                onSelect: exportCodes,
+                disabled: !dtcs.length,
+              },
+              {
+                label: "Clear codes",
+                detail: "Erase stored codes, freeze frames and self-test results. Cannot be undone.",
+                onSelect: () => setClearing(true),
+                disabled: busy || !result?.success,
+                danger: true,
+              },
+            ]}
+          />
+        ) : (
         <div className="row">
           <button onClick={() => void readFreezeFrame()} disabled={frameBusy || !result?.success}>
             {frameBusy ? <Spinner label="Reading" /> : "Read freeze frame"}
@@ -88,22 +135,7 @@ export function CodesPane({
           </button>
           <button
             disabled={!dtcs.length}
-            onClick={() =>
-              void saveFile(
-                scanFilename("codes", null, "csv"),
-                toCsv(
-                  ["code", "status", "module", "description", "source", "structural"],
-                  dtcs.map((d) => [
-                    d.code,
-                    d.status,
-                    d.module,
-                    d.description ?? "",
-                    d.verification ?? "",
-                    d.structural_summary ?? "",
-                  ]),
-                ),
-              ).then((r) => setSavedTo(whereSaved(r))).catch(() => setSavedTo("could not save"))
-            }
+            onClick={exportCodes}
           >
             Export
           </button>
@@ -118,6 +150,7 @@ export function CodesPane({
             Clear codes
           </button>
         </div>
+        )}
       </div>
 
       {cleared && (() => {
@@ -183,6 +216,12 @@ export function CodesPane({
               <div className="card muted">
                 {easy ? "This computer has no fault codes stored. Nothing has gone wrong that it thought was worth writing down." : "No stored, pending or permanent codes on this module."}
               </div>
+            ) : phone ? (
+              // A card per code: a table of four columns does not fit a phone,
+              // and the code is what somebody reads out to a mechanic.
+              <div className="pc-dtc-list">
+                {dtcs.map((d) => <DtcCard key={`${d.code}-${d.status}`} dtc={d} />)}
+              </div>
             ) : (
               <table>
                 <thead>
@@ -205,7 +244,7 @@ export function CodesPane({
                 found it. */}
             {placesOf(dtcs).map((place) => (
               <div key={place.key} style={{ marginTop: 12 }}>
-                <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
+                <div className="faint pc-small" style={{ fontSize: 12, marginBottom: 4 }}>
                   <span className="mono">{place.codes.join(", ")}</span>
                   {place.codes.length === 1 ? " is about this:" : " are about this:"}
                 </div>
@@ -251,7 +290,7 @@ export function CodesPane({
                     </div>
                   </div>
                   <Warnings warnings={frame.warnings} />
-                  <div className="grid-2" style={{ marginTop: 10 }}>
+                  <div className="grid-2 pc-one-col" style={{ marginTop: 10 }}>
                     {frame.values.map((v) => (
                       <Value key={v.signal_id} value={v} onEvidence={onEvidence} />
                     ))}
@@ -263,6 +302,12 @@ export function CodesPane({
           )}
         </>
       )}
+
+      <PhoneActions>
+        <button className="primary" onClick={() => void read()} disabled={busy}>
+          {busy ? <Spinner label="Reading codes" /> : "Re-read codes"}
+        </button>
+      </PhoneActions>
     </div>
   );
 }
@@ -303,5 +348,28 @@ function DtcRow({ dtc }: { dtc: Dtc }) {
         </td>
       </tr>
     </>
+  );
+}
+
+/** One code on a phone: the code big, its status beside it, then what it means. */
+function DtcCard({ dtc }: { dtc: Dtc }) {
+  return (
+    <div className="card pc-dtc">
+      <div className="pc-dtc-head">
+        <span className="mono pc-dtc-code">{dtc.code}</span>
+        <span className={`tag ${dtc.status}`}>{dtc.status}</span>
+      </div>
+      <div className="pc-dtc-desc">
+        {dtc.description ?? (
+          <span className="faint">
+            Not in the catalog. It decoded structurally as: {dtc.structural_summary ?? "unknown"}
+          </span>
+        )}
+      </div>
+      <div className="faint pc-small">
+        {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
+        {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
+      </div>
+    </div>
   );
 }

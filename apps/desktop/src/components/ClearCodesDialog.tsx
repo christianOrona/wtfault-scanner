@@ -23,6 +23,9 @@ import { useState } from "react";
 import { api, describeError } from "../api/client";
 import type { ClearResult, Dtc, ToolResult } from "../api/types";
 import { ErrorBanner, Spinner } from "./primitives";
+import { Disclosure } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 const PHRASE = "CLEAR";
 
@@ -47,6 +50,12 @@ export function ClearCodesDialog({
   const [onlyAll, setOnlyAll] = useState<string | null>(null);
 
   const armed = typed.trim().toUpperCase() === PHRASE;
+  const phone = useIsPhone();
+  // Android's Back cancels, as Cancel does. Not while it is clearing: the
+  // request has gone and closing would hide its answer, so Back is refused
+  // then rather than passed on to the screen behind, which would unmount the
+  // codes pane and lose the answer just the same.
+  useBackHandler(true, () => (busy ? false : onClose()));
 
   async function clear(scope: string | undefined) {
     if (!armed) return;
@@ -72,8 +81,8 @@ export function ClearCodesDialog({
   }
 
   return (
-    <div className="overlay" role="dialog" aria-modal="true" aria-labelledby="clear-title">
-      <div className="dialog" style={{ width: "min(560px, 100%)" }}>
+    <div className="overlay pc-clear-overlay" role="dialog" aria-modal="true" aria-labelledby="clear-title">
+      <div className="dialog pc-clear" style={{ width: "min(560px, 100%)" }}>
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h1 id="clear-title">Clear the stored codes?</h1>
           <button onClick={onClose} disabled={busy}>Cancel</button>
@@ -83,6 +92,38 @@ export function ClearCodesDialog({
           This erases what the vehicle has recorded. It does not repair anything.
         </p>
 
+        {phone ? (
+          // The same three facts, one line each, so all three fit on the
+          // screen above the box. The full sentences are one tap away.
+          <div className="banner serious">
+            <span className="b-code">this is not undoable</span>
+            <div>
+              <ul className="pc-clear-list">
+                <li><strong>Self-tests reset:</strong> fails an emissions test until driven 50 to 100 miles.</li>
+                <li><strong>Freeze frames destroyed:</strong> usually the most useful evidence.</li>
+                <li><strong>Nothing is fixed:</strong> a fault still there brings its code back.</li>
+              </ul>
+              <Disclosure summary="What each of these means">
+                <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+                  <li style={{ marginBottom: 6 }}>
+                    <strong>The self-test results reset.</strong> Until the vehicle has been driven
+                    properly again — usually 50 to 100 miles of mixed driving — it will fail an
+                    emissions test on that alone, however healthy it is.
+                  </li>
+                  <li style={{ marginBottom: 6 }}>
+                    <strong>The freeze frames are destroyed.</strong> Those are the snapshots of what
+                    the engine was doing at the moment each fault was recorded, and they are usually
+                    the most useful evidence on the whole scan.
+                  </li>
+                  <li>
+                    <strong>Nothing is fixed.</strong> If the fault is still present the code returns
+                    within a few drives — only now without the history that explained it.
+                  </li>
+                </ul>
+              </Disclosure>
+            </div>
+          </div>
+        ) : (
         <div className="banner serious">
           <span className="b-code">this is not undoable</span>
           <div>
@@ -105,6 +146,7 @@ export function ClearCodesDialog({
             </ul>
           </div>
         </div>
+        )}
 
         {codes.length > 0 && (
           <div className="section" style={{ marginTop: 4 }}>
@@ -137,14 +179,16 @@ export function ClearCodesDialog({
             id="clear-confirm"
             type="text"
             value={typed}
-            autoFocus
+            // Not on a phone: the keyboard would come up over the warning
+            // this dialog exists to show.
+            autoFocus={!phone}
             spellCheck={false}
             autoComplete="off"
             placeholder={PHRASE}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && armed && !onlyAll) void clear(moduleKey ?? undefined); }}
           />
-          <span className="faint" style={{ fontSize: 12 }}>
+          <span className="faint pc-small" style={{ fontSize: 12 }}>
             The engine must be off and the vehicle stationary. The app checks before sending.
           </span>
         </div>
@@ -161,7 +205,7 @@ export function ClearCodesDialog({
           </div>
         )}
 
-        <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+        <div className="row pc-clear-buttons" style={{ justifyContent: "flex-end", marginTop: 4 }}>
           <button onClick={onClose} disabled={busy}>Keep the codes</button>
           {onlyAll ? (
             <button className="danger" onClick={() => void clear(undefined)} disabled={!armed || busy}>

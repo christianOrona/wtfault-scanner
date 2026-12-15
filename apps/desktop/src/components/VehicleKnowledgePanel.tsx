@@ -18,7 +18,7 @@
 // do. What it has already been shown *not* to do belongs in the same place, or
 // the screen keeps offering things that have been tried and did not work.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Contribution, VehicleFinding } from "../api/types";
 
@@ -31,7 +31,13 @@ const LABEL: Record<string, string> = {
   observed: "observed",
 };
 
-export function VehicleKnowledgePanel() {
+export function VehicleKnowledgePanel({
+  onLoaded,
+}: {
+  /** Told what was found, so a screen that folds this panel away can still
+   *  say in its summary how much was ruled out. */
+  onLoaded?: (findings: VehicleFinding[]) => void;
+} = {}) {
   const [findings, setFindings] = useState<VehicleFinding[] | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [sharing, setSharing] = useState<Contribution | null>(null);
@@ -66,10 +72,14 @@ export function VehicleKnowledgePanel() {
     }
   }, [sharing, shareSending]);
 
+  const loaded = useRef(onLoaded);
+  loaded.current = onLoaded;
+
   const load = useCallback(async () => {
     try {
       const k = await api.vehicleKnowledge();
       setFindings(k.findings ?? []);
+      loaded.current?.(k.findings ?? []);
     } catch {
       // Nothing connected, or nothing known. Either way this panel has nothing
       // to say and says nothing, rather than reporting its own failure on a
@@ -91,15 +101,15 @@ export function VehicleKnowledgePanel() {
   const shown = expanded ? sorted : sorted.slice(0, 4);
 
   return (
-    <div className="card" style={{ marginBottom: 12 }}>
+    <div className="card vehicle-knowledge" style={{ marginBottom: 12 }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <strong>What has been established about this vehicle</strong>
-        <span className="faint" style={{ fontSize: 11 }}>
+        <span className="faint vk-small" style={{ fontSize: 11 }}>
           {findings.length} finding{findings.length === 1 ? "" : "s"}
           {ruledOut > 0 && `, ${ruledOut} ruled out`}
         </span>
       </div>
-      <p className="faint" style={{ fontSize: 11, margin: "6px 0 10px" }}>
+      <p className="faint vk-small" style={{ fontSize: 11, margin: "6px 0 10px" }}>
         Measured on this vehicle rather than shipped with the app. It is kept
         against the VIN, so another vehicle gets its own.
       </p>
@@ -131,7 +141,7 @@ export function VehicleKnowledgePanel() {
 
       {sharing && (
         <div style={{ marginTop: 10 }}>
-          <p className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
+          <p className="faint vk-small" style={{ fontSize: 11, margin: "0 0 6px" }}>
             What was measured here and is not already published, for the next
             owner of the same model. The vehicle is named by make, model and
             year; its VIN is not included
@@ -139,7 +149,7 @@ export function VehicleKnowledgePanel() {
           </p>
           {/* What was dropped, and why, so nothing disappears unexplained. */}
           {(sharing.already_published?.length ?? 0) > 0 && (
-            <details className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
+            <details className="faint vk-small" style={{ fontSize: 11, margin: "0 0 6px" }}>
               <summary>
                 {sharing.already_published!.length} left out: already published for this model
               </summary>
@@ -153,7 +163,7 @@ export function VehicleKnowledgePanel() {
             </details>
           )}
           {sharing.findings === 0 && (
-            <p className="faint" style={{ fontSize: 11, margin: "0 0 6px" }}>
+            <p className="faint vk-small" style={{ fontSize: 11, margin: "0 0 6px" }}>
               Nothing new to share: everything measured here is already published.
             </p>
           )}
@@ -174,7 +184,7 @@ export function VehicleKnowledgePanel() {
               Copy
             </button>
           </div>
-          {shareSaid && <div className="faint" style={{ fontSize: 11, marginTop: 4 }}>{shareSaid}</div>}
+          {shareSaid && <div className="faint vk-small" style={{ fontSize: 11, marginTop: 4 }}>{shareSaid}</div>}
           <pre className="report-text">{sharing.text}</pre>
         </div>
       )}

@@ -16,6 +16,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { DecodedValue, ReadinessData, ToolResult } from "../api/types";
 import { ErrorBanner, Spinner, Warnings } from "./primitives";
+import { Disclosure } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { CheckCard, Stat, StatGrid } from "./stats";
 
 /** A monitor and the pair of flags that describe it. */
 interface Monitor {
@@ -78,6 +81,51 @@ function parseValues(values: DecodedValue[]): Reading | null {
   };
 }
 
+/** What a reading says: the monitors that apply, and the conclusion. */
+function assess(reading: Reading) {
+  const diesel = reading.flags.compression_ignition === true;
+  const all = [...CONTINUOUS, ...NON_CONTINUOUS];
+
+  const rows = all
+    .map((m) => ({
+      name: diesel ? m.diesel : m.petrol,
+      supported: reading.flags[m.supported] === true,
+      incomplete: reading.flags[m.incomplete] === true,
+    }))
+    // A monitor the engine does not have is not a gap, so it is not listed.
+    .filter((r) => r.name && r.supported);
+
+  const notReady = rows.filter((r) => r.incomplete);
+  const ready = rows.length - notReady.length;
+
+  // The interpretation. Everything below is derived from measured bits, but the
+  // conclusion drawn from them is the useful part.
+  const km = reading.distanceSinceCleared;
+  const recentlyCleared = km != null && km < 80;
+  const suspicious = notReady.length > 0 && !reading.milOn && (reading.dtcCount ?? 0) === 0;
+  return { diesel, rows, notReady, ready, km, recentlyCleared, suspicious };
+}
+
+/**
+ * The folded line on a phone: the worst thing any module said. Where modules
+ * disagree the card still shows each of them once it is opened.
+ */
+function summarise(readings: Reading[]): { text: string; tone: string } | null {
+  if (!readings.length) return null;
+  const all = readings.map((r) => ({ r, a: assess(r) }));
+  const lamp = all.some(({ r }) => r.milOn);
+  const total = all.reduce((n, { a }) => n + a.rows.length, 0);
+  const done = all.reduce((n, { a }) => n + a.ready, 0);
+  const lampText = lamp ? "Warning lamp ON" : "Lamp off";
+  if (all.some(({ a }) => a.suspicious)) {
+    return { text: `${lampText} · codes may have been cleared`, tone: "var(--serious)" };
+  }
+  if (done < total) {
+    return { text: `${lampText} · ${done} of ${total} self-tests done`, tone: "var(--caution)" };
+  }
+  return { text: `${lampText} · all self-tests done`, tone: lamp ? "var(--serious)" : "var(--ok)" };
+}
+
 export function ReadinessCard({
   moduleKey,
   onEvidence,
@@ -123,35 +171,47 @@ export function ReadinessCard({
 
   if (!moduleKey) return null;
 
+  const failure = result && !result.success && (
+    <div className="banner caution" style={{ marginTop: 10, marginBottom: 0 }}>
+      <span className="b-code">{result.error?.code ?? "unavailable"}</span>
+      <span>
+        {result.error?.code === "no_data"
+          ? "This vehicle did not report its readiness monitors. That is unusual but not alarming on older or non-compliant vehicles."
+          : // Anything else is about the asking, not the vehicle, and the
+            // core's own words say which.
+            (result.error?.message ?? "Readiness could not be read.")}
+      </span>
+    </div>
+  );
+  const readings = modules.map((m) => parseValues(m.values)).filter((r): r is Reading => !!r);
+  const line = busy
+    ? { text: "Reading…", tone: undefined }
+    : error || (result && !result.success)
+      ? { text: "Could not be read", tone: "var(--caution)" }
+      : result?.success && !readings.length
+        ? { text: "Nothing reported", tone: undefined }
+        : summarise(readings);
+
   return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div>
-          <strong>Emissions readiness</strong>
-          <div className="faint">
-            Whether the car has finished its own self-tests — and whether the codes were
-            cleared recently.
-          </div>
-        </div>
+    <CheckCard
+      title="Emissions readiness"
+      intro={
+        <>
+          Whether the car has finished its own self-tests — and whether the codes were
+          cleared recently.
+        </>
+      }
+      action={
         <button onClick={() => void read()} disabled={busy}>
           {busy ? <Spinner label="Reading" /> : "Re-check"}
         </button>
-      </div>
-
+      }
+      summary={line?.text}
+      tone={line?.tone}
+    >
       <ErrorBanner error={error} />
 
-      {result && !result.success && (
-        <div className="banner caution" style={{ marginTop: 10, marginBottom: 0 }}>
-          <span className="b-code">{result.error?.code ?? "unavailable"}</span>
-          <span>
-            {result.error?.code === "no_data"
-              ? "This vehicle did not report its readiness monitors. That is unusual but not alarming on older or non-compliant vehicles."
-              : // Anything else is about the asking, not the vehicle, and the
-                // core's own words say which.
-                (result.error?.message ?? "Readiness could not be read.")}
-          </span>
-        </div>
-      )}
+      {failure}
 
       {result && <Warnings warnings={result.warnings} />}
 
@@ -166,7 +226,7 @@ export function ReadinessCard({
           <div key={m.module} style={{ marginTop: 14 }}>
             {modules.length > 1 && (
               <div
-                className="faint"
+                className="faint pc-small-caps"
                 style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}
               >
                 {m.name ?? `Module at ${m.address}`}
@@ -176,7 +236,7 @@ export function ReadinessCard({
           </div>
         );
       })}
-    </div>
+    </CheckCard>
   );
 }
 
@@ -190,63 +250,88 @@ function ReadinessBody({
   onEvidence: (ref: number) => void;
 }) {
   const evidenceRef = values.find((v) => v.provenance.evidence_ref != null)?.provenance.evidence_ref ?? null;
-  const diesel = reading.flags.compression_ignition === true;
-  const all = [...CONTINUOUS, ...NON_CONTINUOUS];
-
-  const rows = all
-    .map((m) => ({
-      name: diesel ? m.diesel : m.petrol,
-      supported: reading.flags[m.supported] === true,
-      incomplete: reading.flags[m.incomplete] === true,
-    }))
-    // A monitor the engine does not have is not a gap, so it is not listed.
-    .filter((r) => r.name && r.supported);
-
-  const notReady = rows.filter((r) => r.incomplete);
-  const ready = rows.length - notReady.length;
-
-  // The interpretation. Everything below is derived from measured bits, but the
-  // conclusion drawn from them is the useful part.
-  const km = reading.distanceSinceCleared;
-  const recentlyCleared = km != null && km < 80;
-  const suspicious = notReady.length > 0 && !reading.milOn && (reading.dtcCount ?? 0) === 0;
+  const { diesel, rows, notReady, ready, km, recentlyCleared, suspicious } = assess(reading);
+  const phone = useIsPhone();
 
   return (
     <>
-      <div className="row" style={{ marginTop: 12, gap: 20 }}>
-        <div>
-          <div className="faint" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-            Warning lamp
-          </div>
-          <div className="value-big" style={{ fontSize: 16, color: reading.milOn ? "var(--serious)" : "var(--ok)" }}>
-            {reading.milOn ? "ON" : "off"}
-          </div>
-        </div>
-        <div>
-          <div className="faint" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-            Self-tests complete
-          </div>
-          <div
-            className="value-big"
-            style={{ fontSize: 16, color: notReady.length ? "var(--caution)" : "var(--ok)" }}
-          >
-            {ready} of {rows.length}
-          </div>
-        </div>
+      <StatGrid style={{ marginTop: 12, gap: 20 }} columns={km != null ? 3 : 2}>
+        <Stat
+          label="Warning lamp"
+          value={reading.milOn ? "ON" : "off"}
+          tone={reading.milOn ? "var(--serious)" : "var(--ok)"}
+        />
+        <Stat
+          label="Self-tests complete"
+          value={`${ready} of ${rows.length}`}
+          tone={notReady.length ? "var(--caution)" : "var(--ok)"}
+        />
         {km != null && (
-          <div>
-            <div className="faint" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-              Since codes cleared
-            </div>
-            <div className="value-big" style={{ fontSize: 16, color: recentlyCleared ? "var(--serious)" : undefined }}>
-              {Math.round(km)}
-              <span className="value-unit">{reading.distanceUnit ?? "km"}</span>
-            </div>
-          </div>
+          <Stat
+            label="Since codes cleared"
+            value={
+              <>
+                {Math.round(km)}
+                <span className="value-unit">{reading.distanceUnit ?? "km"}</span>
+              </>
+            }
+            tone={recentlyCleared ? "var(--serious)" : undefined}
+          />
         )}
-      </div>
+      </StatGrid>
 
-      {suspicious && (
+      {/* On a phone the verdict is one bold line and the reasoning waits
+          behind "Why?". The banner and its label stay: they are the marker
+          that this is a conclusion drawn from the bits, not a bit. */}
+      {phone && suspicious && (
+        <div className="banner serious" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">worth asking</span>
+          <div>
+            <strong>
+              No stored codes, but {notReady.length} self-test
+              {notReady.length === 1 ? " has" : "s have"} not finished
+              {km != null ? `, and the codes were cleared ${Math.round(km)} ${reading.distanceUnit ?? "km"} ago` : ""}.
+            </strong>
+            <Disclosure summary="Why?">
+              Clearing the trouble codes resets these self-tests, and they only finish again
+              after the car has been driven properly — usually 50 to 100 miles. A car showing
+              this pattern was very likely cleared shortly before you saw it. A recently
+              disconnected or flat battery does the same thing, so it is not proof of anything
+              — but it is worth asking the seller about, and worth re-checking after a good
+              drive before you buy.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+      {phone && !suspicious && notReady.length > 0 && (
+        <div className="banner caution" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">not ready</span>
+          <div>
+            <strong>
+              {notReady.length} self-test{notReady.length === 1 ? "" : "s"} not finished.
+            </strong>
+            <Disclosure summary="Why?">
+              In most regions this alone fails an emissions test, whatever else is wrong with
+              the car.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+      {phone && !notReady.length && !reading.milOn && (
+        <div className="banner info" style={{ marginTop: 12, marginBottom: 0 }}>
+          <span className="b-code">ready</span>
+          <div>
+            <strong>Every self-test has completed and passed.</strong>
+            <Disclosure summary="Why?">
+              Every self-test this engine supports has completed and passed. The car has been
+              driven enough for its own diagnostics to have checked themselves — which also
+              means the codes have not been cleared recently.
+            </Disclosure>
+          </div>
+        </div>
+      )}
+
+      {!phone && suspicious && (
         <div className="banner serious" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">worth asking</span>
           <div>
@@ -267,7 +352,7 @@ function ReadinessBody({
         </div>
       )}
 
-      {!suspicious && notReady.length > 0 && (
+      {!phone && !suspicious && notReady.length > 0 && (
         <div className="banner caution" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">not ready</span>
           <span>
@@ -277,7 +362,7 @@ function ReadinessBody({
         </div>
       )}
 
-      {!notReady.length && !reading.milOn && (
+      {!phone && !notReady.length && !reading.milOn && (
         <div className="banner info" style={{ marginTop: 12, marginBottom: 0 }}>
           <span className="b-code">ready</span>
           <span>
@@ -288,11 +373,11 @@ function ReadinessBody({
         </div>
       )}
 
-      <details style={{ marginTop: 10 }}>
+      <details style={{ marginTop: 10 }} className="pc-fold">
         <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
           each self-test ({diesel ? "diesel" : "petrol"} engine)
         </summary>
-        <table style={{ marginTop: 6 }}>
+        <table style={{ marginTop: 6 }} className="pc-kv">
           <tbody>
             {rows.map((r) => (
               <tr key={r.name}>

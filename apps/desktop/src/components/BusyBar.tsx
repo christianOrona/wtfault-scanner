@@ -24,7 +24,9 @@
 // what actually answers the question being asked — this has been going for
 // forty seconds, not two hundred.
 
+import { useState } from "react";
 import type { AdapterBusy } from "../api/types";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 /** Roughly how long each operation runs, measured on a 2019 F-250.
  *
@@ -39,7 +41,17 @@ const USUALLY: Record<string, string> = {
   "reading the as-built configuration": "a few seconds",
 };
 
-export function BusyBar({ busy }: { busy: AdapterBusy | null | undefined }) {
+export function BusyBar({
+  busy,
+  phoneNote,
+}: {
+  busy: AdapterBusy | null | undefined;
+  /** On a phone, more about the work the app itself started (the scan after
+   *  connecting), shown when the strip is expanded. One strip, not two. */
+  phoneNote?: string;
+}) {
+  const phone = useIsPhone();
+  const [open, setOpen] = useState(false);
   // Not for the first second. Live data asks the car a question twice a
   // second and each takes a tenth of one, so a strip for every request blinked
   // on and off above the graphs and pushed the page down each time. This is
@@ -47,6 +59,32 @@ export function BusyBar({ busy }: { busy: AdapterBusy | null | undefined }) {
   // read that is over before they could.
   if (!busy || busy.seconds < 1) return null;
   const usually = USUALLY[busy.doing];
+  // On a phone the strip is one line: what and how long. The expectation and
+  // the "everything else waits" sentence are the same words, one tap away;
+  // three lines of status above every screen was a third of the screen.
+  if (phone) {
+    return (
+      <div className="busybar busybar-phone" role="status" aria-live="polite">
+        <button
+          className="busybar-line"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span className="spin" aria-hidden="true" />
+          <strong className="busybar-what">{busy.doing}</strong>
+          <span className="mono">{formatElapsed(busy.seconds)}</span>
+          <span className="busybar-chev" aria-hidden="true">{open ? "▴" : "▾"}</span>
+        </button>
+        {open && (
+          <div className="busybar-more">
+            {usually && <div>Usually {usually}.</div>}
+            <div>The car answers one question at a time, so everything else waits for this.</div>
+            {phoneNote && <div>{phoneNote}</div>}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="busybar" role="status" aria-live="polite">
       <span className="spin" />
