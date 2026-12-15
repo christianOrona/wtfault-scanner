@@ -5,10 +5,10 @@
 //   node scripts/android-phone-pictures.mjs <package> <output folder>
 //
 // It drives the app through the WebView's DevTools socket (debug builds open
-// one) to press buttons by their words, uses the real Back key, and keeps two
-// copies of each screen: a full-size PNG from the device in the output folder,
-// and a small JPEG printed to the log between PHONE-SHOT markers, so the
-// pictures can be read from the job's log as well as from its artifact.
+// one) to press buttons by their words, uses the real Back key, and keeps each
+// screen as a PNG in the output folder, also printed to the log as base64 on
+// PHONE-SHOT lines, so the pictures can be read from the job's log as well as
+// from its artifact.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,10 +21,10 @@ const adb = (...a) => execFileSync("adb", a, { maxBuffer: 64 << 20 });
 const sh = (...a) => adb("shell", ...a).toString().trim();
 
 // The runner's emulator is 320x640 at 160 dpi, smaller than any phone in use.
-// Draw it as a common phone instead (393 x 851 CSS pixels), and put it back
-// afterwards.
-sh("wm", "size", "1080x2340");
-sh("wm", "density", "440");
+// Draw it as a common phone instead (393 x 851 CSS pixels, at 2x so the log
+// copies stay small), and put it back afterwards.
+sh("wm", "size", "786x1702");
+sh("wm", "density", "320");
 sh("am", "force-stop", pkg);
 sh("am", "start", "-W", "-n", `${pkg}/.MainActivity`);
 
@@ -114,31 +114,22 @@ async function back() {
   await sleep(1500);
 }
 
+// The device's own screenshot. DevTools' screenshot is not used: on the
+// emulator's GPU it hangs and then crashes the app.
 async function shot(name) {
   try {
-    writeFileSync(join(out, `${name}.png`), adb("exec-out", "screencap", "-p"));
-  } catch (e) {
-    log(`no device picture of ${name}: ${e.message}`);
-  }
-  try {
-    const m = await cdp("Page.getLayoutMetrics");
-    const v = m.cssVisualViewport ?? m.visualViewport;
-    const { data } = await cdp("Page.captureScreenshot", {
-      format: "jpeg",
-      quality: 70,
-      clip: { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight, scale: 0.5 },
-    });
-    const chunks = data.match(/.{1,8000}/g);
+    const png = adb("exec-out", "screencap", "-p");
+    writeFileSync(join(out, `${name}.png`), png);
+    const chunks = png.toString("base64").match(/.{1,8000}/g);
     chunks.forEach((c, i) => console.log(`PHONE-SHOT ${name} ${i + 1}/${chunks.length} ${c}`));
+    log(`took ${name}`);
   } catch (e) {
-    log(`no page picture of ${name}: ${e.message}`);
+    log(`no picture of ${name}: ${e.message}`);
   }
-  log(`took ${name}`);
 }
 
 async function run() {
   if (!(await connect())) return;
-  await cdp("Page.enable");
   if (!(await waitFor("Virtual vehicle", 60000))) return;
   await shot("01-connect");
   if (!(await tap("Virtual vehicle")) || !(await tap("Connect", 3000))) return;
