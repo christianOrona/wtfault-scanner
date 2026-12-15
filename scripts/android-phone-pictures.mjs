@@ -26,6 +26,9 @@ const sh = (...a) => adb("shell", ...a).toString().trim();
 sh("wm", "size", "786x1702");
 sh("wm", "density", "320");
 sh("am", "force-stop", pkg);
+// The first launch asks for Nearby devices, which would cover every picture.
+try { sh("pm", "grant", pkg, "android.permission.BLUETOOTH_CONNECT"); } catch { /* older Android */ }
+sh("logcat", "-c");
 sh("am", "start", "-W", "-n", `${pkg}/.MainActivity`);
 
 let ws;
@@ -109,9 +112,12 @@ async function tap(want, settle = 1500) {
   return true;
 }
 
+// The real Back key. It must close what is open inside the app, never the app.
 async function back() {
   sh("input", "keyevent", "KEYCODE_BACK");
   await sleep(1500);
+  const front = sh("dumpsys", "activity", "activities").split("\n").find((l) => l.includes("ResumedActivity")) ?? "";
+  if (!front.includes(pkg)) throw new Error(`Back left the app; in front: ${front.trim()}`);
 }
 
 // The device's own screenshot. DevTools' screenshot is not used: on the
@@ -159,6 +165,8 @@ try {
   await run();
 } catch (e) {
   log(`stopped: ${e.message}`);
+  const lines = adb("logcat", "-d", "-v", "time").toString().split("\n");
+  console.log(lines.filter((l) => /Tauri\/Console|FATAL|Fatal signal|Abort message|AndroidRuntime|wtfault/.test(l)).slice(-80).join("\n"));
 } finally {
   try { ws?.close(); } catch { /* already closed */ }
   sh("wm", "size", "reset");
