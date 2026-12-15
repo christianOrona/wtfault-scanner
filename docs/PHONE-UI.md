@@ -75,15 +75,29 @@ The building blocks are in `apps/desktop/src/components/phone.tsx`,
 `hooks/useIsPhone.ts` and `hooks/useBackHandler.ts`; the shell is in
 `components/shell/`; the styles are in `src/styles/phone-*.css`.
 
+## What it looks like
+
+Taken in the CI emulator against the virtual vehicle (a 393 px wide screen).
+The emulator job takes these again on every run and keeps them in its
+`android-emulator-report` artifact, under `phone-ui/`.
+
+| | | |
+|---|---|---|
+| ![Check](screenshots/phone/check.png) | ![Codes](screenshots/phone/codes.png) | ![Live data](screenshots/phone/live-running.png) |
+| Check | Codes | Live data |
+| ![Module picker](screenshots/phone/module-sheet.png) | ![Connection](screenshots/phone/connection-sheet.png) | ![More](screenshots/phone/more.png) |
+| Module picker | Connection | More |
+
+The rest are in `screenshots/phone/`.
+
 ## Not checked on a real phone yet
 
-The layout was checked by type-checking, a build, and rendering every screen
-at 390 px and at 1280 px against the simulator in a headless DOM. It has not
-been seen on a device. Worth a look on the phone:
+The emulator pictures confirm the layout, the space kept clear of the status
+and gesture bars, and that Back closes sheets and screens without leaving
+the app. They don't cover:
 
-- Safe-area spacing under the status and gesture bars (the app draws edge to
-  edge).
-- Android Back through the WebView's history.
-- The keyboard with the Ask box and the settings forms.
-- Sheet heights on a short screen, and the hologram's touch scrolling.
+- The keyboard with the Ask box and the settings forms (the page is kept
+  above it, but nothing has typed yet).
+- A phone with a notch or a different WebView than the emulator's.
+- The hologram's touch scrolling.
 - Anything that needs the truck: live data rates, guided tests, writes.
