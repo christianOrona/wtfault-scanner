@@ -83,8 +83,11 @@
     font-size: 30px;
     line-height: 1;
   }
+  /* The screen's name keeps its width ("Check", not "Che..."); the module
+     chip is the one that gives way when the bar is full. */
   .appbar-title {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    max-width: 42vw;
     min-width: 0;
     margin: 0 4px 0 0;
     font-size: 19px;

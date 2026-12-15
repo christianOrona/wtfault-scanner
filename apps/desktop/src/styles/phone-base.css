@@ -136,6 +136,14 @@
   background: linear-gradient(to bottom, rgba(8, 11, 17, 0.6), var(--bg) 28%);
   border-top: 1px solid var(--line-soft);
 }
+/* On a short screen the bar sits at the bottom of the pane, not straight under
+   the last card: the pane becomes a column and the bar takes the space above it.
+   Where :has is not supported the bar simply follows the content. */
+@media (max-width: 760px) {
+  .pane:has(> .phone-actions) { display: flex; flex-direction: column; }
+  .pane:has(> .phone-actions) > * { flex-shrink: 0; }
+  .pane > .phone-actions { margin-top: auto; }
+}
 .phone-actions > button { flex: 1; min-height: 52px; font-size: 16px; font-weight: 600; }
 .phone-actions > button:not(.primary) { flex: 0 0 auto; font-weight: 500; }
 
