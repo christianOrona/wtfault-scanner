@@ -154,14 +154,14 @@ if check_export "CSV export" "$reply"; then
 fi
 
 
+adb shell pidof "$pkg" > /dev/null || fail "the app is no longer running"
+
 # --- 3. Pictures of the phone layout -----------------------------------------
 # Not a test: each phone screen against the virtual vehicle, so a layout change
 # can be looked at without a phone. It never fails the job.
 echo "--- phone layout pictures"
 node "$here/android-phone-pictures.mjs" "$pkg" app/build/reports/phone-ui ||
   echo "phone pictures: the picture script stopped"
-
-adb shell pidof "$pkg" > /dev/null || fail "the app is no longer running"
 
 adb shell svc power stayon false
 if [ "$failed" != 0 ]; then
