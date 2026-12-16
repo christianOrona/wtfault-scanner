@@ -11,6 +11,12 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
+    <!-- Readings carry on while the app is off screen: see LinkService. Android
+         14 asks for the type-specific permission as well as the general one,
+         and allows connectedDevice only to an app holding BLUETOOTH_CONNECT. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="${applicationLabel}"
@@ -28,6 +34,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Runs while an adapter is linked, so Android does not freeze the app
+             when it leaves the screen. See LinkService.kt. -->
+        <service
+            android:name=".LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Android Auto. Sideloaded only: the car screen shows the saved
              dashboard and the fault codes, read from the core this app

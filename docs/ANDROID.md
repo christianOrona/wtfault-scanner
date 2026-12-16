@@ -264,7 +264,19 @@ Turn it on once, on the phone:
    preferences → Android Auto*), scroll to *Version*, and tap it ten times to
    turn on developer mode.
 2. In the three-dot menu, open *Developer settings* and tick *Unknown sources*.
-3. Connect to the car (or the Desktop Head Unit). WTFault is in the app list.
+3. **Install the APK as if from Google Play.** *Unknown sources* does not cover
+   apps built on the Car App Library, which this is: a plain `adb install`
+   works on the Desktop Head Unit but is missing from a real car's app list
+   (found 2026-12-16 on a Pixel 9). Install it with Play named as installer:
+
+   ```powershell
+   adb install -r -i com.android.vending target\WTFault-Preview.apk
+   ```
+
+   `-r` keeps the app's data. This is not Google's documented route (theirs is
+   a Play internal test track), and a future Android Auto may stop accepting
+   it.
+4. Connect to the car (or the Desktop Head Unit). WTFault is in the app list.
 
 **The phone app has to be connected first.** The car screen is a client of the
 diagnostic core the phone app runs on `127.0.0.1:8787`; it never opens the

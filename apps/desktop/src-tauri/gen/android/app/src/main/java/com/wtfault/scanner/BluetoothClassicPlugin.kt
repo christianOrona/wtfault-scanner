@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -128,7 +130,7 @@ class BluetoothClassicPlugin(private val activity: Activity) : Plugin(activity) 
                 // asks for because it never starts discovery.
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) adapter.cancelDiscovery()
                 links.remove(args.address)?.close()
-                val link = Link(connect(device)) { keepAwakeWhileLinked() }
+                val link = Link(connect(device)) { keepAwakeWhileLinked(deliberate = false) }
                 links[args.address] = link
                 link.start()
                 keepAwakeWhileLinked()
@@ -213,8 +215,30 @@ class BluetoothClassicPlugin(private val activity: Activity) : Plugin(activity) 
         invoke.resolve(JSObject())
     }
 
-    /** Keep the screen on for as long as an adapter is connected; see [KeepScreenOn]. */
-    private fun keepAwakeWhileLinked() = screen.update { links.values.any { it.open } }
+    /**
+     * Keep the screen on, and the app out of Android's freezer, for as long as
+     * an adapter is connected; see [KeepScreenOn] and [LinkService].
+     *
+     * [deliberate] is false when the adapter went away by itself. The core
+     * reconnects within seconds then, often with the app off screen, and
+     * Android refuses to start a foreground service from the background, so
+     * the service is kept through [RECONNECT_GRACE_MS] instead of stopped and
+     * started again.
+     */
+    private fun keepAwakeWhileLinked(deliberate: Boolean = true) {
+        screen.update { linked() }
+        main.removeCallbacks(stopIfUnlinked)
+        when {
+            linked() -> LinkService.update(activity, true)
+            deliberate -> LinkService.update(activity, false)
+            else -> main.postDelayed(stopIfUnlinked, RECONNECT_GRACE_MS)
+        }
+    }
+
+    private fun linked() = links.values.any { it.open }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val stopIfUnlinked = Runnable { if (!linked()) LinkService.update(activity, false) }
 
     /**
      * One open socket and the bytes its reader thread has collected.
@@ -265,5 +289,8 @@ class BluetoothClassicPlugin(private val activity: Activity) : Plugin(activity) 
 
     private companion object {
         const val PERMISSION_REQUEST = 4201
+
+        /** How long the service outlives a link the adapter dropped. */
+        const val RECONNECT_GRACE_MS = 90_000L
     }
 }
