@@ -3,6 +3,31 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
+## Unreleased
+
+### Added
+
+- **Ask your mechanic.** Every fault code has a button that opens Ask with the
+  code, what it means, where the part is and the freeze frame already written
+  out, so the next question is one tap. A list of codes has one button for all
+  of them, because several codes are often one problem.
+- **Garage.** Every car the app has connected to, one card each: its name, its
+  visits, its last codes and how much was learned about it. Give a car a name.
+  An old car that cannot report its VIN starts a new nameless car on every
+  visit; say which of your cars it was and its visits move there.
+- **Arrange the Live dashboard, per car.** Order the readings, show each as a
+  number, a bar or a trend, make one wide, and set a limit to warn above or
+  below. Saved for each car and brought back next time.
+- **Android Auto (sideloaded).** The car screen shows the dashboard readings
+  you marked for it and the engine's fault codes, read through the phone app.
+  It cannot go on Google Play: a scanner is not a kind of app Android Auto
+  accepts there. docs/ANDROID.md says how to turn it on.
+
+### Changed
+
+- **A new app icon** that survives Android's round crop: the wrench-bot's face
+  on the logo's navy, without the words that were too small to read.
+
 ## [0.7.3] — 2026-12-11
 
 Mazda owners can import their as-built file: the manufacturer's record of how

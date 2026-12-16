@@ -29,6 +29,24 @@
             </intent-filter>
         </activity>
 
+        <!-- Android Auto. Sideloaded only: the car screen shows the saved
+             dashboard and the fault codes, read from the core this app
+             already runs. See docs/ANDROID.md. -->
+        <service
+            android:name=".car.WtfaultCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

@@ -24,16 +24,35 @@ function status(s: string): string {
   return STATUS[s] ?? s;
 }
 
-function where(d: Dtc): string | null {
-  if (d.part) return `${d.part.name}. ${d.part.find_it}`;
-  if (d.region && d.region !== "unknown") return d.region.replace(/_/g, " ");
-  return null;
-}
-
 function describe(d: Dtc): string {
   const meaning = d.description ?? (d.structural_summary ? `not in the catalog; decodes as ${d.structural_summary}` : "not in the catalog");
-  const place = where(d);
-  return `- ${d.code}, ${status(d.status)}: ${meaning}${place ? `. Where: ${place}` : ""}`;
+  return `- ${d.code}, ${status(d.status)}: ${meaning}`;
+}
+
+/**
+ * Where the parts are, once per part. Three codes about one filter are one
+ * filter, and saying where it is three times buries the codes.
+ */
+function placeLines(dtcs: Dtc[]): string[] {
+  const places = new Map<string, { text: string; codes: string[] }>();
+  for (const d of dtcs) {
+    const text = d.part
+      ? `${d.part.name}: ${d.part.find_it}`
+      : d.region && d.region !== "unknown"
+        ? `somewhere in the ${d.region.replace(/_/g, " ")}`
+        : null;
+    if (!text) continue;
+    const key = d.part?.id ?? `zone:${d.region}`;
+    const place = places.get(key) ?? { text, codes: [] };
+    if (!place.codes.includes(d.code)) place.codes.push(d.code);
+    places.set(key, place);
+  }
+  if (!places.size) return [];
+  return [
+    "",
+    "Where the parts are:",
+    ...[...places.values()].map((p) => (dtcs.length > 1 ? `- ${p.codes.join(", ")}: ${p.text}` : `- ${p.text}`)),
+  ];
 }
 
 function frameLines(frame: ToolResult<FreezeFrameData>): string[] {
@@ -62,6 +81,7 @@ export function mechanicPrompt(
   const lines = [
     one ? `${car[0]!.toUpperCase()}${car.slice(1)} has this code:` : `${car[0]!.toUpperCase()}${car.slice(1)} has these ${dtcs.length} codes:`,
     ...dtcs.map(describe),
+    ...placeLines(dtcs),
     ...(opts.frame ? frameLines(opts.frame) : []),
     "",
     one

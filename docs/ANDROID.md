@@ -230,3 +230,35 @@ That writes the desktop, iOS and Android sizes, including the Android project's
 foreground layer and `ic_launcher_background` (`#0a1629`) is behind it. Keep
 anything that matters inside a circle of radius 300 around the centre, because
 launchers crop to as little as the middle 66%.
+
+## Android Auto
+
+The car screen shows two things: the Live dashboard readings marked **Car
+screen** (up to six, refreshed about every 1.5 s, a reading past its warning
+limit says so) and the engine computer's fault codes.
+
+It is **sideloaded only**. Android Auto accepts a short list of kinds of app on
+Google Play (navigation, places, smart-home devices, weather, media, messaging,
+calling) and a scanner is none of them. The app declares itself as a
+smart-home (IoT) app so Android Auto will load it from an APK.
+
+Turn it on once, on the phone:
+
+1. Open Android Auto's settings (*Settings → Connected devices → Connection
+   preferences → Android Auto*), scroll to *Version*, and tap it ten times to
+   turn on developer mode.
+2. In the three-dot menu, open *Developer settings* and tick *Unknown sources*.
+3. Connect to the car (or the Desktop Head Unit). WTFault is in the app list.
+
+**The phone app has to be connected first.** The car screen is a client of the
+diagnostic core the phone app runs on `127.0.0.1:8787`; it never opens the
+adapter itself, because two owners of one Bluetooth socket is how a link ends
+up half-closed. If the core is not running or no adapter is connected, the
+car screen says so and offers *Try again*. Starting everything from the car
+screen alone would mean moving the core into a foreground service; that is
+not done yet.
+
+The code is in `gen/android/app/src/main/java/com/wtfault/scanner/car/`: one
+HTTP client of the same `/api/v1` the interface uses, and three template
+screens.
+
