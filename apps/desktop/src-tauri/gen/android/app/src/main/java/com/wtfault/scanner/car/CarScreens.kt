@@ -155,14 +155,15 @@ class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
             val m = core.engineModule() ?: throw CoreException("No engine computer has answered yet. Connect on the phone first.")
             val t = core.carTiles(vin)
             main.post {
+                if (!running || g != generation) return@post
                 module = m
                 tiles = t
                 problem = null
                 invalidate()
+                worker.execute { poll(g) }
             }
-            poll(g)
         } catch (e: Exception) {
-            show(e)
+            show(e, g)
         }
     }
 
@@ -172,18 +173,20 @@ class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
         try {
             val r = core.read(m, tiles.map { it.signal })
             main.post {
+                if (!running || g != generation) return@post
                 readings = readings + r
                 problem = null
                 invalidate()
             }
         } catch (e: Exception) {
-            show(e)
+            show(e, g)
         }
         main.postDelayed({ worker.execute { poll(g) } }, 1_500)
     }
 
-    private fun show(e: Exception) {
+    private fun show(e: Exception, g: Int) {
         main.post {
+            if (!running || g != generation) return@post
             problem = if (e is CoreException) e.message else NO_CORE
             invalidate()
         }
