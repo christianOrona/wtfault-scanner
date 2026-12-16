@@ -15,7 +15,7 @@ import type {
   ProcedureCheck, ProcedureInfo, ProcedureMeasurement,
   AdapterStatus, CapabilitiesResponse, ConnectData, DtcData, FreezeFrameData,
   Health, IdentifyData, Measurement, ModuleIdentity, ModuleRecord, PortsResponse,
-  SessionEvent, SessionSummary, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
+  SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
   VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
   AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
   ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport,
@@ -500,6 +500,20 @@ export const api = {
     post<ToolResult<{ module: string; requested: string[] }>>(`/modules/${enc(key)}/read`, { signals }),
 
   sessions: (limit = 50) => request<{ sessions: SessionSummary[] }>(`/sessions?limit=${limit}`),
+
+  // ---- garage and dashboard layouts ----
+
+  garage: () => request<GarageResponse>("/garage"),
+  renameCar: (id: string, nickname: string | null) =>
+    request<{ id: string; nickname: string | null }>(`/garage/${enc(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ nickname }),
+    }),
+  mergeCar: (id: string, into: string) => post<{ merged: string; into: string }>(`/garage/${enc(id)}/merge`, { into }),
+  dashboard: (vin: string | null) =>
+    request<DashboardLayout>(`/dashboard${vin ? `?vin=${enc(vin)}` : ""}`),
+  saveDashboard: (vin: string | null, tiles: DashTile[]) =>
+    request<DashboardLayout>("/dashboard", { method: "PUT", body: JSON.stringify({ vin, tiles }) }),
   session: (id: string) => request<SessionDetail>(`/sessions/${enc(id)}`),
   events: (id: string, afterSeq = 0, limit = 500) =>
     request<{ events: SessionEvent[]; after_seq: number; total: number }>(

@@ -1339,3 +1339,48 @@ export interface Contribution {
   withheld: string[];
   send_to: string | null;
 }
+
+/** One car in the Garage. */
+export interface GarageCar {
+  id: string;
+  vin: string | null;
+  nickname: string | null;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  engine: string | null;
+  first_seen: string;
+  last_seen: string;
+  session_count: number;
+  latest_codes: string[];
+  finding_count: number;
+  /** The car connected right now. */
+  connected: boolean;
+}
+
+export interface GarageResponse {
+  cars: GarageCar[];
+  current_vehicle_id: string | null;
+}
+
+/** One tile of the Live dashboard, as the owner arranged it. */
+export interface DashTile {
+  /** Signal id, as the live stream names it. */
+  signal: string;
+  /** A big number, a number with a bar, or a number with a trace. */
+  style: "number" | "bar" | "spark";
+  /** A wide tile takes the whole row. */
+  size: "normal" | "wide";
+  /** Warn below this. */
+  low?: number | null;
+  /** Warn above this. */
+  high?: number | null;
+  /** Shown on the Android Auto screen. */
+  car: boolean;
+}
+
+export interface DashboardLayout {
+  /** Upper-case VIN, or `default` for cars that gave none. */
+  vehicle_key: string;
+  tiles: DashTile[];
+}

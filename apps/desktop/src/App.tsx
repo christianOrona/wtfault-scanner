@@ -10,6 +10,7 @@ import { VinLookupPanel } from "./components/VinLookupPanel";
 import { AdapterPane } from "./components/AdapterPane";
 import { RecorderPane } from "./components/RecorderPane";
 import { SessionsPane } from "./components/SessionsPane";
+import { GaragePane } from "./components/GaragePane";
 import { InspectPane } from "./components/InspectPane";
 import { AskPane } from "./components/AskPane";
 import { SettingsPane } from "./components/SettingsPane";
@@ -601,6 +602,7 @@ export default function App() {
               )
               : moreList ? <MoreScreen connected={false} onPick={goTab} />
               : tab === "sessions" ? <SessionsPane health={health} />
+              : tab === "garage" ? <GaragePane />
               : tab === "settings" ? <SettingsPane onChanged={refreshAgent} health={health} />
               : (
                 <NotConnected
@@ -613,6 +615,7 @@ export default function App() {
             <div className="pane">
               {!suppressBootError && <ErrorBanner error={error} />}
               {suppressBootError && error && <Spinner label="Starting the diagnostic core" />}
+              {booted && !error && <GaragePane />}
               {booted && !error && <SessionsPane health={health} />}
             </div>
             )
@@ -787,6 +790,7 @@ export default function App() {
                   onHighlightShown={() => setEvidenceRef(null)}
                 />
               )}
+              {shown("garage") && <GaragePane />}
               {shown("sessions") && <SessionsPane health={health} />}
             </>
           )}
