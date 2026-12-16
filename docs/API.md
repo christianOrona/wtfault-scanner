@@ -3159,6 +3159,46 @@ A `calibration_search_incomplete` warning is added when a source failed.
 
 ---
 
+### Garage and dashboard layouts
+
+Every car met so far, and the Live dashboard kept for each. Readable with
+nothing connected.
+
+`GET /api/v1/garage` lists cars with at least one session, last seen first:
+
+```json
+{
+  "current_vehicle_id": "veh_…",
+  "cars": [{
+    "id": "veh_…", "vin": "1FT7W2BT7KEF78036", "nickname": "Work truck",
+    "make": "Ford", "model": "F-250", "year": 2019, "engine": null,
+    "first_seen": "2026-09-28T…", "last_seen": "2026-12-15T…",
+    "session_count": 6, "latest_codes": ["P0420"], "finding_count": 3,
+    "connected": true
+  }]
+}
+```
+
+`model` comes from a vPIC reply already cached for that VIN; nothing is
+fetched here.
+
+`PATCH /api/v1/garage/{id}` `{ "nickname": "Work truck" }` names a car; null or
+blank clears the name. At most 60 characters.
+
+`POST /api/v1/garage/{id}/merge` `{ "into": "veh_…" }` says a car that gave no
+VIN was another car: its sessions and captures move to `into` and its row is
+deleted. `bad_request` when `{id}` has a VIN or is `into`; `not_found` when
+either is unknown.
+
+`GET /api/v1/dashboard?vin=…` returns `{ "vehicle_key", "tiles" }`, where
+`vehicle_key` is the upper-case VIN or `default` for cars without one, and
+`tiles` is `[]` when nothing was saved. `PUT /api/v1/dashboard`
+`{ "vin", "tiles" }` replaces it. Tiles are a list of at most 24 objects, each
+with a `signal`; the app also stores `style` (`number`, `bar`, `spark`),
+`size` (`normal`, `wide`), `low`, `high` and `car` (shown on the Android Auto
+screen). The server checks only the list and the signal; the rest is the
+app's.
+
 ## WebSockets
 
 Both streams send JSON **text** frames with a `type` discriminant.
