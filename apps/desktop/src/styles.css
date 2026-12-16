@@ -1180,3 +1180,7 @@ a.mini.button:hover { border-color: var(--accent-dim); background: #1c222c; }
    styles/phone-shell.css, and each pane's phone rules sit beside it. */
 
 .app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+/* "Ask your mechanic": on a code row, and once under the list. */
+td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
+.ask-mechanic-all { margin-top: 12px; }

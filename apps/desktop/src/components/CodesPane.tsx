@@ -15,15 +15,22 @@ import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitive
 import { PaneIntro, useExplain } from "../explain";
 import { saveFile, scanFilename, toCsv, whereSaved } from "./exportFile";
 import { ClearCodesDialog } from "./ClearCodesDialog";
+import { mechanicPrompt } from "./mechanicPrompt";
 import { ActionMenu, PhoneActions } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
   moduleKey,
   onEvidence,
+  onAskMechanic,
+  vehicle,
 }: {
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
+  /** Open Ask and send this as the person's first message. */
+  onAskMechanic?: (prompt: string) => void;
+  /** How the car is named on screen, for the message. */
+  vehicle?: string | null;
 }) {
   const [result, setResult] = useState<ToolResult<DtcData> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -73,6 +80,9 @@ export function CodesPane({
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   const dtcs = result?.data?.dtcs ?? [];
+  const ask = onAskMechanic
+    ? (codes: Dtc[]) => onAskMechanic(mechanicPrompt(codes, { vehicle, frame }))
+    : undefined;
 
   function exportCodes() {
     void saveFile(
@@ -220,7 +230,7 @@ export function CodesPane({
               // A card per code: a table of four columns does not fit a phone,
               // and the code is what somebody reads out to a mechanic.
               <div className="pc-dtc-list">
-                {dtcs.map((d) => <DtcCard key={`${d.code}-${d.status}`} dtc={d} />)}
+                {dtcs.map((d) => <DtcCard key={`${d.code}-${d.status}`} dtc={d} onAsk={ask && (() => ask([d]))} />)}
               </div>
             ) : (
               <table>
@@ -230,12 +240,20 @@ export function CodesPane({
                     <th>Status</th>
                     <th>Description</th>
                     <th>Source</th>
+                    {ask && <th />}
                   </tr>
                 </thead>
                 <tbody>
-                  {dtcs.map((d) => <DtcRow key={`${d.code}-${d.status}`} dtc={d} />)}
+                  {dtcs.map((d) => <DtcRow key={`${d.code}-${d.status}`} dtc={d} onAsk={ask && (() => ask([d]))} />)}
                 </tbody>
               </table>
+            )}
+            {/* "So what do I do?" follows "what is it?". One button for the
+                whole list, because several codes are often one problem. */}
+            {ask && dtcs.length > 1 && (
+              <button className="primary ask-mechanic-all" onClick={() => ask(dtcs)}>
+                Ask your mechanic about these {dtcs.length} codes
+              </button>
             )}
             {/* "What is that, and where is it?" follows "what is wrong?". One
                 picture per kind of part, under the codes that are about it:
@@ -329,7 +347,7 @@ function placesOf(dtcs: Dtc[]): { key: string; first: Dtc; codes: string[] }[] {
   return [...places.values()];
 }
 
-function DtcRow({ dtc }: { dtc: Dtc }) {
+function DtcRow({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
   return (
     <>
       <tr>
@@ -346,13 +364,18 @@ function DtcRow({ dtc }: { dtc: Dtc }) {
           {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
           {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
         </td>
+        {onAsk && (
+          <td>
+            <button className="ask-mechanic" onClick={onAsk}>Ask your mechanic</button>
+          </td>
+        )}
       </tr>
     </>
   );
 }
 
 /** One code on a phone: the code big, its status beside it, then what it means. */
-function DtcCard({ dtc }: { dtc: Dtc }) {
+function DtcCard({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
   return (
     <div className="card pc-dtc">
       <div className="pc-dtc-head">
@@ -370,6 +393,9 @@ function DtcCard({ dtc }: { dtc: Dtc }) {
         {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
         {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
       </div>
+      {onAsk && (
+        <button className="primary ask-mechanic" onClick={onAsk}>Ask your mechanic</button>
+      )}
     </div>
   );
 }

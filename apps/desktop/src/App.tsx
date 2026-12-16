@@ -290,6 +290,18 @@ export default function App() {
 
   const connected = !!adapter?.connected;
   const vin = identify?.data?.vin ?? adapter?.vehicle?.vin ?? null;
+  /** How the car is named in text sent on the person's behalf. */
+  const vehicleName = (() => {
+    const d = identify?.data?.vin_decoded;
+    const words = [d?.model_year, d?.manufacturer].filter(Boolean).join(" ");
+    return words || null;
+  })();
+  /** A conversation for Ask to start: "Ask your mechanic" on the Codes screen. */
+  const [askSeed, setAskSeed] = useState<{ id: number; text: string } | null>(null);
+  const askMechanic = useCallback((text: string) => {
+    setAskSeed({ id: Date.now(), text });
+    goTab("ask");
+  }, [goTab]);
   const vinDecoded = identify?.data?.vin_decoded;
 
   /** What the splash reports, in the order it actually happens.
@@ -735,10 +747,18 @@ export default function App() {
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
                   onFinished={refreshAfterAgent}
+                  seed={askSeed}
                 />
               </div>
               {shown("settings") && <SettingsPane onChanged={refreshAgent} health={health} />}
-              {shown("codes") && <CodesPane moduleKey={selectedModule} onEvidence={showEvidence} />}
+              {shown("codes") && (
+                <CodesPane
+                  moduleKey={selectedModule}
+                  onEvidence={showEvidence}
+                  onAskMechanic={askMechanic}
+                  vehicle={vehicleName}
+                />
+              )}
               {/* A full scan takes two minutes or more and its result lives in
                   the pane. Unmounted, a look at another tab threw the result
                   away while the scan ran on, and came back to "Nothing scanned

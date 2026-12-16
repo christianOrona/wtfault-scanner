@@ -69,6 +69,7 @@ export function AskPane({
   onEvidence,
   onOpenSettings,
   onFinished,
+  seed,
 }: {
   agent: AgentStatus | null;
   connected: boolean;
@@ -76,6 +77,10 @@ export function AskPane({
   onOpenSettings: () => void;
   /** A chat turn can scan the vehicle too, so the sidebar may be stale. */
   onFinished?: () => void;
+  /** A conversation to start, from "Ask your mechanic" on the Codes screen.
+   *  Sent once per id, as a new chat: it is about those codes, and what was
+   *  said before about something else would only muddy the answer. */
+  seed?: { id: number; text: string } | null;
 }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
@@ -104,14 +109,24 @@ export function AskPane({
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, [input, phone]);
 
-  async function send(text: string, answering?: number) {
+  // Start the seeded conversation once the pane is free. If a reply is still
+  // being written, it waits for that rather than being dropped.
+  const seeded = useRef<number | null>(null);
+  useEffect(() => {
+    if (!seed || seed.id === seeded.current || busy || !agent?.ready) return;
+    seeded.current = seed.id;
+    void send(seed.text, undefined, true);
+    // `send` is recreated every render; the seed id is what decides.
+  }, [seed?.id, busy, agent?.ready]);
+
+  async function send(text: string, answering?: number, fresh = false) {
     const question = text.trim();
     if (!question || busy) return;
 
     // Mark the turn whose question this answers, so the buttons stay on screen
     // showing what was asked and what was chosen. Removing them would leave the
     // person's bare answer above with nothing saying what it answered.
-    const history = turns.map((t, i) =>
+    const history = (fresh ? [] : turns).map((t, i) =>
       i === answering ? { ...t, answered: question } : t,
     );
 
