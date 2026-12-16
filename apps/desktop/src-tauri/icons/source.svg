@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!--
+    The app icon. The logo's mascot without its words: the wrench-bot's face
+    under the blue-to-orange arc, on the logo's night-garage navy.
+
+    Everything that matters sits inside a circle of radius 300 around the
+    centre, because Android crops an adaptive icon to as little as the middle
+    66% and a launcher may mask it to a circle, a squircle or a teardrop. The
+    wrench's handle is allowed to run off the bottom: cropped, it still reads
+    as a handle.
+
+    Regenerate every size from this file with
+        npx tauri icon apps/desktop/src-tauri/icons/source.png
+    after rendering it to source.png at 1024 px (see docs/ANDROID.md).
+  -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#13284a"/>
+      <stop offset="0.55" stop-color="#0a1629"/>
+      <stop offset="1" stop-color="#050a14"/>
+    </radialGradient>
+    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#18a8ff"/>
+      <stop offset="0.5" stop-color="#5fc4ff"/>
+      <stop offset="0.62" stop-color="#ffb066"/>
+      <stop offset="1" stop-color="#ff7a1a"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f7fb"/>
+      <stop offset="0.35" stop-color="#c3ccd8"/>
+      <stop offset="0.7" stop-color="#8793a5"/>
+      <stop offset="1" stop-color="#5b6678"/>
+    </linearGradient>
+    <linearGradient id="steelEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1c36"/>
+      <stop offset="1" stop-color="#050b18"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <!-- The arc over the head, drawn twice: once blurred for the neon glow. -->
+  <g fill="none" stroke="url(#arc)" stroke-linecap="round">
+    <path d="M 262 470 A 252 252 0 0 1 762 470" stroke-width="34" filter="url(#glow)" opacity="0.9"/>
+    <path d="M 262 470 A 252 252 0 0 1 762 470" stroke-width="22"/>
+  </g>
+
+  <!-- Shadow under the wrench, so it sits above the background. -->
+  <path d="M 512 300 m -175 0 a 175 175 0 1 0 350 0 a 175 175 0 1 0 -350 0 Z" fill="#000" opacity="0.45" filter="url(#shadow)" transform="translate(0 230)"/>
+
+  <!-- The wrench: an open-jaw head with the face in it, and a handle. -->
+  <g>
+    <!-- Handle. Runs off the bottom on purpose. -->
+    <path d="M 452 640 L 572 640 L 556 1060 L 468 1060 Z" fill="url(#steel)"/>
+    <!-- Head: a disc with the jaw cut out of the top. -->
+    <path d="
+      M 512 345
+      m -178 175
+      a 178 178 0 0 0 356 0
+      a 178 178 0 0 0 -88 -153.6
+      L 602 470
+      L 422 470
+      L 422 366.4
+      a 178 178 0 0 0 -88 153.6
+      Z" fill="url(#steel)"/>
+    <!-- Highlight along the head's upper-left edge. -->
+    <path d="M 352 470 a 160 160 0 0 1 58 -105" fill="none" stroke="url(#steelEdge)" stroke-width="10" stroke-linecap="round" opacity="0.8"/>
+    <!-- The jaw's inner faces, a shade darker so the opening reads. -->
+    <path d="M 422 366 L 422 470 L 602 470 L 602 366" fill="none" stroke="#4b5566" stroke-width="6" stroke-linejoin="round" opacity="0.7"/>
+  </g>
+
+  <!-- The face: a dark visor with two smiling eyes. -->
+  <rect x="384" y="492" width="256" height="150" rx="68" fill="url(#visor)" stroke="#2a5ea8" stroke-width="5"/>
+  <g fill="none" stroke="#3fd2ff" stroke-width="20" stroke-linecap="round">
+    <path d="M 438 578 Q 466 534 494 578" filter="url(#softGlow)" opacity="0.9"/>
+    <path d="M 530 578 Q 558 534 586 578" filter="url(#softGlow)" opacity="0.9"/>
+    <path d="M 438 578 Q 466 534 494 578" stroke="#9eeaff" stroke-width="13"/>
+    <path d="M 530 578 Q 558 534 586 578" stroke="#9eeaff" stroke-width="13"/>
+  </g>
+
+  <!-- The speech bubble: this is a mechanic you can ask. -->
+  <g transform="translate(676 624)">
+    <rect x="-66" y="-46" width="132" height="92" rx="30" fill="#0b1a33" stroke="#3fd2ff" stroke-width="9" filter="url(#softGlow)" opacity="0.8"/>
+    <rect x="-66" y="-46" width="132" height="92" rx="30" fill="#0b1a33" stroke="#3fd2ff" stroke-width="7"/>
+    <path d="M -34 44 L -50 74 L -6 46" fill="#0b1a33" stroke="#3fd2ff" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="-40" y="41" width="40" height="10" fill="#0b1a33"/>
+    <g fill="#9eeaff">
+      <circle cx="-30" cy="0" r="11"/>
+      <circle cx="0" cy="0" r="11"/>
+      <circle cx="30" cy="0" r="11"/>
+    </g>
+  </g>
+</svg>

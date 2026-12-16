@@ -219,3 +219,14 @@ losing it means everyone has to uninstall and reinstall.
   Bluetooth LE or Wi-Fi adapter, a Mac to build on and an Apple developer
   account.
 - **Google Play.** Releases are APKs on GitHub for now.
+
+## The app icon
+
+`apps/desktop/src-tauri/icons/source.svg` is the one drawing every icon comes
+from. Render it to `source.png` at 1024 px (any SVG renderer; resvg was used),
+then from `apps/desktop` run `npx tauri icon src-tauri/icons/source.png -o src-tauri/icons`.
+That writes the desktop, iOS and Android sizes, including the Android project's
+`mipmap-*` folders. Android draws it as an adaptive icon: the art is the
+foreground layer and `ic_launcher_background` (`#0a1629`) is behind it. Keep
+anything that matters inside a circle of radius 300 around the centre, because
+launchers crop to as little as the middle 66%.
