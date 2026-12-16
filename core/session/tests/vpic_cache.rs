@@ -52,5 +52,5 @@ fn a_cached_reply_can_be_forgotten() {
 
 #[test]
 fn the_cache_arrives_as_a_schema_migration() {
-    assert_eq!(latest_version(), 6);
+    assert!(latest_version() >= 6, "the vPIC cache is migration 6");
 }

@@ -27,6 +27,27 @@ use tokio::sync::broadcast;
 /// disconnected and told to re-read from the database.
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 
+/// One car in the Garage: what it is, what the owner calls it, and how often
+/// it has been seen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GarageEntry {
+    /// The vehicle as recorded.
+    pub vehicle: Vehicle,
+    /// What the owner calls it, when they have named it.
+    pub nickname: Option<String>,
+    /// Start of the first session with this car, RFC 3339.
+    pub first_seen: String,
+    /// Start of the most recent session with this car, RFC 3339.
+    pub last_seen: String,
+    /// How many sessions were with this car.
+    pub session_count: i64,
+    /// Distinct codes from the newest session with this car that read any,
+    /// sorted. Empty when no session read a code.
+    pub latest_codes: Vec<String>,
+    /// How many findings are recorded against its VIN. Zero without a VIN.
+    pub finding_count: i64,
+}
+
 /// A session with the counts a list view needs, without loading its events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
@@ -548,6 +569,46 @@ impl SessionStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
         Ok(rows)
+    }
+
+    // -------------------------------------------------------------- garage
+
+    /// Every car that has at least one session, most recently visited first.
+    ///
+    /// The Garage screen's list. A car with no sessions is a row left behind by
+    /// nothing worth showing, so it is skipped.
+    pub fn garage(&self) -> AimResult<Vec<GarageEntry>> {
+        todo!()
+    }
+
+    /// Set or clear what the owner calls a car.
+    ///
+    /// The name is trimmed; an empty name clears it. A vehicle id with no row
+    /// is `not_found`.
+    pub fn set_nickname(&self, id: &VehicleId, nickname: Option<&str>) -> AimResult<()> {
+        todo!()
+    }
+
+    /// Fold a car that gave no VIN into another car, in one transaction.
+    ///
+    /// An old car that cannot report its VIN gets a fresh vehicle row on every
+    /// visit. This is how the owner says "that was my truck": every session
+    /// and configuration capture of `from` moves to `into`, and the empty
+    /// `from` row is deleted. Refused when `from` has a VIN (a VIN is proof of
+    /// which car it was, and the owner's word does not override it) or when
+    /// the two are the same car.
+    pub fn merge_vehicle(&self, from: &VehicleId, into: &VehicleId) -> AimResult<()> {
+        todo!()
+    }
+
+    /// The saved Live dashboard for one car, as the JSON the API stored.
+    pub fn dashboard_layout(&self, vehicle_key: &str) -> AimResult<Option<String>> {
+        todo!()
+    }
+
+    /// Save the Live dashboard for one car, replacing any earlier one.
+    pub fn set_dashboard_layout(&self, vehicle_key: &str, tiles_json: &str) -> AimResult<()> {
+        todo!()
     }
 
     /// Load the vehicle recorded with this VIN, if any.
