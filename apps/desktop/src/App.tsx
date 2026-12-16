@@ -741,6 +741,7 @@ export default function App() {
                     modules.find((m) => m.module_key === selectedModule)?.answers_obd2 !== false
                   }
                   onEvidence={showEvidence}
+                  vin={vin}
                 />
               </div>
               <div className="tab-panel" hidden={!shown("ask")}>
