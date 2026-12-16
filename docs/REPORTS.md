@@ -131,3 +131,20 @@ Traefik already running.
 After either, `https://<name>/v1/health` should answer `ok` from outside the
 home network. Reports are files in the `reports` volume; back it up like any
 other.
+
+**Going back to local only.** Starting `compose.yml` alone does not stop the
+`tunnel` container: Compose leaves it running as an orphan on the same network,
+so the public name keeps reaching the endpoint, now with every sender sharing
+one rate limit because the local command ignores `CF-Connecting-IP`. Take the
+public setup down with the files it was started with, or let the local start
+remove it:
+
+```sh
+docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.tunnel.yml down
+# or
+docker compose -f apps/report-endpoint/compose.yml up -d --build --remove-orphans
+```
+
+The second needs no `TUNNEL_TOKEN`. Then check that `https://<name>/v1/health`
+no longer answers `ok` from outside. For Traefik, `down` with the Traefik files
+does the same; a local start alone already drops the Traefik labels.

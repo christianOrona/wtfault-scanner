@@ -11,6 +11,10 @@
 # public hostname (say reports.example.org) whose service is
 # http://report-endpoint:8790. Keep it in an .env file next to these files or
 # in the shell, never in the repository. See docs/REPORTS.md.
+#
+# To go back to local only, take this down with the same two files, or start
+# compose.yml with --remove-orphans: on its own, compose.yml leaves the tunnel
+# container running and still serving the public name.
 
 services:
   report-endpoint:
