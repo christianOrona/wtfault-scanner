@@ -16,6 +16,9 @@
 .PARAMETER Target
     Rust target: aarch64 (phones), armv7 (old phones), x86_64 (the emulator).
 
+.PARAMETER Preview
+    Build WTFault Preview alongside the regular app, with separate storage.
+
 .PARAMETER Release
     Build the release APK instead of the debug one. Signed when
     src-tauri/gen/android/keystore.properties exists; see docs/ANDROID.md.
@@ -27,10 +30,15 @@
 param(
     [ValidateSet('aarch64', 'armv7', 'x86_64')]
     [string]$Target = 'aarch64',
-    [switch]$Release
+    [switch]$Release,
+    [switch]$Preview
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Preview -and $Release) { throw "Preview is a debug build only." }
+$previousPreview = $env:WTFAULT_PREVIEW
+try {
+if ($Preview) { $env:WTFAULT_PREVIEW = '1' } else { $env:WTFAULT_PREVIEW = $null }
 $root = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $root 'apps/desktop'
 $android = Join-Path $app 'src-tauri/gen/android'
@@ -68,6 +76,7 @@ try {
 
 if (-not $ok) {
     if ($log -notmatch 'symbolic link') {
+        Write-Host $log
         throw "The Tauri build failed for a reason other than the symlink; see the output above."
     }
     Write-Host "Symlinks need Developer Mode; copying the library and running Gradle instead."
@@ -89,4 +98,16 @@ if (-not $ok) {
 
 $apk = Get-ChildItem (Join-Path $android "app/build/outputs/apk/universal/$flavor") -Filter '*.apk' |
     Sort-Object LastWriteTime | Select-Object -Last 1
+if ($Preview) {
+    $metadata = Get-Content -Raw (Join-Path $apk.DirectoryName 'output-metadata.json') | ConvertFrom-Json
+    if ($metadata.applicationId -ne 'com.wtfault.scanner.preview') {
+        throw "Unexpected package ID: $($metadata.applicationId)"
+    }
+    $out = Join-Path $root 'target'
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $apk = Copy-Item -LiteralPath $apk.FullName -Destination (Join-Path $out 'WTFault-Preview.apk') -Force -PassThru
+}
 Write-Host "APK: $($apk.FullName)"
+} finally {
+    $env:WTFAULT_PREVIEW = $previousPreview
+}

@@ -139,6 +139,12 @@ pub struct DashboardBody {
     pub vin: Option<String>,
     /// The tiles, in order. Each is an object with at least a `signal`.
     pub tiles: Value,
+    #[serde(default)]
+    /// Name of the layout shown on the phone.
+    pub active: Option<String>,
+    #[serde(default)]
+    /// Named layouts, stored together with the current tiles.
+    pub presets: Option<std::collections::BTreeMap<String, Value>>,
 }
 
 /// Which row a car's layout is kept in: its VIN, or one shared row for cars
@@ -176,22 +182,59 @@ pub async fn dashboard(
     Query(q): Query<DashboardQuery>,
 ) -> ApiResult<Json<Value>> {
     let key = dashboard_key(q.vin.as_deref());
-    let tiles = match state.store.dashboard_layout(&key).map_err(ApiError::from)? {
-        Some(text) => serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!([])),
-        None => json!([]),
-    };
-    Ok(Json(json!({ "vehicle_key": key, "tiles": tiles })))
+    let saved = state.store.dashboard_layout(&key).map_err(ApiError::from)?;
+    Ok(Json(layout_response(&key, saved.as_deref())))
 }
 
-/// `PUT /api/v1/dashboard`: save the layout for one car.
+// Earlier databases store a bare array. Keep accepting legacy writers without
+// losing named layouts when they update the active tile list.
+fn layout_response(key: &str, text: Option<&str>) -> Value {
+    let saved = text.and_then(|s| serde_json::from_str::<Value>(s).ok());
+    match saved {
+        Some(mut object @ Value::Object(_)) if object["tiles"].is_array() => {
+            object["vehicle_key"] = json!(key);
+            object
+        }
+        Some(list @ Value::Array(_)) => json!({"vehicle_key":key, "tiles":list}),
+        _ => json!({"vehicle_key":key, "tiles":[]}),
+    }
+}
+
+/// PUT /api/v1/dashboard saves all presets together in the existing per-car row.
 pub async fn save_dashboard(
     State(state): State<AppState>,
     Json(body): Json<DashboardBody>,
 ) -> ApiResult<Json<Value>> {
     validate_tiles(&body.tiles)?;
     let key = dashboard_key(body.vin.as_deref());
-    state.store.set_dashboard_layout(&key, &body.tiles.to_string()).map_err(ApiError::from)?;
-    Ok(Json(json!({ "vehicle_key": key, "tiles": body.tiles })))
+    let saved = state.store.dashboard_layout(&key).map_err(ApiError::from)?;
+    let mut layout = layout_response(&key, saved.as_deref());
+    if let Some(presets) = body.presets {
+        if presets.len() > 12 || !body.active.as_ref().is_some_and(|a| presets.contains_key(a)) {
+            return Err(
+                AimError::bad_request("Choose an active dashboard from up to 12 presets").into()
+            );
+        }
+        for (name, tiles) in &presets {
+            if name.trim().is_empty()
+                || name.chars().count() > 32
+                || name.chars().any(char::is_control)
+            {
+                return Err(AimError::bad_request("Invalid dashboard name").into());
+            }
+            validate_tiles(tiles)?;
+        }
+        layout["active"] = json!(body.active);
+        layout["presets"] = json!(presets);
+    }
+    if let Some(active) =
+        layout["active"].as_str().filter(|_| layout["presets"].is_object()).map(str::to_owned)
+    {
+        layout["presets"][active] = body.tiles.clone();
+    }
+    layout["tiles"] = body.tiles;
+    state.store.set_dashboard_layout(&key, &layout.to_string()).map_err(ApiError::from)?;
+    Ok(Json(layout))
 }
 
 #[cfg(test)]

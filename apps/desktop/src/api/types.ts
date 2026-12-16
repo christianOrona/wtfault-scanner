@@ -1368,7 +1368,9 @@ export interface DashTile {
   /** Signal id, as the live stream names it. */
   signal: string;
   /** A big number, a number with a bar, or a number with a trace. */
-  style: "number" | "bar" | "spark";
+  style: "dial" | "number" | "bar" | "spark";
+  color?: string;
+  us?: boolean;
   /** A wide tile takes the whole row. */
   size: "normal" | "wide";
   /** Warn below this. */
@@ -1382,5 +1384,7 @@ export interface DashTile {
 export interface DashboardLayout {
   /** Upper-case VIN, or `default` for cars that gave none. */
   vehicle_key: string;
+  active?: string;
+  presets?: Record<string, DashTile[]>;
   tiles: DashTile[];
 }

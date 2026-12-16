@@ -1,6 +1,8 @@
 package com.wtfault.scanner.car
 
 import android.content.Intent
+import androidx.car.app.model.ParkedOnlyOnClickListener
+import com.wtfault.scanner.MainActivity
 import android.os.Handler
 import android.os.Looper
 import androidx.car.app.CarAppService
@@ -91,7 +93,7 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
         if (!s.reachable || !s.connected) {
             return MessageTemplate.Builder(if (s.reachable) NOT_CONNECTED else NO_CORE)
                 .setTitle("WTFault")
-                .setIcon(icon(carContext, R.drawable.ic_car_gauge))
+                .setIcon(icon(carContext, R.drawable.ic_instrument_rpm, CarColor.BLUE))
                 .addAction(Action.Builder().setTitle("Try again").setOnClickListener { refresh() }.build())
                 .build()
         }
@@ -100,45 +102,74 @@ class HomeScreen(ctx: CarContext) : Screen(ctx) {
                 Row.Builder()
                     .setTitle("Live dashboard")
                     .addText("The readings you marked for the car screen")
-                    .setImage(icon(carContext, R.drawable.ic_car_gauge))
+                    .setImage(icon(carContext, R.drawable.ic_instrument_rpm, CarColor.BLUE))
                     .setBrowsable(true)
-                    .setOnClickListener { screenManager.push(DashboardScreen(carContext, s.vin)) }
+                    .setOnClickListener { screenManager.push(DashboardScreen(carContext, s)) }
                     .build(),
             )
             .addItem(
                 Row.Builder()
                     .setTitle("Fault codes")
                     .addText("What the engine computer has stored")
-                    .setImage(icon(carContext, R.drawable.ic_car_warning))
+                    .setImage(icon(carContext, R.drawable.ic_instrument_engine, CarColor.YELLOW))
                     .setBrowsable(true)
                     .setOnClickListener { screenManager.push(CodesScreen(carContext)) }
                     .build(),
             )
+            .addItem(Row.Builder().setTitle("Warnings").addText("Limits on your saved dashboard")
+                .setImage(icon(carContext, R.drawable.ic_instrument_alert, CarColor.RED))
+                .setBrowsable(true).setOnClickListener { screenManager.push(DashboardScreen(carContext, s, true)) }.build())
+            .addItem(Row.Builder().setTitle("Connection").addText("Phone and adapter")
+                .setImage(icon(carContext, R.drawable.ic_instrument_bt, CarColor.GREEN))
+                .setBrowsable(true).setOnClickListener { screenManager.push(Notice(carContext, "Connection",
+                    "Phone connected to the adapter. Manage connections on your phone while parked.")) }.build())
             .build()
         return ListTemplate.Builder().setTitle("WTFault").setSingleList(list).build()
     }
 }
 
-/**
- * The car-screen tiles of the saved dashboard, read about every 1.5 s.
- *
- * A grid of numbers: templates draw no dials for apps that are not navigation.
- * A tile past the owner's warning limit says so in words and turns its icon
- * red, so a glance needs no legend.
- */
-class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
+private class Notice(ctx: CarContext, val title: String, val text: String) : Screen(ctx) {
+    override fun onGetTemplate(): Template = MessageTemplate.Builder(text)
+        .setTitle(title).setHeaderAction(Action.BACK)
+        .setIcon(icon(carContext, R.drawable.ic_instrument_phone, CarColor.BLUE)).build()
+}
+
+private class LayoutPicker(ctx: CarContext, val layouts: Map<String,List<CoreClient.Tile>>,
+    val choose: (String)->Unit) : Screen(ctx) {
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        for ((name, tiles) in layouts) {
+            if (tiles.isEmpty()) continue
+            list.addItem(Row.Builder().setTitle(name).addText("${tiles.size} readings")
+                .setImage(icon(carContext, R.drawable.ic_instrument_grid, CarColor.BLUE))
+                .setOnClickListener { choose(name); screenManager.pop() }.build())
+        }
+        return ListTemplate.Builder().setTitle("Dashboards").setHeaderAction(Action.BACK)
+            .setSingleList(list.build()).build()
+    }
+}
+
+class DashboardScreen(ctx: CarContext, private val vehicle: CoreClient.Status,
+    private val warningsOnly: Boolean = false) : Screen(ctx) {
+    private var selected: String? = null
+    private var title = "Live dashboard"
+    private var layouts = emptyMap<String, List<CoreClient.Tile>>()
+    private val history = mutableMapOf<String, List<Double>>()
     private val core = CoreClient()
     private var tiles: List<CoreClient.Tile> = emptyList()
     private var module: String? = null
     private var readings: Map<String, CoreClient.Reading> = emptyMap()
     private var problem: String? = null
-    private var running = false
+    @Volatile private var running = false
     /** Bumped on every start, so a loop left over from an earlier start stops. */
-    private var generation = 0
+    @Volatile private var generation = 0
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                readings = emptyMap()
+                history.clear()
+                tiles = emptyList()
                 running = true
                 val g = ++generation
                 worker.execute { setUp(g) }
@@ -153,14 +184,20 @@ class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
     private fun setUp(g: Int) {
         try {
             val m = core.engineModule() ?: throw CoreException("No engine computer has answered yet. Connect on the phone first.")
-            val t = core.carTiles(vin)
+            val saved = core.layouts(vehicle.vin)
             main.post {
                 if (!running || g != generation) return@post
                 module = m
-                tiles = t
+                layouts = saved.presets
+                title = selected?.takeIf { !layouts[it].isNullOrEmpty() }
+                    ?: layouts.entries.firstOrNull { it.value.isNotEmpty() }?.key ?: saved.active
+                tiles = layouts[title].orEmpty()
                 problem = null
                 invalidate()
-                worker.execute { poll(g) }
+                if (tiles.isEmpty()) {
+                    problem = "Select a car-screen reading on your phone."
+                    invalidate()
+                } else worker.execute { poll(g) }
             }
         } catch (e: Exception) {
             show(e, g)
@@ -171,15 +208,22 @@ class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
         if (!running || g != generation) return
         val m = module ?: return
         try {
+            val current = core.status()
+            if (!current.connected || current.session != vehicle.session || current.vin != vehicle.vin)
+                throw CoreException("Connection changed. Go back and reopen the dashboard.")
             val r = core.read(m, tiles.map { it.signal })
             main.post {
                 if (!running || g != generation) return@post
-                readings = readings + r
+                readings = r
+                for ((signal, reading) in r) reading.number?.let {
+                    history[signal] = (history[signal].orEmpty() + it).takeLast(18)
+                }
                 problem = null
                 invalidate()
             }
         } catch (e: Exception) {
             show(e, g)
+            return
         }
         main.postDelayed({ worker.execute { poll(g) } }, 1_500)
     }
@@ -207,42 +251,43 @@ class DashboardScreen(ctx: CarContext, private val vin: String?) : Screen(ctx) {
             return GridTemplate.Builder().setTitle("Live dashboard").setHeaderAction(Action.BACK).setLoading(true).build()
         }
         val list = ItemList.Builder()
-        for (t in tiles) {
-            val r = readings[t.signal]
-            val warn = r?.number?.let { n ->
-                when {
-                    t.high != null && n > t.high -> "above ${trim(t.high)}"
-                    t.low != null && n < t.low -> "below ${trim(t.low)}"
-                    else -> null
-                }
+        val gauges = tiles.map { Instrument(it, readings[it.signal]) }
+        if (warningsOnly) {
+            val warnings = gauges.filter { it.warning != null }
+            if (warnings.isEmpty()) {
+                val text = if (gauges.any { it.reading?.number == null })
+                    "Waiting for readings. Some limits cannot be checked." else "No active warnings on $title."
+                return MessageTemplate.Builder(text).setTitle("Warnings").setHeaderAction(Action.BACK).build()
             }
-            val value = r?.let { "${it.text}${it.unit?.let { u -> " $u" } ?: ""}" } ?: "—"
-            val name = r?.name?.takeIf { it.isNotBlank() } ?: t.signal.replace('_', ' ')
-            list.addItem(
-                GridItem.Builder()
-                    .setTitle(value)
-                    .setText(if (warn != null) "$name · $warn" else name)
-                    .setImage(
-                        if (warn != null) icon(carContext, R.drawable.ic_car_warning, CarColor.RED)
-                        else icon(carContext, R.drawable.ic_car_gauge),
-                        GridItem.IMAGE_TYPE_ICON,
-                    )
-                    .build(),
-            )
+            for (g in warnings) {
+                list.addItem(Row.Builder().setTitle(g.reading!!.name + " · " + g.text).addText(g.warning!!)
+                    .setImage(icon(carContext, R.drawable.ic_instrument_alert, CarColor.RED)).build())
+            }
+            return ListTemplate.Builder().setTitle("Warnings").setHeaderAction(Action.BACK)
+                .setSingleList(list.build()).build()
         }
-        return GridTemplate.Builder()
-            .setTitle("Live dashboard")
-            .setHeaderAction(Action.BACK)
+        for (g in gauges) {
+            val name = g.reading?.name?.takeIf { it.isNotBlank() } ?: g.tile.signal.replace('_', ' ')
+            list.addItem(GridItem.Builder().setTitle(g.text)
+                .setText(g.warning?.let { "$it · $name" } ?: name)
+                .setImage(g.image(carContext, history[g.tile.signal].orEmpty()), GridItem.IMAGE_TYPE_LARGE)
+                .build())
+        }
+        val grid = GridTemplate.Builder().setTitle(title).setHeaderAction(Action.BACK)
             .setSingleList(list.build())
-            .build()
+        if (layouts.values.count { it.isNotEmpty() } > 1) {
+            grid.setActionStrip(ActionStrip.Builder().addAction(Action.Builder().setTitle("Layouts")
+                .setOnClickListener { screenManager.push(LayoutPicker(carContext, layouts) { selected = it }) }
+                .build()).build())
+        }
+        return grid.build()
     }
-
-    private fun trim(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 }
 
 /** The engine computer's stored codes, with what each means. */
 class CodesScreen(ctx: CarContext) : Screen(ctx) {
     private val core = CoreClient()
+    private var target: Pair<String,String>? = null
     private var codes: List<CoreClient.Code>? = null
     private var problem: String? = null
 
@@ -259,8 +304,10 @@ class CodesScreen(ctx: CarContext) : Screen(ctx) {
         worker.execute {
             try {
                 val m = core.engineModule() ?: throw CoreException("No engine computer has answered yet. Connect on the phone first.")
+                val session = core.status().session
                 val c = core.codes(m)
                 main.post {
+                    target = session?.let { m to it }
                     codes = c
                     invalidate()
                 }
@@ -283,12 +330,22 @@ class CodesScreen(ctx: CarContext) : Screen(ctx) {
         }
         val c = codes ?: return ListTemplate.Builder().setTitle("Fault codes").setHeaderAction(Action.BACK).setLoading(true).build()
         val again = ActionStrip.Builder()
-            .addAction(Action.Builder().setTitle("Read again").setOnClickListener { read() }.build())
-            .build()
+            .addAction(Action.Builder().setIcon(icon(carContext, R.drawable.ic_instrument_refresh))
+                .setOnClickListener { read() }.build())
+        target?.let { (module, session) ->
+            again.addAction(Action.Builder().setTitle("Clear codes")
+                .setOnClickListener(ParkedOnlyOnClickListener.create {
+                    val ready = MainActivity.requestReview(module, session)
+                    screenManager.push(Notice(carContext, "Clear codes", if (ready)
+                        "Stay parked with the engine off. Review the current codes and confirm on your phone. Nothing has been cleared."
+                        else "Open Codes on your phone while parked to review and clear. Nothing has been cleared."))
+                }).build())
+        }
         if (c.isEmpty()) {
             return MessageTemplate.Builder("No codes stored. The engine computer hasn't written anything down.")
                 .setTitle("Fault codes")
                 .setHeaderAction(Action.BACK)
+                .setIcon(icon(carContext, R.drawable.ic_instrument_check, CarColor.GREEN))
                 .addAction(Action.Builder().setTitle("Read again").setOnClickListener { read() }.build())
                 .build()
         }
@@ -297,6 +354,8 @@ class CodesScreen(ctx: CarContext) : Screen(ctx) {
             list.addItem(
                 Row.Builder()
                     .setTitle("${code.code} · ${code.status}")
+                    .setImage(if (code.status == "pending") icon(carContext, R.drawable.ic_instrument_alert, CarColor.BLUE)
+                        else icon(carContext, R.drawable.ic_instrument_engine, CarColor.YELLOW))
                     .addText(code.description ?: "Not in the catalog. Ask your mechanic on the phone.")
                     .build(),
             )
@@ -304,7 +363,7 @@ class CodesScreen(ctx: CarContext) : Screen(ctx) {
         return ListTemplate.Builder()
             .setTitle("Fault codes")
             .setHeaderAction(Action.BACK)
-            .setActionStrip(again)
+            .setActionStrip(again.build())
             .setSingleList(list.build())
             .build()
     }

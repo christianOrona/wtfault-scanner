@@ -24,6 +24,7 @@ import { ExplainToggle, useExplain } from "../../explain";
 import { Disclosure, Sheet } from "../phone";
 import { Pill, stateDetail } from "../primitives";
 import { VinLookupPanel } from "../VinLookupPanel";
+import { Glyph } from "../Instruments";
 import { NavIcon } from "./icons";
 import { MORE_TABS, NEEDS_CAR, PHONE_TITLE, hintOf, type PhoneDest, type Tab } from "./tabs";
 
@@ -62,6 +63,7 @@ export function phoneConnection(
 
 export function AppBar({
   title,
+  screen,
   onBack,
   moduleChip,
   connection,
@@ -69,6 +71,7 @@ export function AppBar({
   onConnection,
 }: {
   title: string;
+  screen: Tab | "more";
   /** Present on a screen reached from More: the arrow back to the list. */
   onBack?: () => void;
   /** The selected module, on screens that read one. */
@@ -85,6 +88,7 @@ export function AppBar({
           <span aria-hidden="true">‹</span>
         </button>
       )}
+      <span className="screen-symbol"><Glyph name={({inspect:"check",ask:"ask",live:"rpm",codes:"engine",fullscan:"grid",tests:"check",garage:"garage",features:"features",adapter:"bt",recorder:"record",sessions:"clock",settings:"gear",more:"grid"})[screen]} size={20}/></span>
       <h1 className="appbar-title">{title}</h1>
       {moduleChip && (
         <button
@@ -174,7 +178,7 @@ export function Segmented<T extends string>({
           aria-selected={value === o.id}
           onClick={() => onChange(o.id)}
         >
-          {o.label}
+          <Glyph name={o.id==="live"?"rpm":o.id==="tests"?"check":o.id==="codes"?"engine":"grid"} size={18}/> {o.label}
         </button>
       ))}
     </div>
@@ -257,6 +261,7 @@ export function MoreScreen({
               disabled={offline}
               onClick={() => onPick(t)}
             >
+              <span className={"menu-symbol icon-"+t}><Glyph name={({garage:"garage",features:"features",adapter:"bt",recorder:"record",sessions:"clock",settings:"gear"} as Record<string,string>)[t]}/></span>
               <span className="menu-label">{PHONE_TITLE[t]}</span>
               <span className="menu-detail">
                 {offline ? "Connect to a vehicle first." : hintOf(t)}

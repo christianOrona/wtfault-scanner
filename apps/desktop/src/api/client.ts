@@ -512,8 +512,8 @@ export const api = {
   mergeCar: (id: string, into: string) => post<{ merged: string; into: string }>(`/garage/${enc(id)}/merge`, { into }),
   dashboard: (vin: string | null) =>
     request<DashboardLayout>(`/dashboard${vin ? `?vin=${enc(vin)}` : ""}`),
-  saveDashboard: (vin: string | null, tiles: DashTile[]) =>
-    request<DashboardLayout>("/dashboard", { method: "PUT", body: JSON.stringify({ vin, tiles }) }),
+  saveDashboard: (vin: string | null, tiles: DashTile[], active?: string, presets?: Record<string, DashTile[]>) =>
+    request<DashboardLayout>("/dashboard", { method: "PUT", body: JSON.stringify({ vin, tiles, active, presets }) }),
   session: (id: string) => request<SessionDetail>(`/sessions/${enc(id)}`),
   events: (id: string, afterSeq = 0, limit = 500) =>
     request<{ events: SessionEvent[]; after_seq: number; total: number }>(

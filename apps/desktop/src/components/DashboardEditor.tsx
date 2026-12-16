@@ -8,6 +8,7 @@
 // The layout is saved per car (by VIN) on the core, not in the browser, so the
 // car screen reads the same arrangement.
 
+import { scale } from "./Instruments";
 import type { DashTile, DecodedValue } from "../api/types";
 
 /** How many tiles the car screen shows. Android Auto's grid holds six. */
@@ -15,7 +16,7 @@ export const CAR_SCREEN_TILES = 6;
 
 /** A tile for a signal nobody has arranged yet. */
 export function defaultTile(signal: string, index: number): DashTile {
-  return { signal, style: "spark", size: "normal", low: null, high: null, car: index < CAR_SCREEN_TILES };
+  return { signal, style: "dial", size: "normal", low: null, high: null, car: index < CAR_SCREEN_TILES };
 }
 
 /** The tiles for what is selected, in order, keeping any settings already made. */
@@ -39,9 +40,10 @@ export function warningOf(tile: DashTile | undefined, value: DecodedValue | null
   if (!tile || !value) return null;
   if (value.value.type !== "number" && value.value.type !== "integer") return null;
   const n = value.value.value;
-  const unit = value.unit ? ` ${value.unit}` : "";
-  if (tile.high != null && n > tile.high) return `above ${tile.high}${unit}`;
-  if (tile.low != null && n < tile.low) return `below ${tile.low}${unit}`;
+  const units=scale(value.unit,tile.us);
+  const unit=units.label?" "+units.label:"";
+  if (tile.high != null && n > tile.high) return `above ${units.show(tile.high)}${unit}`;
+  if (tile.low != null && n < tile.low) return `below ${units.show(tile.low)}${unit}`;
   return null;
 }
 
@@ -110,6 +112,7 @@ export function DashboardEditor({
             <label>
               <span>Show as</span>
               <select value={t.style} onChange={(e) => set(i, { style: e.target.value as DashTile["style"] })}>
+                <option value="dial">Dial on phone and car</option>
                 <option value="number">Number</option>
                 <option value="bar">Number and bar</option>
                 <option value="spark">Number and trend</option>

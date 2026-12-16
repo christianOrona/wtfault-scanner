@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
+import { DashboardStudio } from "./DashboardStudio";
+import { Dial, Glyph, scale, instrument } from "./Instruments";
 import { useLive } from "../hooks/useLive";
 import type { DashTile, DecodedValue, SignalsData, SupportedPid, ToolResult } from "../api/types";
 import { DashboardEditor, byTile, fractionOf, tilesFor, warningOf } from "./DashboardEditor";
@@ -71,6 +73,9 @@ export function LivePane({
   /** How each reading is drawn and when it warns, by signal. The order is
    *  `selected`'s; together they are the saved layout. */
   const [tileCfg, setTileCfg] = useState<Record<string, DashTile>>({});
+  const [activeLayout,setActiveLayout] = useState("Daily drive");
+  const [presets,setPresets] = useState<Record<string,DashTile[]>>({});
+  const loadId=useRef(0);
   const [arranging, setArranging] = useState(false);
   const [layoutSaving, setLayoutSaving] = useState(false);
   /** Set by anything the person changes, so the automatic first pick is not
@@ -78,6 +83,7 @@ export function LivePane({
   const dirty = useRef(false);
 
   const load = useCallback(async () => {
+    const request=++loadId.current;
     if (!moduleKey) return;
     // Do not ask a module a question it has no obligation to answer. The
     // request would come back empty and the empty picker would be read as a
@@ -87,6 +93,7 @@ export function LivePane({
     setError(null);
     try {
       const res = await api.signals(moduleKey);
+      if(request!==loadId.current) return;
       setSignals(res);
       // Start on a handful of real gauges, not on whatever came first in the
       // mask — which is how "PIDs supported [01-20]" ended up as the opening
@@ -94,7 +101,7 @@ export function LivePane({
       const gauges = (res.data?.pids ?? []).filter(
         (p) => p.decoder_available && p.signal_id && p.is_measurement !== false,
       );
-      const preferred = ["engine_rpm", "coolant_temp", "vehicle_speed", "engine_load"];
+      const preferred = ["engine_rpm", "vehicle_speed", "coolant_temp", "engine_load"];
       // An engine can carry one of these on a newer PID alone: a 2023 Odyssey
       // has no coolant_temp, and opened with no temperature on the dashboard.
       const has = new Set(gauges.map((p) => p.signal_id!));
@@ -104,11 +111,15 @@ export function LivePane({
             preferred.includes(p.signal_id!) ||
             (!!p.stands_in_for && preferred.includes(p.stands_in_for) && !has.has(p.stands_in_for)),
         )
+        .sort((a,b)=>preferred.indexOf(a.stands_in_for||a.signal_id!)-preferred.indexOf(b.stands_in_for||b.signal_id!))
         .map((p) => p.signal_id!);
       // The layout saved for this car wins over the automatic pick. A signal
       // in it that this module does not offer is skipped, not an error: the
       // same car read through another module, or a profile that changed.
-      const saved = await api.dashboard(vin).catch(() => null);
+      const saved = await api.dashboard(vin);
+      if(request!==loadId.current) return;
+      setActiveLayout(saved?.active||"Daily drive");
+      setPresets(saved?.presets??{});
       const offered = new Set(gauges.map((p) => p.signal_id!));
       const kept = (saved?.tiles ?? []).filter((t) => offered.has(t.signal));
       dirty.current = false;
@@ -120,10 +131,11 @@ export function LivePane({
         setSelected(pick.length ? pick : gauges.slice(0, 4).map((p) => p.signal_id!));
       }
     } catch (e) {
+      if (request!==loadId.current) return;
       setError(describeError(e));
       setSignals(null);
     } finally {
-      setBusy(false);
+      if (request===loadId.current) setBusy(false);
     }
   }, [moduleKey, answersObd2, vin]);
 
@@ -131,6 +143,9 @@ export function LivePane({
   // per-module, so a subscription left running would keep sampling the module
   // the user just navigated away from while the page describes a different one.
   useEffect(() => {
+    dirty.current=false;
+    setArranging(false);
+    setBusy(false);
     setSignals(null);
     setSelected([]);
     setDetail(null);
@@ -160,7 +175,7 @@ export function LivePane({
 
   // Save what the person arranged, a moment after they stop changing it.
   useEffect(() => {
-    if (!dirty.current) return;
+    if (!dirty.current || arranging) return;
     const timer = setTimeout(() => {
       setLayoutSaving(true);
       api.saveDashboard(vin, tiles)
@@ -168,7 +183,7 @@ export function LivePane({
         .finally(() => setLayoutSaving(false));
     }, 800);
     return () => clearTimeout(timer);
-  }, [tiles, vin]);
+  }, [tiles, vin, arranging]);
 
   function arrange(next: DashTile[]) {
     dirty.current = true;
@@ -298,7 +313,7 @@ export function LivePane({
   if (!answersObd2) {
     return (
       <div className="pane">
-        <PaneIntro kind="concept" id="live_data" />
+        {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
         <div className="card">
           <strong>This computer does not report live sensor data.</strong>
           <p className="muted" style={{ marginBottom: 8 }}>
@@ -318,7 +333,7 @@ export function LivePane({
 
   return (
     <div className="pane">
-      <PaneIntro kind="concept" id="live_data" />
+      {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
 
       {phone ? (
         // Phone: one line. Start/Stop and the interval sit in the action bar at
@@ -326,8 +341,8 @@ export function LivePane({
         // occasional, so they go behind More.
         <div className="live-phone-head">
           <div className="live-phone-title">
-            <strong>Live data</strong>
-            {signals?.data && (
+            <strong>{streaming?activeLayout:"Live data"}</strong>
+            {!streaming && signals?.data && (
               <span className="faint">
                 {easy
                   ? `${decodable.length} available`
@@ -347,7 +362,7 @@ export function LivePane({
                 label: "Arrange the dashboard",
                 detail: "Order, style, warning limits, and what shows on the car screen. Saved for this car.",
                 onSelect: () => setArranging(true),
-                disabled: !selected.length,
+                disabled: !selected.length || streaming || layoutSaving,
               },
               {
                 label: "Export as a spreadsheet",
@@ -489,9 +504,13 @@ export function LivePane({
 
       <div className="live-layout">
         <div>
-          {phone && (
+          {phone && !streaming && (
             // The picker is a sheet on a phone. This row says what is chosen
             // and opens it; the dashboard keeps the whole width.
+            <>
+            <button className="open-studio" disabled={!measurements.length || layoutSaving || busy} onClick={()=>setArranging(true)}>
+              <Glyph name="grid"/><span>{activeLayout}<small>Edit dashboard · Android Auto</small></span><Glyph name="next"/>
+            </button>
             <button className="live-choose" onClick={() => setPickerOpen(true)}>
               <span>
                 {easy ? "Choose what to watch" : "Choose signals"} ({selected.length})
@@ -500,6 +519,7 @@ export function LivePane({
                 {streaming ? "stop to change" : `up to ${affordable} at ${interval} ms`}
               </span>
             </button>
+            </>
           )}
           {live.latest && phone ? (
             <>
@@ -762,13 +782,19 @@ export function LivePane({
 
       {phone && (
         <Sheet open={arranging} onClose={() => setArranging(false)} tall title="Arrange the dashboard">
-          <DashboardEditor
-            tiles={tiles}
-            nameOf={(id) => friendlyName(id, decodable)}
-            onChange={arrange}
-            onDone={() => setArranging(false)}
-            saving={layoutSaving}
-          />
+          <DashboardStudio tiles={tiles} signals={measurements} latest={live.latest?.values}
+            active={activeLayout} presets={presets}
+            save={async (name,next,book)=>{
+              const request=loadId.current;
+              await api.saveDashboard(vin,next,name,book);
+              if(request!==loadId.current)return;
+              dirty.current=false;
+              setActiveLayout(name);
+              setPresets(book);
+              setTileCfg(byTile(next));
+              setSelected(next.map(t=>t.signal));
+              setArranging(false);
+            }}/>
         </Sheet>
       )}
 
@@ -933,12 +959,15 @@ function LiveTile({
   }
   const numeric = value.value.type === "number" || value.value.type === "integer";
   const unverified = value.provenance.verification !== "verified";
-  const n = numeric ? (value.value as { value: number }).value : 0;
+  const units=scale(value.unit,tile?.us);
+  const raw = numeric ? (value.value as { value: number }).value : 0;
+  const n = units.show(raw);
   const warn = warningOf(tile, value);
   const style = tile?.style ?? "spark";
   const fraction = style === "bar" ? fractionOf(tile, value) : null;
   return (
     <div
+      style={{"--instrument-color":warn?"#ff7773":tile?.color||instrument(tile?.signal??"")[1]} as React.CSSProperties}
       className={`live-tile${value.out_of_range ? " live-tile-suspect" : ""}${warn ? " dash-warn" : ""}${wide}`}
       role="button"
       tabIndex={0}
@@ -951,6 +980,8 @@ function LiveTile({
       }}
     >
       <span className="live-tile-name">{name}</span>
+      {numeric && style==="dial" && tile && <Dial tile={tile} warn={!!warn}
+        fraction={instrument(tile.signal)[2] ? raw/instrument(tile.signal)[2]! : fractionOf(tile,value)}/>}
       {numeric ? (
         <span className={`live-tile-value${fresh ? "" : " value-stale"}${value.out_of_range ? " value-suspect" : ""}`}>
           <span className="live-tile-num">
@@ -960,10 +991,10 @@ function LiveTile({
                 format={(x) => (Number.isInteger(n) ? String(Math.round(x)) : x.toFixed(2))}
               />
             ) : (
-              formatScalar(value.value)
+              String(n)
             )}
           </span>
-          {value.unit && <span className="live-tile-unit">{value.unit}</span>}
+          {value.unit && <span className="live-tile-unit">{units.label}</span>}
         </span>
       ) : (
         <span className={`value-text live-tile-text${fresh ? "" : " value-stale"}`}>
@@ -980,7 +1011,7 @@ function LiveTile({
         </span>
       )}
       {fraction != null && <DashBar fraction={fraction} warn={!!warn} />}
-      {style === "spark" && series.length > 1 && <Sparkline points={series} unit={value.unit} height={40} compact />}
+      {style === "spark" && series.length > 1 && <Sparkline points={tile?.us?series.map(p=>({...p,y:units.show(p.y)})):series} unit={units.label} height={40} compact />}
     </div>
   );
 }

@@ -233,9 +233,25 @@ launchers crop to as little as the middle 66%.
 
 ## Android Auto
 
-The car screen shows two things: the Live dashboard readings marked **Car
-screen** (up to six, refreshed about every 1.5 s, a reading past its warning
-limit says so) and the engine computer's fault codes.
+On the phone open **Live → Edit dashboard** with streaming stopped. Pick or
+name a preset, tap a reading to change its style, color, units or limits,
+then save. The first save includes starter layouts using the signals the
+vehicle offers. Presets are separate for each VIN. Up to six marked readings
+appear on the car display. Reopen Live dashboard there after editing.
+**Layouts** switches between saved views for this visit. The separate
+Warnings screen checks the saved phone dashboard.
+
+The host controls the grid. Gauge images change with each sample, about
+every 1.5 seconds. Missing samples display a dash. In Fault codes, the
+parked-only **Clear codes** action asks the running phone app to read that
+module again and open its review dialog. Only the phone can submit a typed
+confirmation. The existing stationary and engine-off checks still apply.
+If the app isn't open, use **Codes → Clear codes** on the phone.
+
+For a side-by-side development install run
+`scripts/build-android.ps1 -Preview`. This debug variant uses the package
+`com.wtfault.scanner.preview`, its own data and port 8789. The APK is
+`target/WTFault-Preview.apk`.
 
 It is **sideloaded only**. Android Auto accepts a short list of kinds of app on
 Google Play (navigation, places, smart-home devices, weather, media, messaging,

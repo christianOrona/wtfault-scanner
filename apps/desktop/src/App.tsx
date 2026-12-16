@@ -84,6 +84,26 @@ export default function App() {
     setTab(t);
     setMoreList(false);
   }, []);
+  const [review,setReview]=useState<{module:string; session:string; id:number}|null>(null);
+  useEffect(()=>{
+    function request(event: Event) {
+      const {module,session}=(event as CustomEvent).detail ?? {};
+      if(!phone || !adapter?.connected || !session || adapter.session_id!==session ||
+          !modules.some(m=>m.module_key===module && m.session_id===session))return;
+      setSheet(null);
+      setSelectedModule(module);
+      setReview({module,session,id:Date.now()});
+      goTab("codes");
+    }
+    window.addEventListener("wtfault-review", request);
+    return ()=>window.removeEventListener("wtfault-review", request);
+  },[adapter,phone,modules,goTab]);
+  useEffect(()=>{
+    if(!review)return;
+    if(!adapter?.connected || adapter.session_id!==review.session || tab!=="codes" ||
+      moreList || selectedModule!==review.module){setReview(null);return;}
+
+  },[review,adapter?.connected,adapter?.session_id,tab,moreList,selectedModule]);
   const dest: PhoneDest = moreList ? "more" : destOf(tab);
   /** A screen reached from More, which gets a back arrow to the list. */
   const moreSub = !moreList && destOf(tab) === "more";
@@ -384,7 +404,7 @@ export default function App() {
       steps={bootSteps}
       version={health?.build_version}
     />
-    <div className="app">
+    <div className="app" data-screen={moreList?"more":tab}>
       <UpdateBanner coreUp={coreUp} />
       <BusyBar busy={adapter?.busy} phoneNote={scanNote} />
       <ProblemBanner coreUp={coreUp} />
@@ -392,6 +412,7 @@ export default function App() {
           strips, because it takes the status-bar inset. */}
       {phone && (
         <AppBar
+          screen={moreList?"more":tab}
           title={moreList ? "More" : PHONE_TITLE[tab]}
           onBack={moreSub ? () => setMoreList(true) : undefined}
           moduleChip={
@@ -757,6 +778,8 @@ export default function App() {
               {shown("settings") && <SettingsPane onChanged={refreshAgent} health={health} />}
               {shown("codes") && (
                 <CodesPane
+                  key={JSON.stringify([adapter?.session_id,selectedModule,review?.id])}
+                  fromCar={!!review && review.module===selectedModule && review.session===adapter?.session_id}
                   moduleKey={selectedModule}
                   onEvidence={showEvidence}
                   onAskMechanic={askMechanic}

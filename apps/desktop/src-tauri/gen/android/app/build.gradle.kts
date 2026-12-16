@@ -23,12 +23,15 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val previewBuild = providers.environmentVariable("WTFAULT_PREVIEW").orNull == "1"
+
 android {
     compileSdk = 36
     namespace = "com.wtfault.scanner"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.wtfault.scanner"
+        manifestPlaceholders["applicationLabel"] = "@string/app_name"
+        applicationId = if (previewBuild) "com.wtfault.scanner.preview" else "com.wtfault.scanner"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -49,6 +52,9 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            if (previewBuild) {
+                manifestPlaceholders["applicationLabel"] = "WTFault Preview"
+            }
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false

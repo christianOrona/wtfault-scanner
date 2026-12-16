@@ -878,3 +878,21 @@ async fn a_dashboard_layout_is_kept_per_car() {
     let bad = put(json!({ "vin": null, "tiles": [{ "style": "bar" }] })).await.unwrap();
     assert_eq!(bad.status().as_u16(), 400, "a tile must name its signal");
 }
+
+#[tokio::test]
+async fn dashboard_presets_survive_legacy_writes_and_reject_invalid_changes() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    let put = |body: Value| h.client.put(format!("{}/dashboard", h.base)).json(&body).send();
+    let rpm = json!([{"signal":"engine_rpm","style":"dial","color":"#50d6ff","us":true}]);
+    let speed = json!([{"signal":"vehicle_speed","car":true}]);
+    let body = json!({"tiles":rpm,"active":"Daily","presets":{"Daily":rpm,"Tow":speed}});
+    assert!(put(body.clone()).await.unwrap().status().is_success());
+    assert_eq!(h.get("/dashboard").await["presets"], body["presets"]);
+    let mut invalid = body;
+    invalid["presets"]["Tow"] = json!([{}]);
+    assert_eq!(put(invalid).await.unwrap().status().as_u16(), 400);
+    assert!(put(json!({"tiles":[]})).await.unwrap().status().is_success());
+    let saved = h.get("/dashboard").await;
+    assert_eq!(saved["presets"]["Tow"], speed);
+    assert_eq!(saved["presets"]["Daily"], json!([]));
+}

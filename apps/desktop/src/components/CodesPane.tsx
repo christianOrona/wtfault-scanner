@@ -14,17 +14,20 @@ import { WhereItIs, isPlaced } from "./WhereItIs";
 import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitives";
 import { PaneIntro, useExplain } from "../explain";
 import { saveFile, scanFilename, toCsv, whereSaved } from "./exportFile";
+import { Glyph } from "./Instruments";
 import { ClearCodesDialog } from "./ClearCodesDialog";
 import { mechanicPrompt } from "./mechanicPrompt";
 import { ActionMenu, PhoneActions } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
+  fromCar,
   moduleKey,
   onEvidence,
   onAskMechanic,
   vehicle,
 }: {
+  fromCar?: boolean;
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
   /** Open Ask and send this as the person's first message. */
@@ -74,7 +77,7 @@ export function CodesPane({
   }
 
   const { easy } = useExplain();
-  const [clearing, setClearing] = useState(false);
+  const [clearing, setClearing] = useState(!!fromCar);
   const [cleared, setCleared] = useState<ToolResult<ClearResult> | null>(null);
   const phone = useIsPhone();
   if (!moduleKey) return <div className="empty">Select a module.</div>;
@@ -193,7 +196,12 @@ export function CodesPane({
         );
       })()}
 
-      {clearing && (
+      {phone && result?.success && dtcs.length>0 && (
+        <button className="danger phone-clear" disabled={busy} onClick={()=>setClearing(true)}>
+          <Glyph name="trash" size={19}/> Clear codes
+        </button>
+      )}
+      {clearing && result?.success && !busy && (!fromCar || dtcs.length>0) && (
         <ClearCodesDialog
           moduleKey={moduleKey}
           codes={dtcs}
@@ -379,7 +387,7 @@ function DtcCard({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
   return (
     <div className="card pc-dtc">
       <div className="pc-dtc-head">
-        <span className="mono pc-dtc-code">{dtc.code}</span>
+        <span className="mono pc-dtc-code"><Glyph name={dtc.status==="pending"?"alert":"engine"}/> {dtc.code}</span>
         <span className={`tag ${dtc.status}`}>{dtc.status}</span>
       </div>
       <div className="pc-dtc-desc">

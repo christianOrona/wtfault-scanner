@@ -3194,10 +3194,14 @@ either is unknown.
 `vehicle_key` is the upper-case VIN or `default` for cars without one, and
 `tiles` is `[]` when nothing was saved. `PUT /api/v1/dashboard`
 `{ "vin", "tiles" }` replaces it. Tiles are a list of at most 24 objects, each
-with a `signal`; the app also stores `style` (`number`, `bar`, `spark`),
+with a `signal`. The app also stores `style` (`dial`, `number`, `bar`, `spark`),
 `size` (`normal`, `wide`), `low`, `high` and `car` (shown on the Android Auto
-screen). The server checks only the list and the signal; the rest is the
-app's.
+screen), `color` (hex RGB) and `us` (display conversion only). Limits stay in
+the decoder's units. Both responses and writes may include `active` and
+`presets`, a map from up to 12 names (32 characters each) to tile lists.
+The active name must exist in the map. The top-level tiles update that
+entry, so a legacy client can edit the active dashboard without deleting
+other presets.
 
 ## WebSockets
 
