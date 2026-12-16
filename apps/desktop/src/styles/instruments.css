@@ -415,3 +415,42 @@
     min-width: 0;
   }
 }
+
+@media (max-width: 760px) {
+  .overlay .connect-dialog {
+    background: radial-gradient(ellipse at 15% 0, #102c43, transparent 55%), #080e16;
+    color: var(--text);
+  }
+  .connect-dialog h1, .connect-dialog .field > label, .sheet .menu-row .menu-label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .connect-dialog h1 img { border-radius: 14px; }
+  .connect-dialog .field > label, .connect-dialog .field .faint { color: var(--text-dim); }
+  .connect-dialog .seg { gap: 10px; background: transparent; border: none; }
+  .connect-dialog .seg button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    padding: 14px 5px;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: #101923;
+  }
+  .connect-dialog .seg button[aria-pressed=true] {
+    background: linear-gradient(145deg,#183d54,#102132);
+    border-color: var(--accent);
+    color: var(--accent-bright);
+  }
+  .connect-dialog .field > label svg, .sheet .menu-label svg { color: var(--accent-bright); }
+  .sheet .danger .menu-label svg { color: var(--serious); }
+  .connect-dialog .field :is(select,input) { border-radius: 12px; border-color: #2c4056; }
+  .connect-dialog .connect-actions > button.primary {
+    background: var(--accent);
+    color: #052338;
+    border-radius: 14px;
+  }
+}
