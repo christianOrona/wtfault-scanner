@@ -1,6 +1,12 @@
 # Serve the report endpoint publicly behind an existing Traefik, on top of
-# compose.yml. Traefik terminates HTTPS; the endpoint is reachable only
-# through Traefik's Docker network.
+# compose.yml. Traefik terminates HTTPS; the endpoint sits on a Docker network
+# of its own that only Traefik shares, so no other container can reach it and
+# hand it a made-up X-Forwarded-For. Make that network once and attach
+# Traefik to it (add it to Traefik's own compose file as an external network
+# so it survives Traefik being recreated):
+#
+#   docker network create --internal wtfault-reports
+#   docker network connect wtfault-reports traefik
 #
 #   REPORTS_HOST=reports.example.org docker compose \
 #     -f apps/report-endpoint/compose.yml \
@@ -8,7 +14,7 @@
 #
 # Needs, on the host: a DNS name pointing at it, port 443 forwarded to
 # Traefik, and a Traefik certificate resolver for Let's Encrypt. Names below
-# can be changed with TRAEFIK_NETWORK, TRAEFIK_ENTRYPOINT and
+# can be changed with REPORTS_NETWORK, TRAEFIK_ENTRYPOINT and
 # TRAEFIK_CERTRESOLVER. See docs/REPORTS.md.
 
 services:
@@ -16,13 +22,14 @@ services:
     # Only Traefik reaches it.
     ports: !reset []
     # Traefik appends the address it saw to X-Forwarded-For; the endpoint
-    # counts that one for the rate limit.
+    # counts that one for the rate limit. Safe only because Traefik is the
+    # one other container on the reports network.
     command:
       ["--dir", "/data", "--bind", "0.0.0.0", "--port", "8790", "--trust-forwarded-for"]
-    networks: [traefik]
+    networks: [reports]
     labels:
       - traefik.enable=true
-      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.docker.network=${REPORTS_NETWORK:-wtfault-reports}
       - traefik.http.routers.wtfault-reports.rule=Host(`${REPORTS_HOST:?set REPORTS_HOST to the public name}`)
       - traefik.http.routers.wtfault-reports.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
       - traefik.http.routers.wtfault-reports.tls=true
@@ -30,6 +37,6 @@ services:
       - traefik.http.services.wtfault-reports.loadbalancer.server.port=8790
 
 networks:
-  traefik:
-    name: ${TRAEFIK_NETWORK:-traefik}
+  reports:
+    name: ${REPORTS_NETWORK:-wtfault-reports}
     external: true

@@ -108,18 +108,25 @@ echo "TUNNEL_TOKEN=..." > apps/report-endpoint/.env   # not committed
 docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.tunnel.yml up -d --build
 ```
 
-**An existing Traefik** (`compose.traefik.yml`). The endpoint joins Traefik's
-Docker network and Traefik terminates HTTPS. It needs a DNS name pointing at
-the server, port 443 forwarded to Traefik and allowed by the host firewall,
-and a Let's Encrypt certificate resolver configured in Traefik:
+**An existing Traefik** (`compose.traefik.yml`). Traefik terminates HTTPS. It
+needs a DNS name pointing at the server, port 443 forwarded to Traefik and
+allowed by the host firewall, and a Let's Encrypt certificate resolver
+configured in Traefik. The endpoint trusts the X-Forwarded-For that Traefik
+adds, so it goes on a network that only Traefik shares rather than on
+Traefik's main network, where any other container could reach it and make up
+an address. Create that network once and attach Traefik to it (also list it
+as an external network in Traefik's own compose file, so it stays attached
+when Traefik is recreated):
 
 ```sh
+docker network create --internal wtfault-reports
+docker network connect wtfault-reports traefik
 REPORTS_HOST=reports.example.org docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.traefik.yml up -d --build
 ```
 
-`TRAEFIK_NETWORK` (default `traefik`), `TRAEFIK_ENTRYPOINT` (`websecure`) and
-`TRAEFIK_CERTRESOLVER` (`letsencrypt`) match it to the Traefik already
-running.
+`REPORTS_NETWORK` (default `wtfault-reports`), `TRAEFIK_ENTRYPOINT`
+(`websecure`) and `TRAEFIK_CERTRESOLVER` (`letsencrypt`) match it to the
+Traefik already running.
 
 After either, `https://<name>/v1/health` should answer `ok` from outside the
 home network. Reports are files in the `reports` volume; back it up like any
