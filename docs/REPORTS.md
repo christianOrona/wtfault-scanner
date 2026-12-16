@@ -54,7 +54,9 @@ cargo run --release -p aim-report-endpoint -- --dir /var/lib/wtfault-reports --p
 ```
 
 Put it behind a proxy that terminates TLS, and pass `--trust-forwarded-for`
-only then. What it promises:
+only then. Behind Cloudflare Tunnel, pass `--client-ip-header CF-Connecting-IP`
+instead: every request arrives from the tunnel's connector, so without it all
+senders would share one rate limit. What it promises:
 
 | | |
 |---|---|
@@ -88,6 +90,61 @@ $env:AIM_REPORT_ENDPOINT = "http://127.0.0.1:8790"   # then start the app or scr
 Without Docker, `cargo run -p aim-report-endpoint -- --dir $env:TEMP\reports`
 is the same endpoint on the same port.
 
-To serve it publicly, put a TLS-terminating proxy in front (the file has the
-Traefik labels commented out), remove the port mapping, and add
-`--trust-forwarded-for`.
+### Serving it publicly from a home server
+
+Two override files go on top of `compose.yml`. Either way the endpoint keeps
+no host port of its own, and the release is pointed at the public name by
+setting the `AIM_REPORT_ENDPOINT` repository variable to `https://` and that
+name.
+
+**Cloudflare Tunnel** (`compose.tunnel.yml`). Nothing is opened on the router
+or the host firewall: a `cloudflared` container dials out and carries
+requests back. It needs a Cloudflare account, a domain on Cloudflare, and a
+tunnel created in the dashboard with a public hostname whose service is
+`http://report-endpoint:8790`. The tunnel's token stays on the server:
+
+```sh
+echo "TUNNEL_TOKEN=..." > apps/report-endpoint/.env   # not committed
+docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.tunnel.yml up -d --build
+```
+
+**An existing Traefik** (`compose.traefik.yml`). Traefik terminates HTTPS. It
+needs a DNS name pointing at the server, port 443 forwarded to Traefik and
+allowed by the host firewall, and a Let's Encrypt certificate resolver
+configured in Traefik. The endpoint trusts the X-Forwarded-For that Traefik
+adds, so it goes on a network that only Traefik shares rather than on
+Traefik's main network, where any other container could reach it and make up
+an address. Create that network once and attach Traefik to it (also list it
+as an external network in Traefik's own compose file, so it stays attached
+when Traefik is recreated):
+
+```sh
+docker network create --internal wtfault-reports
+docker network connect wtfault-reports traefik
+REPORTS_HOST=reports.example.org docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.traefik.yml up -d --build
+```
+
+`REPORTS_NETWORK` (default `wtfault-reports`), `TRAEFIK_ENTRYPOINT`
+(`websecure`) and `TRAEFIK_CERTRESOLVER` (`letsencrypt`) match it to the
+Traefik already running.
+
+After either, `https://<name>/v1/health` should answer `ok` from outside the
+home network. Reports are files in the `reports` volume; back it up like any
+other.
+
+**Going back to local only.** Starting `compose.yml` alone does not stop the
+`tunnel` container: Compose leaves it running as an orphan on the same network,
+so the public name keeps reaching the endpoint, now with every sender sharing
+one rate limit because the local command ignores `CF-Connecting-IP`. Take the
+public setup down with the files it was started with, or let the local start
+remove it:
+
+```sh
+docker compose -f apps/report-endpoint/compose.yml -f apps/report-endpoint/compose.tunnel.yml down
+# or
+docker compose -f apps/report-endpoint/compose.yml up -d --build --remove-orphans
+```
+
+The second needs no `TUNNEL_TOKEN`. Then check that `https://<name>/v1/health`
+no longer answers `ok` from outside. For Traefik, `down` with the Traefik files
+does the same; a local start alone already drops the Traefik labels.
