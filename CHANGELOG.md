@@ -28,6 +28,16 @@ with the caveat that everything below 1.0 is allowed to move.
 - **A new app icon** that survives Android's round crop: the wrench-bot's face
   on the logo's navy, without the words that were too small to read.
 
+### Fixed
+
+- **Live data on a phone stopped when the app left the screen.** Android froze
+  the app within a minute of switching to a map or the screen locking, and a
+  71-minute drive kept only 33 minutes of readings. While an adapter is
+  connected the app now shows a notification and keeps reading.
+- **Trend charts showed negative numbers for readings that cannot be
+  negative.** Slowing to a stop put about −15 on a speed chart's axis. A
+  reading that never goes below zero now gets an axis that starts at zero.
+
 ## [0.7.3] — 2026-12-11
 
 Mazda owners can import their as-built file: the manufacturer's record of how

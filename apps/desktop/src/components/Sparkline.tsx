@@ -25,6 +25,7 @@
 // falls behind instead of pretending to keep up.
 
 import { useEffect, useRef, useState } from "react";
+import { axisFor } from "./chartAxis";
 
 /** How much history the window shows. */
 const WINDOW_MS = 30_000;
@@ -99,19 +100,7 @@ export function Sparkline({
   const visible = points.filter((p) => p.at >= t0 - 1_000);
   if (visible.length < 2) return null;
 
-  const ys = visible.map((p) => p.y);
-  let targetMin = Math.min(...ys);
-  let targetMax = Math.max(...ys);
-  if (targetMin === targetMax) {
-    // A flat series still deserves a readable band rather than a divide by zero.
-    targetMin -= 1;
-    targetMax += 1;
-  } else {
-    // A little headroom, so the trace never rides the frame edge.
-    const pad = (targetMax - targetMin) * 0.12;
-    targetMin -= pad;
-    targetMax += pad;
-  }
+  const { min: targetMin, max: targetMax } = axisFor(visible.map((p) => p.y));
 
   if (!axis.current || reduced) {
     axis.current = { min: targetMin, max: targetMax };
