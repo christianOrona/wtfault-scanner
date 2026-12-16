@@ -39,7 +39,18 @@ use std::path::Path;
 const CARRIED: &[(&str, &[&str])] = &[
     (
         "vehicles",
-        &["id", "vin", "make", "model", "year", "trim", "engine", "transmission", "discovered_at"],
+        &[
+            "id",
+            "vin",
+            "make",
+            "model",
+            "year",
+            "trim",
+            "engine",
+            "transmission",
+            "discovered_at",
+            "nickname",
+        ],
     ),
     ("sessions", &["id", "vehicle_id", "started_at", "ended_at", "label"]),
     (
@@ -165,6 +176,7 @@ const CARRIED: &[(&str, &[&str])] = &[
         ],
     ),
     ("vpic_replies", &["vin", "fetched_at", "source_url", "body"]),
+    ("dashboard_layouts", &["vehicle_key", "tiles", "updated_at"]),
 ];
 
 /// What an import added, or would add.
@@ -360,12 +372,14 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
              year         = COALESCE(year,         (SELECT s.year         FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
              trim         = COALESCE(trim,         (SELECT s.trim         FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
              engine       = COALESCE(engine,       (SELECT s.engine       FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
-             transmission = COALESCE(transmission, (SELECT s.transmission FROM src.vehicles s WHERE s.vin = main.vehicles.vin))
+             transmission = COALESCE(transmission, (SELECT s.transmission FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
+             -- A name given here wins; one given only there is taken.
+             nickname     = COALESCE(nickname,     (SELECT s.nickname     FROM src.vehicles s WHERE s.vin = main.vehicles.vin))
          WHERE vin IN (SELECT vin FROM src.vehicles WHERE vin IS NOT NULL);
 
          INSERT INTO main.vehicles
-                (id, vin, make, model, year, trim, engine, transmission, discovered_at)
-             SELECT id, vin, make, model, year, trim, engine, transmission, discovered_at
+                (id, vin, make, model, year, trim, engine, transmission, discovered_at, nickname)
+             SELECT id, vin, make, model, year, trim, engine, transmission, discovered_at, nickname
              FROM src.vehicles s
              WHERE s.id NOT IN (SELECT src_id FROM import_vehicle)
                AND s.id NOT IN (SELECT id FROM main.vehicles);
@@ -651,6 +665,15 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
                  source_url = excluded.source_url,
                  body       = excluded.body
              WHERE julianday(excluded.fetched_at) > julianday(vpic_replies.fetched_at);
+
+         -- A dashboard arranged on the other device: the newer arrangement wins.
+         INSERT INTO main.dashboard_layouts (vehicle_key, tiles, updated_at)
+             SELECT vehicle_key, tiles, updated_at FROM src.dashboard_layouts
+             WHERE true
+             ON CONFLICT(vehicle_key) DO UPDATE SET
+                 tiles      = excluded.tiles,
+                 updated_at = excluded.updated_at
+             WHERE julianday(excluded.updated_at) > julianday(dashboard_layouts.updated_at);
 
          DROP TABLE temp.import_vehicle;
          DROP TABLE temp.import_take;",

@@ -803,3 +803,78 @@ async fn a_contribution_leaves_out_what_is_already_published() {
     assert!(text.contains("claim feature.reference_body_setting.on_this_trim"), "{text}");
     assert!(text.contains("note: contradicts the feature catalogue"), "{text}");
 }
+
+#[tokio::test]
+async fn the_garage_lists_names_and_merges_cars_with_nothing_plugged_in() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    assert_eq!(h.get("/garage").await["cars"], json!([]));
+
+    // A truck that gave its VIN, and an old car that gave none.
+    let truck = h
+        .store
+        .upsert_vehicle(&aim_types::Vehicle::from_vin(Some("1FT7W2BT6KEC00001".into())))
+        .unwrap();
+    let old = h.store.upsert_vehicle(&aim_types::Vehicle::from_vin(None)).unwrap();
+    for v in [&truck, &old] {
+        let s = h.store.create_session(None).unwrap();
+        h.store.attach_vehicle(&s.id, &v.id).unwrap();
+    }
+    let cars = h.get("/garage").await["cars"].as_array().unwrap().clone();
+    assert_eq!(cars.len(), 2);
+
+    // Naming a car: trimmed, and blank clears it.
+    let rename = |name: Value| {
+        h.client
+            .patch(format!("{}/garage/{}", h.base, truck.id.as_str()))
+            .json(&json!({ "nickname": name }))
+            .send()
+    };
+    assert!(rename(json!("  Work truck ")).await.unwrap().status().is_success());
+    let named = h.get("/garage").await;
+    let row = named["cars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == truck.id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(row["nickname"], "Work truck");
+
+    // A car with a VIN is never folded into another; the one without can be.
+    let (status, _) = h
+        .post_raw(
+            &format!("/garage/{}/merge", truck.id.as_str()),
+            json!({ "into": old.id.as_str() }),
+        )
+        .await;
+    assert_eq!(status, 400);
+    h.post(&format!("/garage/{}/merge", old.id.as_str()), json!({ "into": truck.id.as_str() }))
+        .await;
+    let after = h.get("/garage").await["cars"].as_array().unwrap().clone();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["session_count"], 2);
+}
+
+#[tokio::test]
+async fn a_dashboard_layout_is_kept_per_car() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    let empty = h.get("/dashboard?vin=1ft7w2bt6kec00001").await;
+    assert_eq!(empty, json!({ "vehicle_key": "1FT7W2BT6KEC00001", "tiles": [] }));
+
+    let tiles = json!([{ "signal": "engine_rpm", "style": "bar", "size": "wide", "high": 6000, "car": true }]);
+    let put = |body: Value| h.client.put(format!("{}/dashboard", h.base)).json(&body).send();
+    assert!(put(json!({ "vin": "1FT7W2BT6KEC00001", "tiles": tiles }))
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert_eq!(h.get("/dashboard?vin=1FT7W2BT6KEC00001").await["tiles"], tiles);
+    assert_eq!(
+        h.get("/dashboard").await["tiles"],
+        json!([]),
+        "a car without a VIN has its own layout"
+    );
+
+    let bad = put(json!({ "vin": null, "tiles": [{ "style": "bar" }] })).await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400, "a tile must name its signal");
+}
