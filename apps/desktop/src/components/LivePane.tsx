@@ -1,3 +1,4 @@
+import {DesktopDialog,PageHeading} from "./shell/DesktopShell";
 // Live data: pick signals from what the module actually reports as supported,
 // then stream them over the websocket.
 //
@@ -12,7 +13,7 @@ import { DashboardStudio } from "./DashboardStudio";
 import { Dial, Glyph, scale, instrument } from "./Instruments";
 import { useLive } from "../hooks/useLive";
 import type { DashTile, DecodedValue, SignalsData, SupportedPid, ToolResult } from "../api/types";
-import { DashboardEditor, byTile, fractionOf, tilesFor, warningOf } from "./DashboardEditor";
+import { byTile, fractionOf, tilesFor, warningOf } from "./DashboardEditor";
 import type { Sample } from "../hooks/useLive";
 import { AnimatedNumber, ErrorBanner, FailedResult, Spinner, Value, Warnings, formatScalar } from "./primitives";
 import { Explain, PaneIntro, useExplain } from "../explain";
@@ -185,11 +186,13 @@ export function LivePane({
     return () => clearTimeout(timer);
   }, [tiles, vin, arranging]);
 
-  function arrange(next: DashTile[]) {
-    dirty.current = true;
-    setTileCfg((cfg) => ({ ...cfg, ...byTile(next) }));
-    setSelected(next.map((t) => t.signal));
-  }
+  const [layoutChoice,setLayoutChoice]=useState<string>();
+  const [trend,setTrend]=useState("");
+  const focus=selected.includes(trend)?trend:selected[0];
+  const reading=focus?(live.latest?.values[focus]??lastSeen(live.history,focus)):null;
+  const units=scale(reading?.unit,tileOf(focus)?.us);
+  const points=focus?seriesOf(live.history,focus).map(p=>({...p,y:units.show(p.y)})):[];
+  function editLayout(choice?:string){setLayoutChoice(choice);setArranging(true)}
 
   /** The streamed signals in the order the person arranged them. */
   function ordered(ids: string[]): string[] {
@@ -304,6 +307,20 @@ export function LivePane({
   const roundTrip = live.latest?.execution_time_ms ?? null;
   const behind = !!live.subscribed && roundTrip != null && roundTrip > live.subscribed.interval_ms;
 
+  const studio=arranging?(
+    <DashboardStudio initial={phone?undefined:layoutChoice} tiles={tiles} signals={measurements} latest={live.latest?.values}
+            active={activeLayout} presets={presets}
+            save={async (name,next,book)=>{
+              const request=loadId.current;
+              await api.saveDashboard(vin,next,name,book);
+              if(request!==loadId.current)return;
+              dirty.current=false;
+              setActiveLayout(name);
+              setPresets(book);
+              setTileCfg(byTile(next));
+              setSelected(next.map(t=>t.signal));
+              setArranging(false);
+            }}/>):null;
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   // Said rather than shown as an empty list. This module is working perfectly
@@ -313,7 +330,8 @@ export function LivePane({
   if (!answersObd2) {
     return (
       <div className="pane">
-        {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
+        {!phone&&<PageHeading tab="live"/>}
+        {(phone && !streaming) && <PaneIntro kind="concept" id="live_data" />}
         <div className="card">
           <strong>This computer does not report live sensor data.</strong>
           <p className="muted" style={{ marginBottom: 8 }}>
@@ -333,7 +351,7 @@ export function LivePane({
 
   return (
     <div className="pane">
-      {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
+      {(phone && !streaming) && <PaneIntro kind="concept" id="live_data" />}
 
       {phone ? (
         // Phone: one line. Start/Stop and the interval sit in the action bar at
@@ -377,17 +395,7 @@ export function LivePane({
         </div>
       ) : (
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <div className="row">
-          <strong>Live data</strong>
-          {!easy && <span className="faint mono">{moduleKey}</span>}
-          {signals?.data && (
-            <span className="faint">
-              {easy
-                ? `${decodable.length} readings available`
-                : `${signals.data.count} supported PIDs, ${decodable.length} decodable`}
-            </span>
-          )}
-        </div>
+        <PageHeading tab="live" detail={activeLayout+"  /  "+selected.length+" readings · "+decodable.length+" available"}/>
         <div className="row">
           <label className="faint" htmlFor="interval">
             {easy ? "refresh" : "interval"}
@@ -397,26 +405,27 @@ export function LivePane({
             <button className="danger" onClick={live.unsubscribe}>Stop</button>
           ) : (
             <button className="primary" onClick={start} disabled={!selected.length || live.socket !== "open"}>
-              Start
+              <Glyph name="play" size={15}/>Start
             </button>
           )}
-          <button onClick={() => void load()} disabled={busy}>
+          <button onClick={() => void load()} disabled={busy||streaming||layoutSaving}>
             {busy ? <Spinner /> : easy ? "Refresh list" : "Reload PIDs"}
           </button>
           <button
-            onClick={() => setArranging((a) => !a)}
-            disabled={!selected.length}
+            onClick={() => editLayout()}
+            disabled={streaming||layoutSaving||!measurements.length}
             title="Order, style, warning limits, and what shows on the car screen. Saved for this car."
           >
-            Arrange
+            <Glyph name="features" size={17}/> Edit layout
           </button>
+          <button onClick={()=>setPickerOpen(true)}>Signals</button>
           {/* Every sample still in the buffer; see exportCsv. */}
           <button
             disabled={!live.history.length}
             title="Save every reading captured so far as a spreadsheet."
             onClick={exportCsv}
           >
-            Export
+            <Glyph name="download" size={17}/> Export
           </button>
         </div>
       </div>
@@ -489,19 +498,9 @@ export function LivePane({
         </div>
       )}
 
-      {arranging && !phone && (
-        <div className="section">
-          <h2>Arrange the dashboard</h2>
-          <DashboardEditor
-            tiles={tiles}
-            nameOf={(id) => friendlyName(id, decodable)}
-            onChange={arrange}
-            onDone={() => setArranging(false)}
-            saving={layoutSaving}
-          />
-        </div>
-      )}
+      {arranging&&!phone&&<DesktopDialog title="Edit dashboard" close={()=>setArranging(false)}>{studio}</DesktopDialog>}
 
+      {live.socket!=="open"&&<div className="banner caution">Live connection · {live.socket}</div>}
       <div className="live-layout">
         <div>
           {phone && !streaming && (
@@ -546,69 +545,44 @@ export function LivePane({
                 Tap a reading for what it means and where the number came from.
               </div>
             </>
-          ) : live.latest ? (
-            <div className="grid-2">
-              {ordered(live.subscribed?.signals ?? []).map((id) => {
-                // The last value we ever saw, not just the one in this sample.
-                //
-                // At 32 signals the adapter cannot answer them all inside one
-                // interval, so each sample returns a different subset and every
-                // card blanked to "not returned in the last sample" and back
-                // again. That is the flicker: the data was fine, the rendering
-                // threw it away. A reading that is two seconds old is still a
-                // reading — it just has to say so.
-                const v = live.latest!.values[id] ?? lastSeen(live.history, id);
-                const fresh = !!live.latest!.values[id];
-                if (!v) {
-                  return (
-                    <div className="card muted" key={id}>
-                      <div style={{ fontWeight: 500 }}>{friendlyName(id, decodable)}</div>
-                      <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>
-                        waiting for the first reading
-                      </div>
-                    </div>
-                  );
-                }
-                const series = live.history
-                  .map((s) => {
-                    const val = s.values[id]?.value;
-                    return val && (val.type === "number" || val.type === "integer")
-                      ? { at: s.at, y: val.value }
-                      : null;
-                  })
-                  .filter((p): p is { at: number; y: number } => p !== null);
-                const tile = tileOf(id);
-                const warn = warningOf(tile, v);
-                const fraction = tile?.style === "bar" ? fractionOf(tile, v) : null;
-                return (
-                  <div key={id} className={`dash-card${tile?.size === "wide" ? " dash-wide" : ""}${warn ? " dash-warn" : ""}`}>
-                    <Value value={v} onEvidence={onEvidence} animate={fresh} stale={!fresh} compact />
-                    {warn && <span className="tag confirmed dash-warn-tag">{warn}</span>}
-                    {fraction != null && <DashBar fraction={fraction} warn={!!warn} />}
-                    {(tile?.style ?? "spark") === "spark" && series.length > 1 && <Sparkline points={series} unit={v.unit} />}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="empty">
-              {streaming ? <Spinner label="Waiting for the first sample" />
-                : selected.length ? (phone ? "Tap Start." : "Press Start.")
-                : "Choose at least one signal."}
-              {/* Why Start is greyed out, on the phone where no tooltip can say. */}
-              {phone && !streaming && live.socket !== "open" && (
-                <div className="faint live-socket">
-                  {live.socket === "connecting"
-                    ? "Opening the live connection…"
-                    : "The live connection is closed."}
+          ) : !phone && selected.length ? (
+            <>
+              <div className="desk-gauges">
+                {ordered(live.subscribed?.signals??selected).map(id=>{
+                  const v=live.latest?.values[id]??lastSeen(live.history,id);
+                  return <LiveTile key={id} name={v?.name??friendlyName(id,decodable)}
+                    value={v} fresh={streaming&&!!live.latest?.values[id]} series={seriesOf(live.history,id)}
+                    tile={tileOf(id)} onOpen={()=>setTrend(id)}/>
+                })}
+              </div>
+              <div className="desk-split">
+                <div className="card desk-graph">
+                  <div className="desk-between"><h2>{reading?.name??friendlyName(focus,decodable)}</h2>
+                    <small>{streaming?"Live · 30 s":"Stopped"}</small></div>
+                  {points.length>1?<Sparkline key={focus} points={points} unit={units.label} height={176}/>:<div className="empty">{streaming?"Collecting readings…":"Start streaming to see a trend."}</div>}
+                  {reading&&<details><summary>Reading and evidence · {points.length} samples</summary>
+                    <Value value={reading} onEvidence={onEvidence} stale={!streaming||!live.latest?.values[focus]} compact/></details>}
                 </div>
-              )}
-            </div>
+                <div className="card desk-layouts">
+                  <div className="desk-between"><h2>Dashboard layouts</h2>
+                    <button disabled={streaming||layoutSaving} onClick={()=>editLayout()}>Edit</button></div>
+                  {streaming&&<small>Stop streaming to change layouts.</small>}
+                  {Array.from(new Set([activeLayout,...(Object.keys(presets).length?Object.keys(presets):["Towing","Diagnostics","Focus"])])).map((name,i)=>
+                    <button className={"desk-line "+["cyan","mint","purple","amber"][i%4]} key={name}
+                      disabled={streaming||layoutSaving} onClick={()=>editLayout(name)}>
+                      <span className="desk-icon"><Glyph name={["rpm","car","trend","grid"][i%4]}/></span>
+                      <span>{name}<small>{i===0?selected.length+" readings":presets[name]?presets[name].length+" saved":"Suggested"}</small></span>
+                      <Glyph name={i?"next":"check"} size={17}/>
+                    </button>)}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="empty">{busy?"Loading readings…":selected.length?"Tap Start.":"Choose signals to start."}</div>
           )}
         </div>
-
-        {!phone && (
-        <div>
+        {!phone && pickerOpen && (
+        <DesktopDialog title="Choose signals" close={()=>setPickerOpen(false)}>
           <div className="section">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
               <h2 style={{ margin: 0 }}>
@@ -688,7 +662,7 @@ export function LivePane({
               </div>
             </div>
           )}
-        </div>
+        </DesktopDialog>
         )}
       </div>
 
@@ -782,19 +756,7 @@ export function LivePane({
 
       {phone && (
         <Sheet open={arranging} onClose={() => setArranging(false)} tall title="Arrange the dashboard">
-          <DashboardStudio tiles={tiles} signals={measurements} latest={live.latest?.values}
-            active={activeLayout} presets={presets}
-            save={async (name,next,book)=>{
-              const request=loadId.current;
-              await api.saveDashboard(vin,next,name,book);
-              if(request!==loadId.current)return;
-              dirty.current=false;
-              setActiveLayout(name);
-              setPresets(book);
-              setTileCfg(byTile(next));
-              setSelected(next.map(t=>t.signal));
-              setArranging(false);
-            }}/>
+          {studio}
         </Sheet>
       )}
 
@@ -953,6 +915,7 @@ function LiveTile({
     return (
       <div className={`live-tile live-tile-waiting${wide}`}>
         <span className="live-tile-name">{name}</span>
+        {tile?.style==="dial"&&<Dial tile={tile} fraction={null}/>}
         <span className="faint live-tile-sub">waiting for the first reading</span>
       </div>
     );
@@ -1010,6 +973,7 @@ function LiveTile({
           {!fresh && <span className="tag">earlier sample</span>}
         </span>
       )}
+      {numeric&&series.length>1&&<small className="desktop-only">Range {units.show(Math.min(...series.map(p=>p.y)))} – {units.show(Math.max(...series.map(p=>p.y)))} {units.label}</small>}
       {fraction != null && <DashBar fraction={fraction} warn={!!warn} />}
       {style === "spark" && series.length > 1 && <Sparkline points={tile?.us?series.map(p=>({...p,y:units.show(p.y)})):series} unit={units.label} height={40} compact />}
     </div>

@@ -152,6 +152,14 @@ the version before it.
 
 ## Traps
 
+- **Wait for both Windows installers before launching the release executable.**
+  Tauri temporarily patches the executable for each installer. Opening it during
+  packaging can lock the file and leave the first installer's marker in place.
+  If a retry warns that `__TAURI_BUNDLE_TYPE` is missing, close the app and
+  rebuild the executable before packaging again. For a local build, run
+  `cargo clean --release -p ai-mechanic-desktop` in `apps/desktop/src-tauri`,
+  then `npx tauri build --ci` in `apps/desktop`. Check the log for both
+  `msi` and `nsis` patch steps.
 - **Testing the release-notes extraction locally gives a false negative.** The
   workflow pulls the changelog section with `awk` using `"^## \\[" v "\\]"`.
   Under gawk that builds a character class and matches nothing; CI runs on

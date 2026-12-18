@@ -69,7 +69,13 @@ fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     #[cfg(desktop)]
     let dir = {
         let _ = app;
-        directories::ProjectDirs::from("", "", "ai-mechanic")?.data_dir().to_path_buf()
+        let root = directories::ProjectDirs::from("", "", "ai-mechanic")?.data_dir().to_path_buf();
+        // Keep demonstration sessions, profiles and provider settings out of the normal garage.
+        if std::env::args_os().any(|arg| arg == "--demo") {
+            root.join("demo")
+        } else {
+            root
+        }
     };
     #[cfg(mobile)]
     let dir = {

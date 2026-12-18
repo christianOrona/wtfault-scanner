@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Model providers: add one, test it, choose which the agent uses.
 //
 // The key field is the sensitive part of this whole application, so two things
@@ -494,12 +495,12 @@ export function SettingsPane({
         </div>
       ) : (
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <strong>Model providers</strong>
+        <strong className="desk-caption"><Glyph name="spark" size={19}/> Model providers</strong>
         {!editing && (
           <div className="row">
             {addable.map((k) => (
               <button key={k.id} onClick={() => startAdd(k.id)} disabled={busy}>
-                Add {k.label}
+                <Glyph name="link" size={19}/> Add {k.label}
               </button>
             ))}
           </div>
@@ -717,7 +718,7 @@ export function SettingsPane({
           <VehicleProfiles />
 
           <div className="section" style={{ marginTop: 26 }}>
-            <h2>Reporting a problem</h2>
+            <h2><span className="desktop-only"><Glyph name="alert" size={19}/></span>Reporting a problem</h2>
             <ProblemReportSection />
           </div>
         </>
@@ -819,7 +820,7 @@ function VehicleProfiles({ phone = false }: { phone?: boolean } = {}) {
   return (
     <div className="section" style={{ marginTop: 26 }}>
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-        <h2 style={{ margin: 0 }}>Vehicle profiles</h2>
+        <h2 style={{ margin: 0 }}><span className="desktop-only"><Glyph name="car" size={19}/></span>Vehicle profiles</h2>
         <button className="mini" onClick={() => void load()} disabled={busy}>
           {busy ? <Spinner /> : "Re-read"}
         </button>
@@ -925,7 +926,7 @@ function AgentVoice({
       {phone ? (
         <h2 className="settings-group-title">Who the report is for</h2>
       ) : (
-        <h2>How the assistant talks to you</h2>
+        <h2><span className="desktop-only"><Glyph name="ask" size={19}/></span>How the assistant talks to you</h2>
       )}
 
       <div className="card">
@@ -1148,7 +1149,7 @@ function LocalAgents({
   return (
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <strong>Local agents on this computer</strong>
+        <strong><span className="desktop-only"><Glyph name="chip" size={19}/></span>Local agents on this computer</strong>
         <button onClick={onAddByPath} disabled={busy}>Add by path</button>
       </div>
       {!found && !failed && <div className="faint" style={{ marginTop: 6 }}><Spinner label="Looking" /></div>}
@@ -1219,7 +1220,7 @@ function CouncilCard({
           disabled={busy}
           onChange={(e) => onSave({ enabled: e.target.checked, members: ticked })}
         />
-        <strong>Mechanic council</strong>
+        <strong><span className="desktop-only"><Glyph name="spark" size={19}/></span>Mechanic council</strong>
       </label>
       <div className="faint" style={{ marginTop: 4 }}>
         Ask gets a second opinion from the ones ticked here. {lead ? lead.label : "The provider in use"}{" "}

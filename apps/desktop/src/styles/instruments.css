@@ -165,6 +165,9 @@
   .instrument .arc {
     filter: drop-shadow(0 0 3px currentColor);
   }
+}
+
+/* Shared dashboard layout editor. */
   .studio,
   .studio-fields {
     display: grid;
@@ -277,6 +280,7 @@
   .studio-save button {
     width: 100%;
   }
+@media (max-width:760px){
   .screen-symbol {
     color: var(--screen);
     display: grid;

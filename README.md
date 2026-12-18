@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/screenshots/icon-small.png" alt="WTFault Scanner" width="140">
+<img src="docs/screenshots/icon-small.png" alt="WTFault Scanner" width="100">
 
 # WTFault Scanner
 
@@ -13,6 +13,12 @@ evidence behind every claim.
 [![Download the latest release](https://img.shields.io/badge/Download-latest%20release-2ea44f?style=for-the-badge)](https://github.com/christianOrona/wtfault-scanner/releases/latest)
 [![Try it without a car](https://img.shields.io/badge/No%20car%3F-try%20it%20anyway-1f6feb?style=for-the-badge)](#no-car-try-it-anyway)
 
+https://github.com/user-attachments/assets/21eae0df-2827-42c1-aaa1-b24b397f2591
+
+<sub>Windows demo · 31 seconds · Virtual 2019 F-250 · <a href="docs/screenshots/desktop-inspection.png">View inspection screenshot</a></sub>
+
+**[Follow a fault](#three-codes-one-filter)** · **[Build a dashboard](#your-truck-your-gauges)** · **[Check the evidence](#ai-that-shows-its-receipts)**
+
 [![CI](https://github.com/christianOrona/wtfault-scanner/actions/workflows/check.yml/badge.svg)](https://github.com/christianOrona/wtfault-scanner/actions/workflows/check.yml)
 [![release](https://img.shields.io/github/v/release/christianOrona/wtfault-scanner?include_prereleases&sort=semver)](https://github.com/christianOrona/wtfault-scanner/releases)
 [![licence](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)](#licence)
@@ -20,37 +26,54 @@ evidence behind every claim.
 [![status: work in progress](https://img.shields.io/badge/status-work%20in%20progress-orange)](#where-it-stands)
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/christianOrona/badge.svg)](https://hub.xerj.org/contributors/christianOrona)
 
-<img src="docs/screenshots/codes.gif" alt="The app's Codes screen: four trouble codes about a diesel particulate filter, and under them a pickup truck drawn as a wireframe of blue light, turning slowly, with its exhaust glowing orange and the filter labelled. Below that, a drawing and a description of the part." width="820">
-
-<sub>Three trouble codes, one part, and where to look for it. Recorded from the
-app, not drawn for this page.</sub>
-
-**Every screenshot on this page is the built-in virtual F-250, not a real
-truck.** The vehicles in the animations are typical shapes, not models of
-anybody's.
-
 </div>
 
 ---
 
-## Your car already knows what is wrong
+## Three codes, one filter
 
-Most cheap scanners give you `P0420` and leave you to figure out what it means.
-This one tells you what it means for your car, what it could cost, what it
-could not check, and shows you the exact conversation with the vehicle that
-produced the answer.
+The check engine light comes on. The truck still runs. **What was it doing when the computer logged the fault?**
 
-It also asks questions a code reader never asks. The emissions system is the
-part the law requires a car to expose, so that is the part that gets read.
-Brakes, airbag, body and transmission modules can be sitting behind the same
-diagnostic connection, and most cheap scanners never ask them. That is how a
-car with a dead wheel speed sensor scans completely clean.
+Try **Inspect → Read snapshot** on the virtual F-250. Two confirmed faults point
+to the same diesel particulate filter. One mentions soot, the other ash.
+Select either finding to see where to look, then open **Fault codes**.
 
-```
-your car  →  adapter  →  every byte recorded  →  the model reads it  →  you, with sources
-```
+![Three distinct codes and four records, with the saved freeze frame for P2463 and links to P242F and P2002](docs/screenshots/desktop-codes.png)
 
-Free is the least interesting thing about it.
+Pick `P2463` and click **Read frame**. The engine computer saved **748 rpm,
+89 °C coolant and 0 km/h**. The truck was sitting still. The snapshot at the
+top of this page shows **1,085.25 rpm**. Both readings are right. One is the
+moment the computer recorded the fault. The other is what the engine was
+doing when we asked.
+
+**Why four rows for three codes?** The truck reported `P2463` twice, once as
+confirmed and once as permanent. You can see both records, open the raw reply,
+or ask your mechanic what the codes have in common. The code points to a
+place to investigate. It can't tell you which part to buy.
+
+## Your truck, your gauges
+
+Open **Live data** and hit **Start**. Click a gauge to put its last 30 seconds
+on the graph. Leave it running while you look up a code, then come back to
+see what changed.
+
+![Four animated gauges for engine speed, road speed, coolant and load, with a 30-second RPM trace and saved dashboard layouts](docs/screenshots/desktop-live.png)
+
+**Taking the trailer out?** Stop the stream, open **Edit layout** and choose
+**Towing**. Pick the readings your vehicle supports, give coolant a warning
+limit and save the layout for this vehicle. Switch back to **Daily drive**
+when you unhitch.
+
+<details>
+<summary><strong>Look inside the dashboard editor</strong> · layouts, colours and Android Auto</summary>
+
+![Dashboard editor showing a four-gauge preview and controls for choosing and rearranging readings](docs/screenshots/desktop-dashboard-editor.png)
+
+- Choose **Dial**, **Number**, **Bar** or **Trend** for each reading.
+- Change its colour, width and warning limits. Switch between metric and US units.
+- Pick up to six readings for Android Auto. The rest stay on your dashboard.
+
+</details>
 
 ---
 
@@ -109,7 +132,7 @@ of something your car said. Three sources, always labelled, never blended:
 A repair cost is always the third kind and always a range. A scanner that shows
 you a confident dollar figure is showing you a guess wearing a number's clothes.
 
-![The flight recorder, opened from an evidence link in the report, with the adapter's reply highlighted](docs/screenshots/evidence.png)
+![Flight recorder showing timestamped adapter requests, replies and decoded measurements](docs/screenshots/desktop-recorder.png)
 
 Every number is one click from the adapter exchange that produced it. Not a log
 file to go digging in: a click, from the claim to the bytes. That is what makes
@@ -135,7 +158,10 @@ Four rules it will not break:
 
 ### Diagnose
 
-![A full scan: five modules found, one fault failing right now, one stored](docs/screenshots/fullscan.png)
+![Guided tests for holding 2,500 rpm, warm idle and key on with the engine off](docs/screenshots/desktop-guided-tests.png)
+
+**Only happens when it's warm?** Open **Guided tests** and choose **Warm idle**.
+The app checks whether the engine is ready before taking its measurements.
 
 **Every computer, not just the two the law covers.** A full scan sweeps every
 diagnostic address your adapter can reach and asks whatever answers for its
@@ -164,12 +190,6 @@ legislated services cannot tell you at all.
 **Ask it anything.** Plain questions, in your own words. It reads whatever it
 needs from the car to answer, shows you what it read, and asks you back when
 the answer depends on something only you can see.
-
-![Live data streaming: four readings, each with a graph moving as new values arrive and a link to where the number came from](docs/screenshots/live.gif)
-
-**Live data that explains itself.** Every reading can say what it is in a
-sentence, and the number of signals is worked out from what your adapter
-actually achieves rather than from a hardcoded guess.
 
 - **What changed since last time.** Every scan is kept, and two visits to the
   same vehicle can be compared: which faults appeared, which are gone, which
@@ -223,8 +243,13 @@ bus-silent   the adapter works and the vehicle does not answer
 parked       key on, engine off: the state a setting is changed in
 ```
 
-Every screenshot on this page is the `f250` in `dpf-regen`, or in `parked` for
-the setting change.
+To follow the screenshots, choose **f250 → dpf-regen**. For the setting change,
+choose **parked**. All the vehicle data shown here comes from the simulator.
+
+> [!TIP]
+> On Windows, launch `"WTFault Scanner.exe" --demo` to keep practice visits,
+> profiles and model settings in a separate folder. Choose **Virtual vehicle**
+> in the connection window. Launch normally to return to your own garage.
 
 ---
 
@@ -250,8 +275,10 @@ STN-based adapter (the OBDLink MX+ is the one tested here): a clone refuses to
 transmit a request that long. And a **second bus**, where some vehicles keep
 their body modules, needs an adapter that can reach it.
 
-**3. Inspect.** A full scan needs nothing else. For the AI report and Ask, add
-a model in **Settings**.
+**3. Inspect.** Choose **Read snapshot** for the selected module or **Full scan**
+to check every reachable computer. Click the vehicle or module name at the top
+to switch modules or see VIN details. For the AI report and **Ask your mechanic**,
+add a model in **Settings**.
 
 **Android is a preview.** Each release since 0.6.0 has an `.apk` and the app
 runs in the emulator, but its Bluetooth link has not been tested against a real

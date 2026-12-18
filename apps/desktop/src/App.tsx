@@ -3,6 +3,8 @@ import { api, describeError } from "./api/client";
 import type {
   AdapterStatus, AgentStatus, Health, IdentifyData, ModuleRecord, ToolResult,
 } from "./api/types";
+import { DesktopRail, DesktopDialog, PageHeading } from "./components/shell/DesktopShell";
+import { Glyph } from "./components/Instruments";
 import { ConnectDialog } from "./components/ConnectDialog";
 import { CodesPane } from "./components/CodesPane";
 import { LivePane } from "./components/LivePane";
@@ -31,7 +33,7 @@ import {
   AppBar, BottomNav, ConnectionSheet, ModuleSheet, MoreScreen, NotConnected, PhoneStrip,
   Segmented, phoneConnection, shortModuleName,
 } from "./components/shell/PhoneShell";
-import { PHONE_TITLE, TABS, destOf, type PhoneDest, type Tab } from "./components/shell/tabs";
+import { PHONE_TITLE, destOf, type PhoneDest, type Tab } from "./components/shell/tabs";
 
 /** What a scan after connecting is doing, and where its results appear. The
  *  desktop says "the list on the left"; a phone has no list on the left, so
@@ -54,6 +56,9 @@ export default function App() {
   const [scan, setScan] = useState<ToolResult<{ modules: ModuleRecord[] }> | null>(null);
   const [selectedModule, setSelectedModule] = useState<string | null>(null);
 
+  const [moduleOpen,setModuleOpen]=useState(false);
+  const [faultCount,setFaultCount]=useState<number|null>(null);
+  useEffect(()=>setFaultCount(null),[selectedModule,adapter?.session_id]);
   const [tab, setTab] = useState<Tab>("inspect");
   const [agent, setAgent] = useState<AgentStatus | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -431,9 +436,19 @@ export default function App() {
         />
       )}
       {!phone && (
-      <div className="topbar">
-        <span className="brand-mark" aria-hidden="true" />
-        <span className="brand">WTF<span className="brand-accent">ault</span> Scanner</span>
+      <>
+      <DesktopRail active={tab} connected={connected} pick={goTab} version={health?.build_version} count={faultCount}/>
+      <div className="topbar desktop-bar">
+        <button className="desk-vehicle" disabled={!connected} onClick={()=>setModuleOpen(true)} title={vin??"Vehicle and modules"}>
+          <span className="desk-icon"><Glyph name="car"/></span>
+          <span><strong>{[adapter?.vehicle?.year,adapter?.vehicle?.make,adapter?.vehicle?.model].filter(Boolean).join(" ")||vehicleName||(connected?"Connected vehicle":"Offline")}</strong>
+          <small>{adapter?.descriptor??"Browse saved records"}</small></span>
+          {connected && <Glyph name="down" size={16}/>}
+        </button>
+        {connected && <button className="desk-module" aria-label="Choose module" onClick={()=>setModuleOpen(true)} title={selected?.module_key}>
+          <Glyph name="chip" size={19}/><span>{shortModuleName(selected)||"Choose module"}</span><Glyph name="down" size={16}/>
+        </button>}
+        <span className="spacer"/>
         {adapter && <Pill state={adapter.state} />}
         {/* Two separate things, and the old header only showed one.
             The green light meant "the adapter is talking to the car" and was
@@ -451,20 +466,7 @@ export default function App() {
           <span className={`dot ${agent?.ready ? "ready" : "failed"}`} />
           {agent?.ready ? "assistant" : "no model"}
         </span>
-        {adapter?.descriptor && <span className="faint mono">{adapter.descriptor}</span>}
-        {vin && (
-          <span className="row" style={{ gap: 6 }}>
-            <span className="faint">VIN</span>
-            <span className="mono">{vin}</span>
-            {vinDecoded && (
-              <span className="faint">
-                {[vinDecoded.manufacturer, vinDecoded.model_year].filter(Boolean).join(" - ")}
-              </span>
-            )}
-          </span>
-        )}
         {busy && <Spinner label={busy} />}
-        <span className="spacer" />
         <ExplainToggle />
         {/* Dismissing the connect dialog to read history must not strand the
             user with no way back to a vehicle. */}
@@ -475,18 +477,20 @@ export default function App() {
         )}
         {connected && (
           <>
-            <button onClick={() => void rescan()} disabled={!!busy}>Rescan</button>
+            <button onClick={() => void rescan()} disabled={!!busy} title="Rescan modules" aria-label="Rescan modules"><Glyph name="refresh" size={18}/></button>
             <button className="danger" onClick={() => void disconnect()} disabled={!!busy}>
-              Disconnect
+              <Glyph name="link" size={17}/> Disconnect
             </button>
           </>
         )}
       </div>
+      </>
       )}
 
       <div className="body">
-        {connected && !phone && (
-          <div className="sidebar">
+        {connected && !phone && moduleOpen && (
+          <DesktopDialog title="Vehicle and modules" close={()=>setModuleOpen(false)}>
+          <div className="desk-modules">
             <div className="section">
               <h2>{easy ? "Computers in your car" : "Modules"} ({modules.length})</h2>
               <Explain kind="concept" id="module_picker" />
@@ -524,7 +528,7 @@ export default function App() {
                       key={m.id}
                       className="list-item"
                       aria-selected={m.module_key === selectedModule}
-                      onClick={() => setSelectedModule(m.module_key)}
+                      onClick={() => {setSelectedModule(m.module_key);setModuleOpen(false)}}
                     >
                       <span
                         className="li-title"
@@ -590,25 +594,11 @@ export default function App() {
               </div>
             )}
           </div>
+        </DesktopDialog>
         )}
 
         <div className="main">
-          {connected && !phone && (
-            <div className="tabs" role="tablist">
-              {TABS.map((t) => (
-                <button
-                  key={t.id}
-                  role="tab"
-                  aria-selected={tab === t.id}
-                  title={t.hint}
-                  onClick={() => setTab(t.id)}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          )}
-
+          {!phone && !["live","inspect","codes"].includes(tab) && <PageHeading tab={tab}/>}
           {!connected ? (
             phone ? (
               // Offline on a phone: the bottom bar stays, so Sessions and App
@@ -636,8 +626,7 @@ export default function App() {
             <div className="pane">
               {!suppressBootError && <ErrorBanner error={error} />}
               {suppressBootError && error && <Spinner label="Starting the diagnostic core" />}
-              {booted && !error && <GaragePane />}
-              {booted && !error && <SessionsPane health={health} />}
+              {booted && !error && (tab==="garage"?<GaragePane/>:tab==="settings"?<SettingsPane onChanged={refreshAgent} health={health}/>:<SessionsPane health={health}/>) }
             </div>
             )
           ) : (
@@ -676,7 +665,7 @@ export default function App() {
                     <span>
                       <strong>{busy}.</strong> Sweeping both networks takes a minute or two.
                       Most of what it finds is body and comfort modules, which have to be
-                      asked one address at a time — the list on the left fills in as they
+                      asked one address at a time — the module menu fills in as they
                       answer.
                     </span>
                   </div>
@@ -736,6 +725,9 @@ export default function App() {
                   these two do not. */}
               <div className="tab-panel" hidden={!shown("inspect")}>
                 <InspectPane
+                  onNavigate={goTab}
+                  onCount={setFaultCount}
+                  canRead={selected?.answers_obd2!==false}
                   agent={agent}
                   connected={connected}
                   sessionId={sessionId}
@@ -778,6 +770,7 @@ export default function App() {
               {shown("settings") && <SettingsPane onChanged={refreshAgent} health={health} />}
               {shown("codes") && (
                 <CodesPane
+                  onCount={setFaultCount}
                   key={JSON.stringify([adapter?.session_id,selectedModule,review?.id])}
                   fromCar={!!review && review.module===selectedModule && review.session===adapter?.session_id}
                   moduleKey={selectedModule}
@@ -868,13 +861,13 @@ export default function App() {
             setBrowsing(false);
             // Somebody who connected from Sessions or App settings came to look
             // at the car; the screens that need one keep their place.
-            if (phone && (moreList || destOf(tab) === "more")) goTab("inspect");
+            if (moreList || destOf(tab) === "more") goTab("inspect");
             void runInitialScan();
           }}
           onDismiss={() => {
             setBrowsing(true);
             // The phone's button says "Browse past scans", so it goes there.
-            if (phone) goTab("sessions");
+            goTab("sessions");
           }}
           // Android Back closes the dialog and stays where it was.
           onBack={() => setBrowsing(true)}

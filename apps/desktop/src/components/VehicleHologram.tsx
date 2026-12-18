@@ -65,6 +65,7 @@ export default function VehicleHologram({
   partId,
   what,
   startShape,
+  overview=false,
 }: {
   /** The area to light up. `unknown` renders nothing at all. */
   region: Region;
@@ -73,6 +74,7 @@ export default function VehicleHologram({
   /** What the label on the lit part says. */
   what: string;
   /** Start on this shape instead of the remembered one. For the preview page. */
+  overview?:boolean;
   startShape?: BodyShape;
 }) {
   const [shape, setShape] = useState<BodyShape>(() => startShape ?? rememberedShape());
@@ -88,7 +90,7 @@ export default function VehicleHologram({
 
   useEffect(() => {
     const host = stage.current;
-    if (!host || region === "unknown") return;
+    if (!host || (!overview && region === "unknown")) return;
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     try {
       hologram.current = createHologram(host, {
@@ -159,9 +161,10 @@ export default function VehicleHologram({
   }
 
   // Nothing the standard places is nothing to show.
-  if (region === "unknown") return null;
+  if (!overview && region === "unknown") return null;
   if (failed) return <VehicleMap region={region} what={what} generic={!!partId} />;
 
+  const zone=region==="unknown"?"No location selected":ZONE_LABEL[region];
   const shapes = (
     <div className={phone ? "holo-shapes pc-holo-shapes" : "holo-shapes"} role="group" aria-label="Vehicle shape">
       {SHAPES.map((s) => (
@@ -183,7 +186,7 @@ export default function VehicleHologram({
         className="holo-stage"
         ref={stage}
         role="img"
-        aria-label={`A typical ${shape} with the ${ZONE_LABEL[region]} lit up, where ${what} is`}
+        aria-label={region==="unknown"?zone:`A typical ${shape} with the ${zone} lit up, where ${what} is`}
       >
         <svg className="holo-lead" aria-hidden="true">
           <polyline ref={lead} />
@@ -193,19 +196,19 @@ export default function VehicleHologram({
         </div>
         <div className="holo-zone" aria-hidden="true">
           <span className="holo-dot" />
-          {ZONE_LABEL[region]}
+          {zone}
         </div>
         {!phone && shapes}
         <div className="holo-hint" aria-hidden="true">{phone ? "drag sideways to turn" : "drag to turn"}</div>
       </div>
       {phone && shapes}
-      <div className="holo-caption">
-        <strong>{ZONE_LABEL[region]}</strong>
+      {overview?<small>Illustrative locations · Actual component placement varies by model.</small>:<div className="holo-caption">
+        <strong>{zone}</strong>
         <span className="faint">
           {" "}— a typical {shape === "suv" ? "SUV" : shape} and a typical place for this, not a
           model of yours. Where it is and what it looks like vary by make and model.
         </span>
-      </div>
+      </div>}
     </div>
   );
 }

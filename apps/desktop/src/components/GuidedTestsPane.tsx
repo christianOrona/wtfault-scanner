@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Guided tests: put the car in a state, and measure it while it is there.
 //
 // Some readings only mean something in a particular state - under load at a
@@ -331,8 +332,8 @@ export function GuidedTestsPane({
       )}
       <ErrorBanner error={error} />
 
-      <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-        {procedures.map((p) => (
+      <div className="desk-tests">
+        {procedures.map((p,i) => (
           <button
             key={p.id}
             className={p.id === chosen ? "primary" : undefined}
@@ -340,7 +341,8 @@ export function GuidedTestsPane({
             disabled={!p.can_run_alone}
             title={p.why_not_alone ?? p.purpose}
           >
-            {p.name}
+            <span className="desk-icon"><Glyph name={["rpm","temp","bolt"][i%3]}/></span>
+            <strong>{p.name}</strong><small>{p.purpose}</small>
           </button>
         ))}
       </div>

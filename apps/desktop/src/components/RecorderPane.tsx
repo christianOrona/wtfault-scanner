@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // The Flight Recorder. Every adapter request, reply, decision and reading, in
 // order, with no gaps.
 //
@@ -141,7 +142,7 @@ export function RecorderPane({
       ) : (
       <div className="row" style={{ padding: "10px 16px", borderBottom: "1px solid var(--line)", justifyContent: "space-between" }}>
         <div className="row">
-          <strong>Flight recorder</strong>
+          <strong className="desk-caption"><Glyph name="record" size={19}/> Event log</strong>
           <span className="term" title={WHAT_IS_THIS}>what is this?</span>
           <span className="faint">{events.length} events</span>
           {status}
