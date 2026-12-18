@@ -3,7 +3,17 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
-## Unreleased
+## [0.8.0] — 2026-12-17
+
+The phone is now a scanner you can take on a drive. It has a layout made for
+a phone, keeps reading when you switch to a map, and can put your readings on
+the car's own screen through Android Auto. Each car you connect gets a card in
+the Garage with its own dashboard, and any fault code is one tap from a
+conversation with your mechanic.
+
+If you are on 0.7.2, this also brings everything listed under 0.7.3 below,
+which was never published on its own: the Mazda as-built import, every
+wide-range oxygen sensor, and your FORScan notes beside the settings.
 
 ### Added
 
@@ -21,9 +31,16 @@ with the caveat that everything below 1.0 is allowed to move.
 - **Android Auto (sideloaded).** The car screen shows the dashboard readings
   you marked for it and the engine's fault codes, read through the phone app.
   It cannot go on Google Play: a scanner is not a kind of app Android Auto
-  accepts there. docs/ANDROID.md says how to turn it on.
+  accepts there, and Android Auto hides apps that did not come from Play.
+  docs/ANDROID.md says how to install it from a computer so the car lists it.
 
 ### Changed
+
+- **A phone layout on Android, not the desktop squeezed.** A bottom bar
+  (Check, Codes, Live, Ask, More), one main button per screen within reach of
+  your thumb, live readings as large tiles, and Back that closes the top sheet
+  before it leaves the app. The page stays clear of the clock, the gesture bar
+  and the keyboard. The desktop is unchanged.
 
 - **A new app icon** that survives Android's round crop: the wrench-bot's face
   on the logo's navy, without the words that were too small to read.

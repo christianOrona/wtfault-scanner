@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-12-16**
+Last reviewed: **2026-12-17**
 
 ---
 
@@ -15,6 +15,7 @@ Evidence, not intention. Everything here has run against a vehicle.
 |---|---|
 | Vehicles seen | 5 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey, 2016 Mazda3), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
 | Adapters | FTDI USB at 500000 baud, Bluetooth ELM327 clone at 38400, OBDLink MX+ (STN) |
+| Phones | Pixel 9 (Android 17) over Bluetooth to the STN adapter: one 71-minute drive in the 2019 F-250 |
 | Sessions recorded | 44 on a real adapter |
 | Adapter exchanges logged | ~74,400 |
 
@@ -407,6 +408,25 @@ removed, not yet against the 2012 truck.
   K-line and reported the silence as the vehicle's. The frame format now
   follows the ELM327's documented output; no pre-CAN vehicle has been
   connected.
+- **A phone app that goes on the drive** (0.8.0). Below 760 px the app has
+  a bottom bar, one main button per screen and large live tiles; Back closes
+  the top sheet before it leaves the app. It connected to a real adapter
+  from a Pixel 9 and recorded a 71-minute drive. While an adapter is linked a
+  foreground service keeps it reading off screen; that service has not yet
+  run on a drive.
+- **Garage, Ask your mechanic and per-car dashboards** (0.8.0). One card per
+  car with its visits and last codes, a name you choose, and a way to fold a
+  visit with no VIN into a car. Each fault code opens Ask with the code, its
+  meaning, where the part is and the freeze frame written out. The Live
+  dashboard keeps its order, styles, sizes and warning limits per car.
+  Tested against the virtual vehicles; on the phone, the F-250's drive was
+  kept under its card with its dashboard. Ask your mechanic has not been
+  used at a real car.
+- **Android Auto, sideloaded** (0.8.0). The car screen shows the readings
+  marked for it and the fault codes, through the phone app. Android Auto
+  lists it only when installed with `scripts/install-for-android-auto.ps1`;
+  checked on a Pixel 9 with Android Auto 18.1, where it appears in
+  *Customize launcher*. Not yet opened on a car's display.
 - **The agents already on the computer, and a Mechanic council** (0.7.2).
   *Ask* can run on Claude Code, Codex or Gemini CLI under the owner's own
   sign-in, with each agent's own tools off, so every read of the vehicle
@@ -438,9 +458,9 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - The 2023 Odyssey again, to check what was fixed after its first scan and
   the four new readings (`docs/AT-THE-CAR.md`, 3a). Its first scan is done and
   its replay is in CI (#39, #59).
-- #64 the Android build against the paired adapter, and the screen staying
-  on while that link is open. A recorded drive waits on both. The share sheet
-  and the screen flag themselves now run in an emulator in CI.
+- #64 a second phone drive, now that readings should carry on off screen:
+  count the gaps against the first drive's 38 minutes lost. Open WTFault on
+  the car's display while there. The first drive connected and recorded.
 - #65 one inspection on a real OpenRouter key. Everything else, rotation
   and the daily cap included, is tested against a fake OpenRouter.
 - #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
@@ -461,10 +481,11 @@ Honest gaps, in the order they matter.
   codes, most body and chassis codes and network codes name no part, and a
   code whose cause could be several parts shows an area only. The body shape
   is picked by hand once: it is not read from the VIN.
-- **The Android app has never met a real adapter.** It builds in CI, installs,
-  and runs the whole core in the emulator against the virtual vehicle. The
-  Bluetooth link to a paired ELM327 is written but unverified until a phone
-  connects to one in the driveway (#64). The two things a drive needs from the
+- **The Android app has met one adapter, on one drive.** A Pixel 9 read the
+  2019 F-250 through an STN adapter for 71 minutes on 2026-12-16 (#64). No
+  ELM327 clone has been tried from a phone, and the fix for Android freezing
+  the app off screen has not run on a drive. The Android Auto screens have
+  not been opened on a car's display. The two things a drive needs from the
   phone have run in an emulator, not on a phone: a database export and a CSV
   export are staged in the cache and the share sheet opens with them, and the
   window flag keeps the screen on past its timeout and lets it sleep once
