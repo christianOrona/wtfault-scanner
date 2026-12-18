@@ -267,15 +267,27 @@ Turn it on once, on the phone:
 3. **Install the APK as if from Google Play.** *Unknown sources* does not cover
    apps built on the Car App Library, which this is: a plain `adb install`
    works on the Desktop Head Unit but is missing from a real car's app list
-   (found 2026-12-16 on a Pixel 9). Install it with Play named as installer:
+   (found 2026-12-16 on a Pixel 9). Android Auto admits a Car App Library app
+   only when Play owns it, or when Android recorded Play as its installer
+   *and* the phone's own package installer started the install.
+   `adb install -i com.android.vending` does **not** work: the shell is
+   recorded as the initiator, and Android Auto ignores the `-i` name (tried
+   2026-12-17 in the F-250). Install with this instead, and tap Install (or
+   Update) when the phone asks:
 
    ```powershell
-   adb install -r -i com.android.vending target\WTFault-Preview.apk
+   scripts\install-for-android-auto.ps1 -Serial <phone>
    ```
 
-   `-r` keeps the app's data. This is not Google's documented route (theirs is
-   a Play internal test track), and a future Android Auto may stop accepting
-   it.
+   It opens the phone's own package installer on the APK with Play named as
+   the installer, then checks the record Android Auto reads:
+   `installerPackageName=com.android.vending` and
+   `initiatingPackageName=com.google.android.packageinstaller`. App data is
+   kept. Every update must go through the script, or the record is replaced
+   and the app drops out of the car's list. Verified 2026-12-17 on a Pixel 9
+   (Android 17, Android Auto 18.1): the app appeared in *Customize launcher*
+   straight away. Google's documented route is a Play internal test track,
+   and a future Android Auto may tighten this check.
 4. Connect to the car (or the Desktop Head Unit). WTFault is in the app list.
 
 **The phone app has to be connected first.** The car screen is a client of the
