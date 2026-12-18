@@ -108,7 +108,7 @@ export function ConnectDialog({
     <div className="overlay connect-overlay">
       <div className="dialog connect-dialog">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-          <h1>{phone && <img src={appIcon} alt="" width={44} height={44}/>}Connect</h1>
+          <h1><img src={appIcon} alt="" width={44} height={44}/>Connect</h1>
           {/* Dismissable on purpose: every past scan is stored, and blocking the
               whole window behind this dialog made previous sessions
               unreachable without a vehicle to hand. */}
@@ -136,10 +136,10 @@ export function ConnectDialog({
               aria-pressed={transport === "simulator"}
               onClick={() => setTransport("simulator")}
             >
-              {phone && <Glyph name="car" size={28}/>} Virtual vehicle
+              <Glyph name="car" size={28}/> Virtual vehicle
             </button>
             <button aria-pressed={transport === "serial"} onClick={() => setTransport("serial")}>
-              {phone && <Glyph name="bt" size={28}/>} Real adapter
+              <Glyph name="bt" size={28}/> Real adapter
             </button>
           </div>
         </div>

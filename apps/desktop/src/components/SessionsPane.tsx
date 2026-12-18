@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Session history. Readable whether or not an adapter is connected - and only
 // persisted at all when the server was started with --db, which is worth
 // saying out loud rather than showing an empty list.
@@ -265,7 +266,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
         </div>
       ) : (
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <strong>Sessions</strong>
+        <strong className="desk-caption"><Glyph name="clock" size={19}/> Saved visits</strong>
         <div className="row" style={{ gap: 8 }}>
           {picker}
           <button
@@ -273,14 +274,14 @@ export function SessionsPane({ health }: { health: Health | null }) {
             onClick={() => filePicker.current?.click()}
             disabled={importing}
           >
-            {importing && !incoming ? <Spinner /> : "Import database"}
+            <Glyph name="up" size={19}/>{importing && !incoming ? <Spinner /> : "Import database"}
           </button>
           <button
             title={EXPORT_HELP}
             onClick={() => void exportDatabase()}
             disabled={copying || !sessions?.length}
           >
-            {copying ? <Spinner /> : "Export database"}
+            <Glyph name="download" size={19}/>{copying ? <Spinner /> : "Export database"}
           </button>
           <button onClick={() => void load()} disabled={busy}>{busy ? <Spinner /> : "Refresh"}</button>
         </div>

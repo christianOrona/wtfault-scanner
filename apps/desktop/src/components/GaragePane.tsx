@@ -1,3 +1,5 @@
+import {useIsPhone} from "../hooks/useIsPhone";
+import { Glyph } from "./Instruments";
 // The Garage: every car this app has met.
 //
 // Each car was always kept apart in the database, by VIN, with its visits and
@@ -28,6 +30,7 @@ function day(iso: string): string {
 }
 
 export function GaragePane({ onChanged }: { onChanged?: () => void }) {
+  const phone=useIsPhone();
   const [cars, setCars] = useState<GarageCar[] | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,8 +68,8 @@ export function GaragePane({ onChanged }: { onChanged?: () => void }) {
     <div className="pane garage">
       <div className="section">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2>Garage</h2>
-          <button onClick={() => void load()} disabled={busy}>{busy ? <Spinner /> : "Refresh"}</button>
+          <h2>{phone?"Garage":"Saved vehicles"}</h2>
+          <button onClick={() => void load()} disabled={busy}>{!phone&&<Glyph name="refresh" size={19}/>}{busy ? <Spinner /> : "Refresh"}</button>
         </div>
         <p className="muted garage-intro">
           Every car this app has connected to. Each one keeps its own visits, codes and what was learned about it.
@@ -119,7 +122,7 @@ function CarCard({
     <div className={`card garage-car${car.connected ? " connected" : ""}`}>
       <div className="garage-car-head">
         <div>
-          <div className="garage-car-name">{carName(car)}</div>
+          <div className="garage-car-name"><span className="desktop-only"><Glyph name="car" size={19}/></span>{carName(car)}</div>
           <div className="faint garage-car-sub">
             {car.nickname && described ? `${described} · ` : ""}
             {car.vin ? <span className="mono">VIN …{car.vin.slice(-8)}</span> : `No VIN · first seen ${day(car.first_seen)}`}

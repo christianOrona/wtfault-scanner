@@ -1,6 +1,11 @@
 import type { DashTile } from "../api/types";
 
 const paths: Record<string, string> = {
+  scan:"M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M5 12h14",
+  spark:"M10 3q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9M19 2v6m-3-3h6",
+  chip:"M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
+  link:"M9 15l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   trend: "M2 16l5-6 5 4 6-9 4 3",
   rpm: "M3 18a10 10 0 1 1 18 0 M12 14l5-6 M5 10l2 1 M12 5v2 M11 14a1 1 0 1 0 2 0a1 1 0 1 0-2 0",
   car: "M3 10l2-6h14l2 6 1 2v7h-3v-2H5v2H2v-7zM3 10h18M5 13h2m10 0h2",

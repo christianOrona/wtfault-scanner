@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Ask the agent anything, and let it read the vehicle to answer.
 //
 // Only prose is sent back to the server. The tool traffic from previous turns
@@ -164,6 +165,7 @@ export function AskPane({
     return (
       <div className="pane">
         <div className="card">
+          {!phone&&<div className="desk-icon purple"><Glyph name="spark"/></div>}
           <strong>No model is set up yet.</strong>
           <p className="muted">{agent?.reason ?? "Add a provider to ask questions."}</p>
           <button className="primary" onClick={onOpenSettings}>Set one up</button>
@@ -224,7 +226,7 @@ export function AskPane({
             </p>
             <div className="row">
               {SUGGESTIONS.map((s) => (
-                <button key={s} onClick={() => void send(s)} disabled={!connected}>{s}</button>
+                <button key={s} onClick={() => void send(s)} disabled={!connected}><Glyph name="spark" size={19}/>{s}</button>
               ))}
             </div>
             {!connected && (

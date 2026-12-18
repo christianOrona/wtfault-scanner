@@ -6,6 +6,7 @@ import { describeError } from "../api/client";
 
 type Presets = Record<string, DashTile[]>;
 type Props = {
+  initial?:string;
   tiles: DashTile[];
   signals: SupportedPid[];
   latest?: Record<string, DecodedValue>;
@@ -15,11 +16,11 @@ type Props = {
 };
 const layouts = ["Focus", "Daily drive", "Towing", "Diagnostics"];
 
-export function DashboardStudio({ tiles, signals, latest, active, presets, save }: Props) {
+export function DashboardStudio({ initial, tiles, signals, latest, active, presets, save }: Props) {
   const ids = Array.from(new Set(signals.map((s) => s.signal_id!)));
   const pid = (id: string) => signals.find((s) => s.signal_id === id);
   const label = (id: string) => pid(id)?.name || id.replaceAll("_", " ");
-  const [name, setName] = useState(active);
+  const [name, setName] = useState(initial??active);
   function suggested(layout: string) {
     const preferred =
       layout === "Towing"
@@ -36,7 +37,10 @@ export function DashboardStudio({ tiles, signals, latest, active, presets, save 
     ...presets,
     [active]: tiles,
   }));
-  const [list, setList] = useState(tiles);
+  const [list, setList] = useState(()=>{
+    const target=initial ? book[initial]?.filter(t=>pid(t.signal)):undefined;
+    return target?.length?target:tiles;
+  });
   const [edit, setEdit] = useState(-1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -286,7 +290,7 @@ export function DashboardStudio({ tiles, signals, latest, active, presets, save 
                     checked={t.size === "wide"}
                     onChange={(e) => patch(i, { size: e.target.checked ? "wide" : "normal" })}
                   />{" "}
-                  Wide on phone
+                  Wide tile
                 </label>
                 <button
                   disabled={list.length === 1}

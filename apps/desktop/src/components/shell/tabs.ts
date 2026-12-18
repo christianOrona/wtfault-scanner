@@ -1,7 +1,7 @@
 // The screens of the app, and how a phone groups them.
 //
 // `Tab` stays the one source of truth for what is on screen, on both layouts.
-// The desktop shows all eleven as a strip; a phone has room for five thumbs, so
+// The desktop shows all twelve in a rail; a phone has room for five thumbs, so
 // it folds them into five destinations and puts the rest behind More. Nothing
 // here owns state: a destination is only ever worked out from the tab.
 

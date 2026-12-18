@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // What the adapter is, what it demonstrated it can do, and what it only claims.
 //
 // docs/API.md calls `capabilities.caveats` the honest part of the API, so it is
@@ -218,7 +219,7 @@ function Section({
   }
   return (
     <div className="section">
-      {!(phone && always) && <h2>{title}</h2>}
+      {!(phone && always) && <h2><span className="desktop-only"><Glyph name="link" size={19}/></span>{title}</h2>}
       {children}
     </div>
   );

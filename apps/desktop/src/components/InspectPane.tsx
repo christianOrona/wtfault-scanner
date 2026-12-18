@@ -1,3 +1,5 @@
+import {DesktopInspection} from "./DesktopInspection";
+import type {Tab} from "./shell/tabs";
 // The pre-purchase inspection: one button, then a report a non-mechanic can act on.
 //
 // Presentation rules, all of them load-bearing:
@@ -93,6 +95,7 @@ const SOURCE: Record<ClaimSource, { label: string; title: string }> = {
 };
 
 export function InspectPane({
+  onNavigate,onCount,canRead,
   agent,
   connected,
   onEvidence,
@@ -103,6 +106,7 @@ export function InspectPane({
   descriptor,
   moduleKey,
 }: {
+  onNavigate:(t:Tab)=>void;onCount:(n:number)=>void;canRead:boolean;
   agent: AgentStatus | null;
   connected: boolean;
   /** Session to follow for live progress while a run is in flight. */
@@ -164,9 +168,12 @@ export function InspectPane({
 
   const backToChecks = () => { setResult(null); setError(null); share.reset(); };
 
+  const overview=!phone&&!running&&!result&&<DesktopInspection key={JSON.stringify([sessionId,moduleKey])}
+    {...{moduleKey,descriptor,onNavigate,onCount,canRead,onEvidence}}/>;
   if (!agent?.ready) {
     return (
       <div className="pane">
+      {overview}
         <div className="card">
           <strong>No model is set up yet.</strong>
           <p className="muted" style={phone ? { marginBottom: 0 } : undefined}>
@@ -186,6 +193,7 @@ export function InspectPane({
 
   return (
     <div className="pane">
+      {overview}
       <PaneIntro kind="concept" id="inspection" />
       {/* On a phone: one sentence and the cost behind a tap, and the button
           pinned at the bottom instead of in this header. */}

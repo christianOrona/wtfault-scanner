@@ -1,3 +1,4 @@
+import {useIsPhone} from "./hooks/useIsPhone";
 // Easy versus Advanced: one switch that changes what the whole app says.
 //
 // The problem this solves: every screen was written for someone who already
@@ -198,8 +199,10 @@ export function Term({
  */
 export function PaneIntro({ kind, id }: { kind: ExplainKind; id: string }) {
   const { easy, text } = useExplain();
+  const phone=useIsPhone();
   const t = text(kind, id);
   if (!easy || !t) return null;
+  if(!phone)return <details className="desk-guide"><summary>How this works</summary><p>{t}</p></details>;
   return (
     <div className="pane-intro">
       <span className="pane-intro-mark" aria-hidden="true" />

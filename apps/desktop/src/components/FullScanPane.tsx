@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Every module on the vehicle, and every fault it is holding.
 //
 // The Codes tab reads what the law requires a car to tell you: emissions
@@ -152,7 +153,8 @@ export function FullScanPane({
     <div className="pane">
       <PaneIntro kind="concept" id="full_scan" />
 
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+      <div className={phone?"row":"row card desk-scan"} style={{ justifyContent: "space-between", marginBottom: 12 }}>
+        {!phone&&<span className="desk-icon"><Glyph name="scan" size={28}/></span>}
         <div>
           <strong>{easy ? "Check every computer" : "Full vehicle scan"}</strong>
           {phone ? (
@@ -186,7 +188,7 @@ export function FullScanPane({
         ) : (
         <div className="row">
           {data && (
-            <button onClick={exportScan}>
+            <button onClick={exportScan}><Glyph name="download" size={19}/>
               Export
             </button>
           )}

@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // What this vehicle could be set to do, and exactly how far this app can go.
 //
 // The honest shape of this screen matters more than usual, because it is the
@@ -154,7 +155,7 @@ export function FeaturesPane({ connected }: { connected: boolean }) {
 
         <div className="row features-head" style={{ justifyContent: "space-between", marginBottom: 12 }}>
           <div className="row">
-            <strong>Vehicle settings</strong>
+            <strong>{phone?"Vehicle settings":"Catalog"}</strong>
             {result?.data && (
               <span className="faint">
                 {features.length} known for vehicles like yours
@@ -407,7 +408,7 @@ function FeatureCard({
       <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
         <div style={{ minWidth: 0 }}>
           <div className="row" style={{ gap: 8 }}>
-            <strong>{feature.name}</strong>
+            <strong className="desk-caption"><Glyph name="gear" size={19}/>{feature.name}</strong>
             <span className="tag" style={{ color: s.tone }}>{s.label}</span>
             <span className="tag">{feature.risk_label}</span>
             {/* Said on the card rather than only inside Details. Somebody
@@ -710,7 +711,7 @@ function AddSettings({ connected, onAdded }: { connected: boolean; onAdded: () =
     <div className="card add-settings">
       <div className="row" style={{ justifyContent: "space-between", gap: 12 }}>
         <div>
-          <strong>Add settings for this car</strong>
+          <strong className="desk-caption"><span className="desktop-only"><Glyph name="features" size={19}/></span>Add settings for this car</strong>
           <div className="faint">
             Have a mapping, yours or somebody else's? Add its profile file and its settings are
             listed here. {connected ? "" : "You do not need to be connected to add one. "}

@@ -1,3 +1,5 @@
+import {PageHeading} from "./shell/DesktopShell";
+import {Metrics} from "./DesktopInspection";
 // Trouble codes for the selected module.
 //
 // Two contract rules shape this pane:
@@ -21,12 +23,13 @@ import { ActionMenu, PhoneActions } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
-  fromCar,
+  fromCar,onCount,
   moduleKey,
   onEvidence,
   onAskMechanic,
   vehicle,
 }: {
+  onCount:(n:number)=>void;
   fromCar?: boolean;
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
@@ -80,9 +83,17 @@ export function CodesPane({
   const [clearing, setClearing] = useState(!!fromCar);
   const [cleared, setCleared] = useState<ToolResult<ClearResult> | null>(null);
   const phone = useIsPhone();
+  const [index,setIndex]=useState(0);
+  useEffect(()=>{
+    setIndex(0);
+    if(result?.success&&result.data)onCount(new Set(result.data.dtcs.map(d=>d.code)).size);
+  },[result,onCount]);
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   const dtcs = result?.data?.dtcs ?? [];
+  const frameValues=frame?.values??[];
+  const common=frameValues.filter(v=>["engine_rpm","vehicle_speed","coolant_temp","engine_load"].includes(v.signal_id));
+  const selected=dtcs[index]??dtcs[0];
   const ask = onAskMechanic
     ? (codes: Dtc[]) => onAskMechanic(mechanicPrompt(codes, { vehicle, frame }))
     : undefined;
@@ -106,12 +117,12 @@ export function CodesPane({
 
   return (
     <div className="pane">
-      <PaneIntro kind="concept" id="dtc" />
+      {phone&&<PaneIntro kind="concept" id="dtc" />}
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <div className="row">
+        {!phone?<PageHeading tab="codes" detail={moduleKey+"  /  "+new Set(dtcs.map(d=>d.code)).size+" distinct codes · "+dtcs.length+" records"}/>:<div className="row">
           <strong>Trouble codes</strong>
           {!easy && <span className="faint mono">{moduleKey}</span>}
-        </div>
+        </div>}
         {/* On a phone the one main action, Re-read, is pinned at the bottom
             and the rest go in a menu, with Clear last and marked. */}
         {phone ? (
@@ -140,17 +151,15 @@ export function CodesPane({
           />
         ) : (
         <div className="row">
-          <button onClick={() => void readFreezeFrame()} disabled={frameBusy || !result?.success}>
-            {frameBusy ? <Spinner label="Reading" /> : "Read freeze frame"}
-          </button>
-          <button onClick={() => void read()} disabled={busy}>
+          {!dtcs.length&&<button onClick={readFreezeFrame} disabled={frameBusy||!result?.success}>Read freeze frame</button>}
+          <button className="primary" onClick={() => void read()} disabled={busy}>
             {busy ? <Spinner label="Reading" /> : "Re-read"}
           </button>
           <button
             disabled={!dtcs.length}
             onClick={exportCodes}
           >
-            Export
+            <Glyph name="download" size={16}/> Export
           </button>
           {/* Deliberately last and styled as destructive. It is the one thing
               on this screen that changes the vehicle. */}
@@ -160,7 +169,7 @@ export function CodesPane({
             disabled={busy || !result?.success}
             title="Erase stored codes, freeze frames and self-test results. Cannot be undone."
           >
-            Clear codes
+            <Glyph name="trash" size={16}/> Clear codes
           </button>
         </div>
         )}
@@ -241,20 +250,37 @@ export function CodesPane({
                 {dtcs.map((d) => <DtcCard key={`${d.code}-${d.status}`} dtc={d} onAsk={ask && (() => ask([d]))} />)}
               </div>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Code</th>
-                    <th>Status</th>
-                    <th>Description</th>
-                    <th>Source</th>
-                    {ask && <th />}
-                  </tr>
-                </thead>
-                <tbody>
-                  {dtcs.map((d) => <DtcRow key={`${d.code}-${d.status}`} dtc={d} onAsk={ask && (() => ask([d]))} />)}
-                </tbody>
-              </table>
+              <div className="desk-split code-browser">
+                <div className="card">
+                  {dtcs.map((d,i)=><button key={d.code+d.status} className={"code-choice "+d.status}
+                    aria-pressed={d===selected} onClick={()=>setIndex(i)}>
+                    <span className="row"><Glyph name="engine"/><strong>{d.code}</strong>
+                    <span className={"tag "+d.status}>{d.status}</span></span>
+                    <small>{d.description??d.structural_summary??"No catalog entry"}</small>
+                  </button>)}
+                </div>
+                <div className="card code-detail">
+                  <div className="row"><span className="desk-icon amber"><Glyph name="engine"/></span>
+                    <h2>{selected.code}</h2><span className={"tag "+selected.status}>{selected.status}</span>
+                    <span className="tag">{selected.is_generic?"SAE generic":"Manufacturer-specific"}</span>
+                    {selected.verification!=="verified"&&<span className="tag unverified">unverified</span>}
+                  </div>
+                  <h3>{selected.description??"No catalog description"}</h3>
+                  <p className="muted">{selected.structural_summary}</p>
+                  <hr/><div className="desk-between"><h2>Freeze frame</h2>
+                    <button disabled={frameBusy} onClick={readFreezeFrame}><Glyph name="clock" size={16}/>{frameBusy?"Reading…":"Read frame"}</button></div>
+                  {frame?.success&&frame.data?.stored&&frame.data.dtc===selected.code
+                   ?<Metrics values={common.length===4?common:frameValues.slice(0,4)}/>
+                   :<p className="muted">{!frame?"Read the saved conditions at the time of a fault.":frame.data?.dtc?"The saved frame belongs to "+frame.data.dtc+".":"No matching freeze frame available."}</p>}
+                  <hr/>
+                  {placesOf(dtcs).filter(p=>p.codes.includes(selected.code)&&p.codes.length>1).map(p=>
+                    <div className="desk-between" key={p.key}>Same part or area
+                      {p.codes.filter(code=>code!==selected.code).map(code=><button key={code} onClick={()=>setIndex(dtcs.findIndex(d=>d.code===code))}>{code}<Glyph name="next" size={14}/></button>)}
+                    </div>)}
+                  {ask&&<button className="desk-ask" onClick={()=>ask([selected])}><Glyph name="spark"/>Ask your mechanic about {selected.code}</button>}
+                  {result.raw_evidence_ref!=null&&<button onClick={()=>onEvidence(result.raw_evidence_ref!)}>Raw evidence</button>}
+                </div>
+              </div>
             )}
             {/* "So what do I do?" follows "what is it?". One button for the
                 whole list, because several codes are often one problem. */}
@@ -355,34 +381,6 @@ function placesOf(dtcs: Dtc[]): { key: string; first: Dtc; codes: string[] }[] {
   return [...places.values()];
 }
 
-function DtcRow({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
-  return (
-    <>
-      <tr>
-        <td className="mono" style={{ fontWeight: 600 }}>{dtc.code}</td>
-        <td><span className={`tag ${dtc.status}`}>{dtc.status}</span></td>
-        <td>
-          {dtc.description ?? (
-            <span className="faint">
-              Not in the catalog. It decoded structurally as: {dtc.structural_summary ?? "unknown"}
-            </span>
-          )}
-        </td>
-        <td className="faint">
-          {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
-          {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
-        </td>
-        {onAsk && (
-          <td>
-            <button className="ask-mechanic" onClick={onAsk}>Ask your mechanic</button>
-          </td>
-        )}
-      </tr>
-    </>
-  );
-}
-
-/** One code on a phone: the code big, its status beside it, then what it means. */
 function DtcCard({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
   return (
     <div className="card pc-dtc">
