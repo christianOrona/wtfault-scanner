@@ -13,9 +13,9 @@ evidence behind every claim.
 [![Download the latest release](https://img.shields.io/badge/Download-latest%20release-2ea44f?style=for-the-badge)](https://github.com/christianOrona/wtfault-scanner/releases/latest)
 [![Try it without a car](https://img.shields.io/badge/No%20car%3F-try%20it%20anyway-1f6feb?style=for-the-badge)](#no-car-try-it-anyway)
 
-<img src="docs/screenshots/desktop-inspection.png" alt="WTFault Inspect highlights the diesel particulate filter in amber on a rotating blue truck, next to two confirmed faults and four current readings." width="960">
+https://github.com/user-attachments/assets/21eae0df-2827-42c1-aaa1-b24b397f2591
 
-<sub>Windows build · Virtual 2019 F-250 · Filter regeneration in progress</sub>
+<sub>Windows demo · 31 seconds · Virtual 2019 F-250 · <a href="docs/screenshots/desktop-inspection.png">View inspection screenshot</a></sub>
 
 **[Follow a fault](#three-codes-one-filter)** · **[Build a dashboard](#your-truck-your-gauges)** · **[Check the evidence](#ai-that-shows-its-receipts)**
 
