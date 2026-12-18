@@ -117,6 +117,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/modules/{key}/freeze-frame", get(freeze_frame))
         .route("/api/v1/modules/{key}/tests/{test_id}/run", post(run_module_test))
         // ---- sessions ----
+        .route("/api/v1/garage", get(crate::garage_routes::garage))
+        .route("/api/v1/garage/{id}", axum::routing::patch(crate::garage_routes::rename))
+        .route("/api/v1/garage/{id}/merge", post(crate::garage_routes::merge))
+        .route(
+            "/api/v1/dashboard",
+            get(crate::garage_routes::dashboard).put(crate::garage_routes::save_dashboard),
+        )
         .route("/api/v1/sessions", get(list_sessions))
         .route("/api/v1/sessions/{id}", get(session_detail))
         .route("/api/v1/sessions/{id}/events", get(session_events))

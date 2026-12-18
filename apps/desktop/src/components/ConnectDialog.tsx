@@ -9,6 +9,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type { Health, PortsResponse, ProbedPort, SerialPortInfo, ToolResult, ConnectData } from "../api/types";
 import { ErrorBanner, FailedResult, Spinner } from "./primitives";
+import { Glyph } from "./Instruments";
+import appIcon from "../assets/icon.png";
 import { Disclosure } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
 import { useBackHandler } from "../hooks/useBackHandler";
@@ -106,7 +108,7 @@ export function ConnectDialog({
     <div className="overlay connect-overlay">
       <div className="dialog connect-dialog">
         <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
-          <h1>Connect</h1>
+          <h1>{phone && <img src={appIcon} alt="" width={44} height={44}/>}Connect</h1>
           {/* Dismissable on purpose: every past scan is stored, and blocking the
               whole window behind this dialog made previous sessions
               unreachable without a vehicle to hand. */}
@@ -134,10 +136,10 @@ export function ConnectDialog({
               aria-pressed={transport === "simulator"}
               onClick={() => setTransport("simulator")}
             >
-              Virtual vehicle
+              {phone && <Glyph name="car" size={28}/>} Virtual vehicle
             </button>
             <button aria-pressed={transport === "serial"} onClick={() => setTransport("serial")}>
-              Real adapter
+              {phone && <Glyph name="bt" size={28}/>} Real adapter
             </button>
           </div>
         </div>
@@ -146,7 +148,7 @@ export function ConnectDialog({
           <>
           {!!health?.vehicles?.length && (
             <div className="field">
-              <label>Vehicle</label>
+              <label>{phone && <Glyph name="garage" size={17}/>} Vehicle</label>
               <select value={vehicle} onChange={(e) => setVehicle(e.target.value)}>
                 {health.vehicles.map((v) => (
                   <option key={v.id} value={v.id}>{v.id}</option>
@@ -158,7 +160,7 @@ export function ConnectDialog({
             </div>
           )}
           <div className="field">
-            <label>Scenario</label>
+            <label>{phone && <Glyph name="features" size={17}/>} Scenario</label>
             <select value={scenario} onChange={(e) => setScenario(e.target.value)}>
               {(health?.scenarios ?? []).map((s) => (
                 <option key={s.id} value={s.id}>{s.id}</option>

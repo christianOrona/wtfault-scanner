@@ -6,10 +6,13 @@
 // decoder_available: false is shown and disabled, so the gap is visible rather
 // than hidden.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
+import { DashboardStudio } from "./DashboardStudio";
+import { Dial, Glyph, scale, instrument } from "./Instruments";
 import { useLive } from "../hooks/useLive";
-import type { DecodedValue, SignalsData, SupportedPid, ToolResult } from "../api/types";
+import type { DashTile, DecodedValue, SignalsData, SupportedPid, ToolResult } from "../api/types";
+import { DashboardEditor, byTile, fractionOf, tilesFor, warningOf } from "./DashboardEditor";
 import type { Sample } from "../hooks/useLive";
 import { AnimatedNumber, ErrorBanner, FailedResult, Spinner, Value, Warnings, formatScalar } from "./primitives";
 import { Explain, PaneIntro, useExplain } from "../explain";
@@ -35,6 +38,7 @@ export function LivePane({
   moduleKey,
   answersObd2 = true,
   onEvidence,
+  vin = null,
 }: {
   moduleKey: string | null;
   /**
@@ -47,6 +51,8 @@ export function LivePane({
    */
   answersObd2?: boolean;
   onEvidence: (ref: number) => void;
+  /** The connected car's VIN: the dashboard layout is kept per car. */
+  vin?: string | null;
 }) {
   const [signals, setSignals] = useState<ToolResult<SignalsData> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,8 +70,20 @@ export function LivePane({
   const [detail, setDetail] = useState<string | null>(null);
   /** Phone: the "adapter cannot keep up" sentence, behind its chip. */
   const [slowOpen, setSlowOpen] = useState(false);
+  /** How each reading is drawn and when it warns, by signal. The order is
+   *  `selected`'s; together they are the saved layout. */
+  const [tileCfg, setTileCfg] = useState<Record<string, DashTile>>({});
+  const [activeLayout,setActiveLayout] = useState("Daily drive");
+  const [presets,setPresets] = useState<Record<string,DashTile[]>>({});
+  const loadId=useRef(0);
+  const [arranging, setArranging] = useState(false);
+  const [layoutSaving, setLayoutSaving] = useState(false);
+  /** Set by anything the person changes, so the automatic first pick is not
+   *  saved as if it were their choice. */
+  const dirty = useRef(false);
 
   const load = useCallback(async () => {
+    const request=++loadId.current;
     if (!moduleKey) return;
     // Do not ask a module a question it has no obligation to answer. The
     // request would come back empty and the empty picker would be read as a
@@ -75,6 +93,7 @@ export function LivePane({
     setError(null);
     try {
       const res = await api.signals(moduleKey);
+      if(request!==loadId.current) return;
       setSignals(res);
       // Start on a handful of real gauges, not on whatever came first in the
       // mask — which is how "PIDs supported [01-20]" ended up as the opening
@@ -82,7 +101,7 @@ export function LivePane({
       const gauges = (res.data?.pids ?? []).filter(
         (p) => p.decoder_available && p.signal_id && p.is_measurement !== false,
       );
-      const preferred = ["engine_rpm", "coolant_temp", "vehicle_speed", "engine_load"];
+      const preferred = ["engine_rpm", "vehicle_speed", "coolant_temp", "engine_load"];
       // An engine can carry one of these on a newer PID alone: a 2023 Odyssey
       // has no coolant_temp, and opened with no temperature on the dashboard.
       const has = new Set(gauges.map((p) => p.signal_id!));
@@ -92,20 +111,41 @@ export function LivePane({
             preferred.includes(p.signal_id!) ||
             (!!p.stands_in_for && preferred.includes(p.stands_in_for) && !has.has(p.stands_in_for)),
         )
+        .sort((a,b)=>preferred.indexOf(a.stands_in_for||a.signal_id!)-preferred.indexOf(b.stands_in_for||b.signal_id!))
         .map((p) => p.signal_id!);
-      setSelected(pick.length ? pick : gauges.slice(0, 4).map((p) => p.signal_id!));
+      // The layout saved for this car wins over the automatic pick. A signal
+      // in it that this module does not offer is skipped, not an error: the
+      // same car read through another module, or a profile that changed.
+      const saved = await api.dashboard(vin);
+      if(request!==loadId.current) return;
+      setActiveLayout(saved?.active||"Daily drive");
+      setPresets(saved?.presets??{});
+      const offered = new Set(gauges.map((p) => p.signal_id!));
+      const kept = (saved?.tiles ?? []).filter((t) => offered.has(t.signal));
+      dirty.current = false;
+      if (kept.length) {
+        setTileCfg(byTile(kept));
+        setSelected(kept.map((t) => t.signal));
+      } else {
+        setTileCfg({});
+        setSelected(pick.length ? pick : gauges.slice(0, 4).map((p) => p.signal_id!));
+      }
     } catch (e) {
+      if (request!==loadId.current) return;
       setError(describeError(e));
       setSignals(null);
     } finally {
-      setBusy(false);
+      if (request===loadId.current) setBusy(false);
     }
-  }, [moduleKey, answersObd2]);
+  }, [moduleKey, answersObd2, vin]);
 
   // Changing module must stop the stream. The socket is per-connection, not
   // per-module, so a subscription left running would keep sampling the module
   // the user just navigated away from while the page describes a different one.
   useEffect(() => {
+    dirty.current=false;
+    setArranging(false);
+    setBusy(false);
     setSignals(null);
     setSelected([]);
     setDetail(null);
@@ -130,7 +170,38 @@ export function LivePane({
   const maxSignals = live.limits?.max_signals ?? MAX_SIGNALS;
   const { easy } = useExplain();
 
+  const tiles = useMemo(() => tilesFor(selected, tileCfg), [selected, tileCfg]);
+  const tileOf = (id: string) => tiles.find((t) => t.signal === id);
+
+  // Save what the person arranged, a moment after they stop changing it.
+  useEffect(() => {
+    if (!dirty.current || arranging) return;
+    const timer = setTimeout(() => {
+      setLayoutSaving(true);
+      api.saveDashboard(vin, tiles)
+        .catch((e) => setError(describeError(e)))
+        .finally(() => setLayoutSaving(false));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [tiles, vin, arranging]);
+
+  function arrange(next: DashTile[]) {
+    dirty.current = true;
+    setTileCfg((cfg) => ({ ...cfg, ...byTile(next) }));
+    setSelected(next.map((t) => t.signal));
+  }
+
+  /** The streamed signals in the order the person arranged them. */
+  function ordered(ids: string[]): string[] {
+    const rank = (id: string) => {
+      const i = selected.indexOf(id);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
+    return [...ids].sort((a, b) => rank(a) - rank(b));
+  }
+
   function toggle(signalId: string) {
+    dirty.current = true;
     setSelected((s) =>
       s.includes(signalId) ? s.filter((x) => x !== signalId)
         : s.length >= maxSignals ? s
@@ -165,6 +236,7 @@ export function LivePane({
    * 2286 ms round trip, and a dashboard that blinked.
    */
   function selectAll() {
+    dirty.current = true;
     setSelected(measurements.slice(0, affordable).map((p) => p.signal_id!));
   }
 
@@ -241,7 +313,7 @@ export function LivePane({
   if (!answersObd2) {
     return (
       <div className="pane">
-        <PaneIntro kind="concept" id="live_data" />
+        {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
         <div className="card">
           <strong>This computer does not report live sensor data.</strong>
           <p className="muted" style={{ marginBottom: 8 }}>
@@ -261,7 +333,7 @@ export function LivePane({
 
   return (
     <div className="pane">
-      <PaneIntro kind="concept" id="live_data" />
+      {(!phone || !streaming) && <PaneIntro kind="concept" id="live_data" />}
 
       {phone ? (
         // Phone: one line. Start/Stop and the interval sit in the action bar at
@@ -269,8 +341,8 @@ export function LivePane({
         // occasional, so they go behind More.
         <div className="live-phone-head">
           <div className="live-phone-title">
-            <strong>Live data</strong>
-            {signals?.data && (
+            <strong>{streaming?activeLayout:"Live data"}</strong>
+            {!streaming && signals?.data && (
               <span className="faint">
                 {easy
                   ? `${decodable.length} available`
@@ -285,6 +357,12 @@ export function LivePane({
                 detail: "Ask the module again which readings it supports.",
                 onSelect: () => void load(),
                 disabled: busy,
+              },
+              {
+                label: "Arrange the dashboard",
+                detail: "Order, style, warning limits, and what shows on the car screen. Saved for this car.",
+                onSelect: () => setArranging(true),
+                disabled: !selected.length || streaming || layoutSaving,
               },
               {
                 label: "Export as a spreadsheet",
@@ -324,6 +402,13 @@ export function LivePane({
           )}
           <button onClick={() => void load()} disabled={busy}>
             {busy ? <Spinner /> : easy ? "Refresh list" : "Reload PIDs"}
+          </button>
+          <button
+            onClick={() => setArranging((a) => !a)}
+            disabled={!selected.length}
+            title="Order, style, warning limits, and what shows on the car screen. Saved for this car."
+          >
+            Arrange
           </button>
           {/* Every sample still in the buffer; see exportCsv. */}
           <button
@@ -404,11 +489,28 @@ export function LivePane({
         </div>
       )}
 
+      {arranging && !phone && (
+        <div className="section">
+          <h2>Arrange the dashboard</h2>
+          <DashboardEditor
+            tiles={tiles}
+            nameOf={(id) => friendlyName(id, decodable)}
+            onChange={arrange}
+            onDone={() => setArranging(false)}
+            saving={layoutSaving}
+          />
+        </div>
+      )}
+
       <div className="live-layout">
         <div>
-          {phone && (
+          {phone && !streaming && (
             // The picker is a sheet on a phone. This row says what is chosen
             // and opens it; the dashboard keeps the whole width.
+            <>
+            <button className="open-studio" disabled={!measurements.length || layoutSaving || busy} onClick={()=>setArranging(true)}>
+              <Glyph name="grid"/><span>{activeLayout}<small>Edit dashboard · Android Auto</small></span><Glyph name="next"/>
+            </button>
             <button className="live-choose" onClick={() => setPickerOpen(true)}>
               <span>
                 {easy ? "Choose what to watch" : "Choose signals"} ({selected.length})
@@ -417,11 +519,12 @@ export function LivePane({
                 {streaming ? "stop to change" : `up to ${affordable} at ${interval} ms`}
               </span>
             </button>
+            </>
           )}
           {live.latest && phone ? (
             <>
               <div className="live-tiles">
-                {live.subscribed?.signals.map((id) => {
+                {ordered(live.subscribed?.signals ?? []).map((id) => {
                   // The last value ever seen, not only this sample's: see the
                   // desktop branch below for why a sample is a subset.
                   const v = live.latest!.values[id] ?? lastSeen(live.history, id);
@@ -433,6 +536,7 @@ export function LivePane({
                       value={v}
                       fresh={fresh}
                       series={seriesOf(live.history, id)}
+                      tile={tileOf(id)}
                       onOpen={() => setDetail(id)}
                     />
                   );
@@ -444,7 +548,7 @@ export function LivePane({
             </>
           ) : live.latest ? (
             <div className="grid-2">
-              {live.subscribed?.signals.map((id) => {
+              {ordered(live.subscribed?.signals ?? []).map((id) => {
                 // The last value we ever saw, not just the one in this sample.
                 //
                 // At 32 signals the adapter cannot answer them all inside one
@@ -473,10 +577,15 @@ export function LivePane({
                       : null;
                   })
                   .filter((p): p is { at: number; y: number } => p !== null);
+                const tile = tileOf(id);
+                const warn = warningOf(tile, v);
+                const fraction = tile?.style === "bar" ? fractionOf(tile, v) : null;
                 return (
-                  <div key={id}>
+                  <div key={id} className={`dash-card${tile?.size === "wide" ? " dash-wide" : ""}${warn ? " dash-warn" : ""}`}>
                     <Value value={v} onEvidence={onEvidence} animate={fresh} stale={!fresh} compact />
-                    {series.length > 1 && <Sparkline points={series} unit={v.unit} />}
+                    {warn && <span className="tag confirmed dash-warn-tag">{warn}</span>}
+                    {fraction != null && <DashBar fraction={fraction} warn={!!warn} />}
+                    {(tile?.style ?? "spark") === "spark" && series.length > 1 && <Sparkline points={series} unit={v.unit} />}
                   </div>
                 );
               })}
@@ -521,7 +630,7 @@ export function LivePane({
                 </button>
                 <button
                   className="mini"
-                  onClick={() => setSelected([])}
+                  onClick={() => { dirty.current = true; setSelected([]); }}
                   disabled={streaming || !selected.length}
                 >
                   None
@@ -608,7 +717,7 @@ export function LivePane({
             >
               All ({Math.min(measurements.length, affordable)})
             </button>
-            <button onClick={() => setSelected([])} disabled={streaming || !selected.length}>
+            <button onClick={() => { dirty.current = true; setSelected([]); }} disabled={streaming || !selected.length}>
               None
             </button>
           </div>
@@ -668,6 +777,24 @@ export function LivePane({
               </div>
             </Disclosure>
           )}
+        </Sheet>
+      )}
+
+      {phone && (
+        <Sheet open={arranging} onClose={() => setArranging(false)} tall title="Arrange the dashboard">
+          <DashboardStudio tiles={tiles} signals={measurements} latest={live.latest?.values}
+            active={activeLayout} presets={presets}
+            save={async (name,next,book)=>{
+              const request=loadId.current;
+              await api.saveDashboard(vin,next,name,book);
+              if(request!==loadId.current)return;
+              dirty.current=false;
+              setActiveLayout(name);
+              setPresets(book);
+              setTileCfg(byTile(next));
+              setSelected(next.map(t=>t.signal));
+              setArranging(false);
+            }}/>
         </Sheet>
       )}
 
@@ -809,18 +936,22 @@ function LiveTile({
   value,
   fresh,
   series,
+  tile,
   onOpen,
 }: {
   name: string;
   value: DecodedValue | null;
   fresh: boolean;
   series: { at: number; y: number }[];
+  /** How the owner arranged it; absent means the default, a number and trend. */
+  tile?: DashTile;
   onOpen: () => void;
 }) {
   const { easy } = useExplain();
+  const wide = tile?.size === "wide" ? " dash-wide" : "";
   if (!value) {
     return (
-      <div className="live-tile live-tile-waiting">
+      <div className={`live-tile live-tile-waiting${wide}`}>
         <span className="live-tile-name">{name}</span>
         <span className="faint live-tile-sub">waiting for the first reading</span>
       </div>
@@ -828,10 +959,16 @@ function LiveTile({
   }
   const numeric = value.value.type === "number" || value.value.type === "integer";
   const unverified = value.provenance.verification !== "verified";
-  const n = numeric ? (value.value as { value: number }).value : 0;
+  const units=scale(value.unit,tile?.us);
+  const raw = numeric ? (value.value as { value: number }).value : 0;
+  const n = units.show(raw);
+  const warn = warningOf(tile, value);
+  const style = tile?.style ?? "spark";
+  const fraction = style === "bar" ? fractionOf(tile, value) : null;
   return (
     <div
-      className={`live-tile${value.out_of_range ? " live-tile-suspect" : ""}`}
+      style={{"--instrument-color":warn?"#ff7773":tile?.color||instrument(tile?.signal??"")[1]} as React.CSSProperties}
+      className={`live-tile${value.out_of_range ? " live-tile-suspect" : ""}${warn ? " dash-warn" : ""}${wide}`}
       role="button"
       tabIndex={0}
       onClick={onOpen}
@@ -843,6 +980,8 @@ function LiveTile({
       }}
     >
       <span className="live-tile-name">{name}</span>
+      {numeric && style==="dial" && tile && <Dial tile={tile} warn={!!warn}
+        fraction={instrument(tile.signal)[2] ? raw/instrument(tile.signal)[2]! : fractionOf(tile,value)}/>}
       {numeric ? (
         <span className={`live-tile-value${fresh ? "" : " value-stale"}${value.out_of_range ? " value-suspect" : ""}`}>
           <span className="live-tile-num">
@@ -852,10 +991,10 @@ function LiveTile({
                 format={(x) => (Number.isInteger(n) ? String(Math.round(x)) : x.toFixed(2))}
               />
             ) : (
-              formatScalar(value.value)
+              String(n)
             )}
           </span>
-          {value.unit && <span className="live-tile-unit">{value.unit}</span>}
+          {value.unit && <span className="live-tile-unit">{units.label}</span>}
         </span>
       ) : (
         <span className={`value-text live-tile-text${fresh ? "" : " value-stale"}`}>
@@ -863,15 +1002,26 @@ function LiveTile({
           {value.unit ? ` ${value.unit}` : ""}
         </span>
       )}
-      {(unverified || value.out_of_range || !fresh) && (
+      {(unverified || value.out_of_range || !fresh || warn) && (
         <span className="live-tile-tags">
+          {warn && <span className="tag confirmed">{warn}</span>}
           {unverified && <span className="tag unverified">{easy ? "unchecked" : "unverified"}</span>}
           {value.out_of_range && <span className="tag confirmed">suspect</span>}
           {!fresh && <span className="tag">earlier sample</span>}
         </span>
       )}
-      {series.length > 1 && <Sparkline points={series} unit={value.unit} height={40} compact />}
+      {fraction != null && <DashBar fraction={fraction} warn={!!warn} />}
+      {style === "spark" && series.length > 1 && <Sparkline points={tile?.us?series.map(p=>({...p,y:units.show(p.y)})):series} unit={units.label} height={40} compact />}
     </div>
+  );
+}
+
+/** The bar style: where the reading sits between its limits. */
+function DashBar({ fraction, warn }: { fraction: number; warn: boolean }) {
+  return (
+    <span className={`dash-bar${warn ? " warn" : ""}`} aria-hidden="true">
+      <span style={{ width: `${Math.round(fraction * 100)}%` }} />
+    </span>
   );
 }
 

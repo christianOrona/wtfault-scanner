@@ -10,6 +10,7 @@ import { VinLookupPanel } from "./components/VinLookupPanel";
 import { AdapterPane } from "./components/AdapterPane";
 import { RecorderPane } from "./components/RecorderPane";
 import { SessionsPane } from "./components/SessionsPane";
+import { GaragePane } from "./components/GaragePane";
 import { InspectPane } from "./components/InspectPane";
 import { AskPane } from "./components/AskPane";
 import { SettingsPane } from "./components/SettingsPane";
@@ -83,6 +84,26 @@ export default function App() {
     setTab(t);
     setMoreList(false);
   }, []);
+  const [review,setReview]=useState<{module:string; session:string; id:number}|null>(null);
+  useEffect(()=>{
+    function request(event: Event) {
+      const {module,session}=(event as CustomEvent).detail ?? {};
+      if(!phone || !adapter?.connected || !session || adapter.session_id!==session ||
+          !modules.some(m=>m.module_key===module && m.session_id===session))return;
+      setSheet(null);
+      setSelectedModule(module);
+      setReview({module,session,id:Date.now()});
+      goTab("codes");
+    }
+    window.addEventListener("wtfault-review", request);
+    return ()=>window.removeEventListener("wtfault-review", request);
+  },[adapter,phone,modules,goTab]);
+  useEffect(()=>{
+    if(!review)return;
+    if(!adapter?.connected || adapter.session_id!==review.session || tab!=="codes" ||
+      moreList || selectedModule!==review.module){setReview(null);return;}
+
+  },[review,adapter?.connected,adapter?.session_id,tab,moreList,selectedModule]);
   const dest: PhoneDest = moreList ? "more" : destOf(tab);
   /** A screen reached from More, which gets a back arrow to the list. */
   const moreSub = !moreList && destOf(tab) === "more";
@@ -290,6 +311,18 @@ export default function App() {
 
   const connected = !!adapter?.connected;
   const vin = identify?.data?.vin ?? adapter?.vehicle?.vin ?? null;
+  /** How the car is named in text sent on the person's behalf. */
+  const vehicleName = (() => {
+    const d = identify?.data?.vin_decoded;
+    const words = [d?.model_year, d?.manufacturer].filter(Boolean).join(" ");
+    return words || null;
+  })();
+  /** A conversation for Ask to start: "Ask your mechanic" on the Codes screen. */
+  const [askSeed, setAskSeed] = useState<{ id: number; text: string } | null>(null);
+  const askMechanic = useCallback((text: string) => {
+    setAskSeed({ id: Date.now(), text });
+    goTab("ask");
+  }, [goTab]);
   const vinDecoded = identify?.data?.vin_decoded;
 
   /** What the splash reports, in the order it actually happens.
@@ -371,7 +404,7 @@ export default function App() {
       steps={bootSteps}
       version={health?.build_version}
     />
-    <div className="app">
+    <div className="app" data-screen={moreList?"more":tab}>
       <UpdateBanner coreUp={coreUp} />
       <BusyBar busy={adapter?.busy} phoneNote={scanNote} />
       <ProblemBanner coreUp={coreUp} />
@@ -379,6 +412,7 @@ export default function App() {
           strips, because it takes the status-bar inset. */}
       {phone && (
         <AppBar
+          screen={moreList?"more":tab}
           title={moreList ? "More" : PHONE_TITLE[tab]}
           onBack={moreSub ? () => setMoreList(true) : undefined}
           moduleChip={
@@ -589,6 +623,7 @@ export default function App() {
               )
               : moreList ? <MoreScreen connected={false} onPick={goTab} />
               : tab === "sessions" ? <SessionsPane health={health} />
+              : tab === "garage" ? <GaragePane />
               : tab === "settings" ? <SettingsPane onChanged={refreshAgent} health={health} />
               : (
                 <NotConnected
@@ -601,6 +636,7 @@ export default function App() {
             <div className="pane">
               {!suppressBootError && <ErrorBanner error={error} />}
               {suppressBootError && error && <Spinner label="Starting the diagnostic core" />}
+              {booted && !error && <GaragePane />}
               {booted && !error && <SessionsPane health={health} />}
             </div>
             )
@@ -726,6 +762,7 @@ export default function App() {
                     modules.find((m) => m.module_key === selectedModule)?.answers_obd2 !== false
                   }
                   onEvidence={showEvidence}
+                  vin={vin}
                 />
               </div>
               <div className="tab-panel" hidden={!shown("ask")}>
@@ -735,10 +772,20 @@ export default function App() {
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
                   onFinished={refreshAfterAgent}
+                  seed={askSeed}
                 />
               </div>
               {shown("settings") && <SettingsPane onChanged={refreshAgent} health={health} />}
-              {shown("codes") && <CodesPane moduleKey={selectedModule} onEvidence={showEvidence} />}
+              {shown("codes") && (
+                <CodesPane
+                  key={JSON.stringify([adapter?.session_id,selectedModule,review?.id])}
+                  fromCar={!!review && review.module===selectedModule && review.session===adapter?.session_id}
+                  moduleKey={selectedModule}
+                  onEvidence={showEvidence}
+                  onAskMechanic={askMechanic}
+                  vehicle={vehicleName}
+                />
+              )}
               {/* A full scan takes two minutes or more and its result lives in
                   the pane. Unmounted, a look at another tab threw the result
                   away while the scan ran on, and came back to "Nothing scanned
@@ -767,6 +814,7 @@ export default function App() {
                   onHighlightShown={() => setEvidenceRef(null)}
                 />
               )}
+              {shown("garage") && <GaragePane />}
               {shown("sessions") && <SessionsPane health={health} />}
             </>
           )}

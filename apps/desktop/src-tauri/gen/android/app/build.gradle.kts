@@ -23,12 +23,15 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val previewBuild = providers.environmentVariable("WTFAULT_PREVIEW").orNull == "1"
+
 android {
     compileSdk = 36
     namespace = "com.wtfault.scanner"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.wtfault.scanner"
+        manifestPlaceholders["applicationLabel"] = "@string/app_name"
+        applicationId = if (previewBuild) "com.wtfault.scanner.preview" else "com.wtfault.scanner"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -49,6 +52,9 @@ android {
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
+            if (previewBuild) {
+                manifestPlaceholders["applicationLabel"] = "WTFault Preview"
+            }
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
@@ -86,6 +92,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // Android Auto's templates. See car/CarScreens.kt.
+    implementation("androidx.car.app:app:1.7.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

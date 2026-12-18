@@ -27,6 +27,27 @@ use tokio::sync::broadcast;
 /// disconnected and told to re-read from the database.
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 
+/// One car in the Garage: what it is, what the owner calls it, and how often
+/// it has been seen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GarageEntry {
+    /// The vehicle as recorded.
+    pub vehicle: Vehicle,
+    /// What the owner calls it, when they have named it.
+    pub nickname: Option<String>,
+    /// Start of the first session with this car, RFC 3339.
+    pub first_seen: String,
+    /// Start of the most recent session with this car, RFC 3339.
+    pub last_seen: String,
+    /// How many sessions were with this car.
+    pub session_count: i64,
+    /// Distinct codes from the newest session with this car that read any,
+    /// sorted. Empty when no session read a code.
+    pub latest_codes: Vec<String>,
+    /// How many findings are recorded against its VIN. Zero without a VIN.
+    pub finding_count: i64,
+}
+
 /// A session with the counts a list view needs, without loading its events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionSummary {
@@ -548,6 +569,149 @@ impl SessionStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage)?;
         Ok(rows)
+    }
+
+    // -------------------------------------------------------------- garage
+
+    /// Every car that has at least one session, most recently visited first.
+    ///
+    /// The Garage screen's list. A car with no sessions is a row left behind by
+    /// nothing worth showing, so it is skipped.
+    pub fn garage(&self) -> AimResult<Vec<GarageEntry>> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT v.id, v.vin, v.make, v.model, v.year, v.trim, v.engine, v.transmission,
+                        v.discovered_at, v.nickname,
+                        MIN(s.started_at), MAX(s.started_at), COUNT(*),
+                        (SELECT COUNT(*) FROM vehicle_knowledge k WHERE k.vin = v.vin)
+                 FROM vehicles v JOIN sessions s ON s.vehicle_id = v.id
+                 GROUP BY v.id
+                 ORDER BY MAX(s.started_at) DESC",
+            )
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(GarageEntry {
+                    vehicle: row_to_vehicle(r)?,
+                    nickname: r.get(9)?,
+                    first_seen: r.get(10)?,
+                    last_seen: r.get(11)?,
+                    session_count: r.get(12)?,
+                    latest_codes: Vec::new(),
+                    finding_count: r.get(13)?,
+                })
+            })
+            .map_err(storage)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage)?;
+        drop(stmt);
+
+        // The newest visit that read any code, per car. A visit that read none
+        // says nothing about whether the codes went away: it may not have
+        // asked.
+        let mut codes = conn
+            .prepare(
+                "SELECT DISTINCT d.code FROM dtcs d
+                 WHERE d.session_id = (
+                     SELECT s.id FROM sessions s
+                     WHERE s.vehicle_id = ?1
+                       AND EXISTS (SELECT 1 FROM dtcs x WHERE x.session_id = s.id)
+                     ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1)
+                 ORDER BY d.code",
+            )
+            .map_err(storage)?;
+        let mut out = rows;
+        for entry in &mut out {
+            entry.latest_codes = codes
+                .query_map([entry.vehicle.id.as_str()], |r| r.get::<_, String>(0))
+                .map_err(storage)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage)?;
+        }
+        Ok(out)
+    }
+
+    /// Set or clear what the owner calls a car.
+    ///
+    /// The name is trimmed; an empty name clears it. A vehicle id with no row
+    /// is `not_found`.
+    pub fn set_nickname(&self, id: &VehicleId, nickname: Option<&str>) -> AimResult<()> {
+        let name = nickname.map(str::trim).filter(|n| !n.is_empty());
+        let changed = self
+            .lock()?
+            .execute("UPDATE vehicles SET nickname = ?2 WHERE id = ?1", params![id.as_str(), name])
+            .map_err(storage)?;
+        if changed == 0 {
+            return Err(AimError::not_found(format!("no vehicle {id}")));
+        }
+        Ok(())
+    }
+
+    /// Fold a car that gave no VIN into another car, in one transaction.
+    ///
+    /// An old car that cannot report its VIN gets a fresh vehicle row on every
+    /// visit. This is how the owner says "that was my truck": every session
+    /// and configuration capture of `from` moves to `into`, and the empty
+    /// `from` row is deleted. Refused when `from` has a VIN (a VIN is proof of
+    /// which car it was, and the owner's word does not override it) or when
+    /// the two are the same car.
+    pub fn merge_vehicle(&self, from: &VehicleId, into: &VehicleId) -> AimResult<()> {
+        if from == into {
+            return Err(AimError::bad_request("a car cannot be merged into itself"));
+        }
+        let mut conn = self.lock()?;
+        let tx = conn.transaction().map_err(storage)?;
+        let vin_of = |id: &VehicleId| -> AimResult<Option<Option<String>>> {
+            tx.query_row("SELECT vin FROM vehicles WHERE id = ?1", [id.as_str()], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()
+            .map_err(storage)
+        };
+        let from_vin =
+            vin_of(from)?.ok_or_else(|| AimError::not_found(format!("no vehicle {from}")))?;
+        vin_of(into)?.ok_or_else(|| AimError::not_found(format!("no vehicle {into}")))?;
+        if from_vin.is_some_and(|v| !v.trim().is_empty()) {
+            return Err(AimError::bad_request(
+                "this car reported its VIN, so it is already known for certain",
+            ));
+        }
+        for sql in [
+            "UPDATE sessions SET vehicle_id = ?2 WHERE vehicle_id = ?1",
+            "UPDATE config_captures SET vehicle_id = ?2 WHERE vehicle_id = ?1",
+        ] {
+            tx.execute(sql, params![from.as_str(), into.as_str()]).map_err(storage)?;
+        }
+        tx.execute("DELETE FROM vehicles WHERE id = ?1", [from.as_str()]).map_err(storage)?;
+        tx.commit().map_err(storage)
+    }
+
+    /// The saved Live dashboard for one car, as the JSON the API stored.
+    pub fn dashboard_layout(&self, vehicle_key: &str) -> AimResult<Option<String>> {
+        self.lock()?
+            .query_row(
+                "SELECT tiles FROM dashboard_layouts WHERE vehicle_key = ?1",
+                [vehicle_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
+    /// Save the Live dashboard for one car, replacing any earlier one.
+    pub fn set_dashboard_layout(&self, vehicle_key: &str, tiles_json: &str) -> AimResult<()> {
+        self.lock()?
+            .execute(
+                "INSERT INTO dashboard_layouts (vehicle_key, tiles, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(vehicle_key) DO UPDATE SET
+                     tiles = excluded.tiles,
+                     updated_at = excluded.updated_at",
+                params![vehicle_key, tiles_json, aim_types::now().to_rfc3339()],
+            )
+            .map_err(storage)?;
+        Ok(())
     }
 
     /// Load the vehicle recorded with this VIN, if any.
@@ -1719,6 +1883,281 @@ mod open_failure_tests {
 
         drop(store);
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod garage_tests {
+    use super::*;
+
+    #[test]
+    fn garage_lists_cars_with_sessions_newest_first() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Create vehicles
+        let vehicle_a =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("1FT7W2BT7KEF78036".into()))).unwrap();
+        let vehicle_b =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("2FT7W2BT7KEF78036".into()))).unwrap();
+        let _vehicle_c = store.upsert_vehicle(&Vehicle::from_vin(None)).unwrap();
+
+        // Create sessions
+        let session_a1 = store.create_session(None).unwrap();
+        let session_a2 = store.create_session(None).unwrap();
+        let session_b = store.create_session(None).unwrap();
+
+        // Attach vehicles to sessions
+        store.attach_vehicle(&session_a1.id, &vehicle_a.id).unwrap();
+        store.attach_vehicle(&session_a2.id, &vehicle_a.id).unwrap();
+        store.attach_vehicle(&session_b.id, &vehicle_b.id).unwrap();
+
+        // Set session start times
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET started_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+                [session_a1.id.as_str()],
+            )
+            .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET started_at = '2026-03-01T00:00:00Z' WHERE id = ?1",
+                [session_a2.id.as_str()],
+            )
+            .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET started_at = '2026-02-01T00:00:00Z' WHERE id = ?1",
+                [session_b.id.as_str()],
+            )
+            .unwrap();
+
+        // Get garage entries
+        let garage = store.garage().unwrap();
+
+        assert_eq!(garage.len(), 2);
+
+        // Vehicle A should be first (newest last_seen)
+        assert_eq!(garage[0].vehicle.id, vehicle_a.id);
+        assert_eq!(garage[0].session_count, 2);
+        assert!(garage[0].first_seen.starts_with("2026-01-01"));
+        assert!(garage[0].last_seen.starts_with("2026-03-01"));
+
+        // Vehicle B should be second
+        assert_eq!(garage[1].vehicle.id, vehicle_b.id);
+        assert_eq!(garage[1].session_count, 1);
+        assert!(garage[1].first_seen.starts_with("2026-02-01"));
+        assert!(garage[1].last_seen.starts_with("2026-02-01"));
+    }
+
+    #[test]
+    fn garage_latest_codes_come_from_the_newest_session_with_codes() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Create vehicle
+        let vehicle =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("1FT7W2BT7KEF78036".into()))).unwrap();
+
+        // Create sessions
+        let session_old = store.create_session(None).unwrap();
+        let session_new = store.create_session(None).unwrap();
+
+        // Attach vehicle to sessions
+        store.attach_vehicle(&session_old.id, &vehicle.id).unwrap();
+        store.attach_vehicle(&session_new.id, &vehicle.id).unwrap();
+
+        // Set session start times
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET started_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+                [session_old.id.as_str()],
+            )
+            .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET started_at = '2026-03-01T00:00:00Z' WHERE id = ?1",
+                [session_new.id.as_str()],
+            )
+            .unwrap();
+
+        // Insert modules and dtcs
+        store.lock().unwrap().execute(
+            "INSERT INTO modules (id, session_id, module_key, name, address, protocol, identity, discovered_at) 
+             VALUES ('m1', ?1, 'ECU_7E8', 'ECM', '7E8', 'can', '{}', '2026-01-01T00:00:00Z')",
+            [session_old.id.as_str()]
+        ).unwrap();
+
+        store.lock().unwrap().execute(
+            "INSERT INTO modules (id, session_id, module_key, name, address, protocol, identity, discovered_at) 
+             VALUES ('m2', ?1, 'ECU_7E8', 'ECM', '7E8', 'can', '{}', '2026-01-01T00:00:00Z')",
+            [session_new.id.as_str()]
+        ).unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO dtcs (session_id, module_id, code, status, read_at) 
+             VALUES (?1, 'm1', 'P0420', 'stored', '2026-01-01T00:00:00Z')",
+                [session_old.id.as_str()],
+            )
+            .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO dtcs (session_id, module_id, code, status, read_at) 
+             VALUES (?1, 'm2', 'P0171', 'stored', '2026-01-01T00:00:00Z')",
+                [session_old.id.as_str()],
+            )
+            .unwrap();
+
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO dtcs (session_id, module_id, code, status, read_at) 
+             VALUES (?1, 'm2', 'P0300', 'stored', '2026-01-01T00:00:00Z')",
+                [session_new.id.as_str()],
+            )
+            .unwrap();
+
+        // Get garage entry
+        let garage = store.garage().unwrap();
+        assert_eq!(garage.len(), 1);
+        assert_eq!(garage[0].latest_codes, vec!["P0300"]);
+    }
+
+    #[test]
+    fn a_nickname_round_trips_and_blank_clears_it() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Create vehicle
+        let vehicle =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("1FT7W2BT7KEF78036".into()))).unwrap();
+
+        // The garage lists cars with a visit, so give it one.
+        let session = store.create_session(None).unwrap();
+        store.attach_vehicle(&session.id, &vehicle.id).unwrap();
+
+        // Set nickname with spaces
+        store.set_nickname(&vehicle.id, Some("  Work truck ")).unwrap();
+
+        // Check garage entry
+        let garage = store.garage().unwrap();
+        assert_eq!(garage[0].nickname, Some("Work truck".to_string()));
+
+        // Clear nickname
+        store.set_nickname(&vehicle.id, Some("   ")).unwrap();
+
+        // Check garage entry
+        let garage = store.garage().unwrap();
+        assert_eq!(garage[0].nickname, None);
+    }
+
+    #[test]
+    fn naming_a_missing_car_is_not_found() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        let vehicle_id = VehicleId::from_string("v1".to_string());
+        let result = store.set_nickname(&vehicle_id, Some("Test"));
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn merging_moves_sessions_and_deletes_the_empty_car() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Create vehicles
+        let vehicle_from = store.upsert_vehicle(&Vehicle::from_vin(None)).unwrap();
+        let vehicle_into =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("1FT7W2BT7KEF78036".into()))).unwrap();
+
+        // Create sessions
+        let session_from = store.create_session(None).unwrap();
+        let session_into = store.create_session(None).unwrap();
+
+        // Attach vehicles to sessions
+        store.attach_vehicle(&session_from.id, &vehicle_from.id).unwrap();
+        store.attach_vehicle(&session_into.id, &vehicle_into.id).unwrap();
+
+        // Merge vehicles
+        store.merge_vehicle(&vehicle_from.id, &vehicle_into.id).unwrap();
+
+        // Check garage entry - should have 2 sessions now
+        let garage = store.garage().unwrap();
+        assert_eq!(garage.len(), 1);
+        assert_eq!(garage[0].session_count, 2);
+
+        // Check that the from vehicle no longer exists
+        let vehicle = store.get_vehicle(&vehicle_from.id).unwrap();
+        assert!(vehicle.is_none());
+    }
+
+    #[test]
+    fn merging_refuses_the_same_car_a_car_with_a_vin_and_a_missing_car() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Create vehicles
+        let vehicle_vin =
+            store.upsert_vehicle(&Vehicle::from_vin(Some("1FT7W2BT7KEF78036".into()))).unwrap();
+        let vehicle_empty = store.upsert_vehicle(&Vehicle::from_vin(None)).unwrap();
+
+        // Try to merge same car into itself
+        let result = store.merge_vehicle(&vehicle_vin.id, &vehicle_vin.id);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code, ErrorCode::BadRequest);
+
+        // Try to merge a VIN car into an empty car (should fail)
+        let result = store.merge_vehicle(&vehicle_vin.id, &vehicle_empty.id);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code, ErrorCode::BadRequest);
+
+        // Try to merge into a car that does not exist (should fail)
+        let missing = VehicleId::from_string("veh_missing".to_string());
+        let result = store.merge_vehicle(&vehicle_empty.id, &missing);
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
+
+        // Check both vehicles still exist
+        let vehicle1 = store.get_vehicle(&vehicle_vin.id).unwrap();
+        let vehicle2 = store.get_vehicle(&vehicle_empty.id).unwrap();
+        assert!(vehicle1.is_some());
+        assert!(vehicle2.is_some());
+    }
+
+    #[test]
+    fn a_dashboard_layout_is_replaced_not_duplicated() {
+        let store = SessionStore::open_in_memory().unwrap();
+
+        // Set first layout
+        store.set_dashboard_layout("default", "[1]").unwrap();
+
+        // Check it exists
+        assert_eq!(store.dashboard_layout("default").unwrap(), Some("[1]".to_string()));
+
+        // Set second layout (should replace)
+        store.set_dashboard_layout("default", "[2]").unwrap();
+
+        // Check it was replaced
+        assert_eq!(store.dashboard_layout("default").unwrap(), Some("[2]".to_string()));
+
+        // Check non-existent key returns None
+        assert_eq!(store.dashboard_layout("NOPE").unwrap(), None);
     }
 }
 

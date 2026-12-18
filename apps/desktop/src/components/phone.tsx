@@ -8,6 +8,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackHandler } from "../hooks/useBackHandler";
+import { Glyph } from "./Instruments";
 import { useIsPhone } from "../hooks/useIsPhone";
 
 /**
@@ -130,7 +131,7 @@ export function ActionMenu({
               disabled={i.disabled}
               onClick={() => { setOpen(false); i.onSelect(); }}
             >
-              <span className="menu-label">{i.label}</span>
+              <span className="menu-label"><Glyph name={i.danger?"alert":/refresh|reload|again/i.test(i.label)?"refresh":/export|save/i.test(i.label)?"down":/frame|history/i.test(i.label)?"clock":"grid"} size={20}/> {i.label}</span>
               {i.detail && <span className="menu-detail">{i.detail}</span>}
             </button>
           ))}

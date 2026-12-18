@@ -7,7 +7,7 @@
 
 export type Tab =
   | "inspect" | "ask" | "codes" | "fullscan" | "live" | "tests" | "features"
-  | "adapter" | "recorder" | "sessions" | "settings";
+  | "adapter" | "recorder" | "garage" | "sessions" | "settings";
 
 /**
  * The tab bar.
@@ -30,6 +30,7 @@ export const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: "features", label: "Settings on the car", hint: "Things this car can be configured to do, and how far this app can go." },
   { id: "adapter", label: "Adapter", hint: "The box plugged into the car: what it is and how it is doing." },
   { id: "recorder", label: "Flight recorder", hint: "Every question asked and every answer given, in order. The proof." },
+  { id: "garage", label: "Garage", hint: "Every car you have connected to, each with its own visits and codes." },
   { id: "sessions", label: "Sessions", hint: "Past visits to this and other cars, saved so you can look again." },
   { id: "settings", label: "Settings", hint: "Which AI model to use, and how hard it should think." },
 ];
@@ -61,12 +62,13 @@ export const PHONE_TITLE: Record<Tab, string> = {
   features: "Settings on the car",
   adapter: "Adapter",
   recorder: "Flight recorder",
+  garage: "Garage",
   sessions: "Sessions",
   settings: "App settings",
 };
 
 /** The rows of the More screen, in the order they are listed. */
-export const MORE_TABS: Tab[] = ["features", "adapter", "recorder", "sessions", "settings"];
+export const MORE_TABS: Tab[] = ["garage", "features", "adapter", "recorder", "sessions", "settings"];
 
 /** Screens that read from the car, so they have nothing to show offline. */
 export const NEEDS_CAR: ReadonlySet<Tab> = new Set<Tab>([

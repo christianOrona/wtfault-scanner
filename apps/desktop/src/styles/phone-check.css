@@ -220,6 +220,9 @@
   .pc-dtc-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .pc-dtc-code { font-size: 22px; font-weight: 700; letter-spacing: 0.02em; }
   .pc-dtc-desc { margin: 6px 0 4px; font-size: 15px; line-height: 1.4; }
+  /* The next step after reading a code, so it is a full-width thumb target. */
+  .pc-dtc .ask-mechanic { width: 100%; margin-top: 10px; min-height: 44px; }
+  .ask-mechanic-all { width: 100%; min-height: 44px; }
   .grid-2.pc-one-col { grid-template-columns: 1fr !important; }
 
   /* Clearing codes takes the whole screen: it is the one write, and the

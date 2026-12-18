@@ -1180,3 +1180,50 @@ a.mini.button:hover { border-color: var(--accent-dim); background: #1c222c; }
    styles/phone-shell.css, and each pane's phone rules sit beside it. */
 
 .app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+/* "Ask your mechanic": on a code row, and once under the list. */
+td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
+.ask-mechanic-all { margin-top: 12px; }
+
+/* ---------- Garage ---------- */
+.garage-intro { margin: 4px 0 12px; }
+.garage-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.garage-list > .card + .card { margin-top: 0; }
+.garage-car { display: flex; flex-direction: column; gap: 8px; }
+.garage-car.connected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.garage-car-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.garage-car-name { font-size: 18px; font-weight: 700; }
+.garage-car-sub { font-size: 12px; margin-top: 2px; }
+.garage-car-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.garage-car-codes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.garage-actions, .garage-edit { display: flex; flex-wrap: wrap; gap: 8px; }
+.garage-edit input, .garage-edit select { flex: 1 1 160px; min-width: 0; }
+@media (max-width: 760px) {
+  .garage-list { grid-template-columns: 1fr; }
+  .garage-actions button, .garage-edit button { min-height: 44px; flex: 1 1 auto; }
+}
+
+/* ---------- Live dashboard: arranged tiles ---------- */
+.dash-wide { grid-column: 1 / -1; }
+.dash-card { position: relative; }
+.dash-warn-tag { position: absolute; top: 8px; right: 8px; }
+.dash-warn .value, .live-tile.dash-warn { border-color: var(--warm); box-shadow: 0 0 0 1px var(--warm) inset; }
+.dash-bar { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); overflow: hidden; margin-top: 6px; }
+.dash-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.3s ease; }
+.dash-bar.warn > span { background: var(--warm); }
+.dash-editor { display: flex; flex-direction: column; gap: 10px; }
+.dash-editor-note { margin: 0; font-size: 12px; }
+.dash-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.dash-row-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dash-row-name { font-weight: 600; }
+.dash-row-move { display: flex; gap: 4px; }
+.dash-row-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; align-items: end; }
+.dash-row-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.dash-row-fields input[type="number"], .dash-row-fields select { width: 100%; min-width: 0; }
+.dash-row-fields .dash-row-car { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; }
+.dash-editor-foot { display: flex; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .dash-row-fields { grid-template-columns: 1fr 1fr; }
+  .dash-row-move .mini { min-width: 44px; min-height: 40px; }
+  .dash-editor-foot button { width: 100%; min-height: 44px; }
+}

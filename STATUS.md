@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-12-11**
+Last reviewed: **2026-12-16**
 
 ---
 
@@ -15,8 +15,8 @@ Evidence, not intention. Everything here has run against a vehicle.
 |---|---|
 | Vehicles seen | 5 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey, 2016 Mazda3), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
 | Adapters | FTDI USB at 500000 baud, Bluetooth ELM327 clone at 38400, OBDLink MX+ (STN) |
-| Sessions recorded | 43 on a real adapter |
-| Adapter exchanges logged | ~59,500 |
+| Sessions recorded | 44 on a real adapter |
+| Adapter exchanges logged | ~74,400 |
 
 OBD-II services 01–0A, UDS 0x10/0x19/0x22/0x2E/0x3E, full-bus module sweep,
 Mode 06, readiness, live data, session comparison, flight recorder.
@@ -40,6 +40,36 @@ measured a case where four bytes read back correctly and nothing moved.
 ## Findings from real sessions
 
 Mined from the local session database. These are measured counts, not guesses.
+
+### A phone drive lost half its readings to Android's app freezer
+
+A 71-minute drive in the 2019 F-250 on 2026-12-16, live data on a Pixel 9 over
+Bluetooth (an STN adapter: it answers `STPX`), six signals from the ECM at 7E8.
+13,898 readings were recorded, every one the phone showed, none negative and
+none out of order. But the stream stopped three times, for 2, 21 and 15
+minutes, 38 minutes in all. Each stop began 20 to 70 seconds after the app left
+the screen and ended the second it came back, matched against Android's own
+usage log; the request in flight at the time reported `elapsed_ms` of up to
+1,253,815. The adapter dropped the Bluetooth link during the two long ones and
+the core reconnected each time.
+
+**Fixed.** The app now runs a foreground service, with a notification, while
+an adapter is linked, so Android cannot freeze it. A link the adapter drops
+keeps the service for 90 seconds, because the reconnect usually happens with
+the app off screen and Android refuses to start the service from there.
+Not yet measured on a drive.
+
+Also measured, as a baseline for this truck: coolant held 84–91 °C (mean
+86.6), intake air 13–42 °C, manifold pressure 94–245 kPa absolute (96 at
+idle), up to 2,936 rpm and 126 km/h, mean load 25%. No codes; warm-ups since
+cleared reads 255, the counter's ceiling. One request for six PIDs took about
+1.7 s, each PID answered alone in 120–360 ms.
+
+The phone showed negative numbers when slowing down, which no reading was.
+The trend chart padded its axis 12% past the readings, so a speed chart
+ending at 0 labelled its bottom about −15, and a truck standing still got an
+axis of −1 to 1. **Fixed**: a reading that never goes below zero gets an axis
+that starts at zero at the lowest.
 
 ### The first vehicle that is not a Ford
 
