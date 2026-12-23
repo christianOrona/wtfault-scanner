@@ -45,6 +45,20 @@ const WORKING_NOTE =
   "modules, which have to be asked one address at a time, so the list behind the module chip " +
   "at the top fills in as they answer.";
 
+/**
+ * The computer to open on: the engine's, which is the one with readings,
+ * self-tests and codes. By address a brake module came first, and the quick
+ * checks said "not offered on this vehicle".
+ *
+ * It is the one that gave the VIN when that is known. Otherwise the addresses
+ * the emissions standard gives the engine, on 11-bit and 29-bit cars.
+ */
+function engineOf(modules: ModuleRecord[], gaveVin?: string | null): ModuleRecord | undefined {
+  return modules.find((m) => m.address === gaveVin)
+    ?? modules.find((m) => m.address === "7E8" || m.address === "18DAF110")
+    ?? modules[0];
+}
+
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [adapter, setAdapter] = useState<AdapterStatus | null>(null);
@@ -201,7 +215,7 @@ export default function App() {
         const res = await api.modules();
         if (cancelled) return;
         setModules(res.modules);
-        setSelectedModule((cur) => cur ?? res.modules[0]?.module_key ?? null);
+        setSelectedModule((cur) => cur ?? engineOf(res.modules)?.module_key ?? null);
       } catch {
         /* No stored modules yet; Rescan is one click away in the header. */
       } finally {
@@ -220,11 +234,7 @@ export default function App() {
     try {
       const res = await api.modules();
       setModules(res.modules);
-      // The computer that gave the VIN is the engine's, which is the one with
-      // readings, self-tests and codes worth opening on. By address, a brake
-      // module came first and the quick checks said "not offered".
-      const first = res.modules.find((m) => m.address === engine) ?? res.modules[0];
-      setSelectedModule((cur) => cur ?? first?.module_key ?? null);
+      setSelectedModule((cur) => cur ?? engineOf(res.modules, engine)?.module_key ?? null);
     } catch {
       /* Nothing stored yet; the sidebar stays as it was. */
     }

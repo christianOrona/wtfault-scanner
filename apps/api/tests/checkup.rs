@@ -339,7 +339,8 @@ async fn a_car_that_does_not_answer_is_said_so() {
     let run = h.until("finished", |s| s["running"] == false).await;
     assert_eq!(step(&run, "codes")["state"], "failed", "{run}");
     let why = step(&run, "codes")["detail"].as_str().unwrap();
-    assert_eq!(why, "The car did not answer. Is the key on?");
+    assert_eq!(why, "The car did not answer.");
+    assert_eq!(run["problem"], why, "the screen says so rather than offering to begin");
     assert_eq!(run["summary"], Value::Null);
     assert!(h.asked.lock().unwrap().is_empty(), "nothing to look up without a VIN");
 }

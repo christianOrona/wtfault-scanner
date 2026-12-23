@@ -36,7 +36,9 @@ export function checkupAction(
   if (top && top.standing === "active") {
     return { label: "What to do", run: () => open({ issue: top }) };
   }
-  if (!run?.summary) return { label: "Check my car", run: () => void start() };
+  if (!run?.summary) {
+    return { label: run?.problem ? "Try again" : "Check my car", run: () => void start() };
+  }
   if (!run.summary.complete) {
     return { label: "Check every computer", run: () => void start(true) };
   }
@@ -247,7 +249,18 @@ export function Checkup({
       </header>
 
       <ErrorBanner error={error} />
-      {run.problem && (
+      {run.problem && !run.running && !summary && (
+        <div className="card ck-start">
+          <strong>{run.problem}</strong>
+          <ol className="ck-todo">
+            <li>Turn the key on, or press Start without the brake. The engine can stay off.</li>
+            <li>Push the adapter all the way into the socket. Its light should be on.</li>
+            <li>Try again. A car that has been asleep can take a few seconds to wake up.</li>
+          </ol>
+          {!phone && <button className="primary" onClick={action.run}>{action.label}</button>}
+        </div>
+      )}
+      {run.problem && summary && (
         <div className="banner serious">
           <span className="b-code">ended early</span>
           <span>{run.problem} What was read before that is below.</span>

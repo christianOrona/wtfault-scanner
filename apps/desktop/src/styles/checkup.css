@@ -74,7 +74,7 @@
 /* ---------- sheets ---------- */
 .ck-sheet > * + * { margin-top: 12px; }
 .ck-sheet p { margin-bottom: 0; line-height: 1.5; }
-.ck-todo { padding-left: 24px; line-height: 1.5; }
+.ck-todo { margin: 12px 0 0; padding-left: 24px; line-height: 1.5; }
 .ck-todo li + li { margin-top: 10px; }
 .ck-recall > * + * { margin-top: 6px; display: block; }
 .ck-recall.serious { border-color: var(--serious); }
@@ -107,6 +107,7 @@
   .ck-head h2 { font-size: 22px; }
   .ck p, .ck-sheet p, .ck-todo { font-size: 16px; }
   .ck-top > button { width: 100%; }
+  .pc-ai-run { margin: 12px 0 8px; }
   .ck-rest > .ck-row { min-height: 56px; }
   .ck-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

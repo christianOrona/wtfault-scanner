@@ -208,7 +208,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
 fn plain_reason(result: &ToolResult) -> String {
     match result.error.as_ref().map(|e| e.code) {
         Some(ErrorCode::VehicleNotResponding | ErrorCode::NoData) => {
-            String::from("The car did not answer. Is the key on?")
+            String::from("The car did not answer.")
         }
         _ => result.error.as_ref().map(|e| e.message.clone()).unwrap_or_default(),
     }
@@ -318,8 +318,11 @@ impl Job {
         let modules = self.read("finding the main computers", |s| s.scan_primary_modules(BY));
         let modules = modules.await?;
         if !modules.success {
-            self.step("codes", StepState::Failed, Some(plain_reason(&modules)));
-            return Ok(());
+            // Nobody at home on the one bus every car has. There is nothing to
+            // go on with, and saying so is the result.
+            let why = plain_reason(&modules);
+            self.step("codes", StepState::Failed, Some(why.clone()));
+            return Err(why);
         }
         let codes = self.read("reading the main computers", |s| s.read_dtcs(None, BY)).await?;
         let readiness = self.read("reading the engine light", |s| s.read_readiness(BY)).await?;

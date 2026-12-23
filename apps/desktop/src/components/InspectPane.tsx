@@ -222,7 +222,9 @@ export function InspectPane({
     <div className="pane">
       {phone && !running && !result && checkupCard}
       {overview}
-      <PaneIntro kind="concept" id="inspection" />
+      {/* On a phone the card below says the same, and "press the button" there
+          would point at the checkup's button and not the report's. */}
+      {!phone && <PaneIntro kind="concept" id="inspection" />}
       {/* On a phone: one sentence and the cost behind a tap, and the button
           pinned at the bottom instead of in this header. */}
       {phone && !running && !result && (
