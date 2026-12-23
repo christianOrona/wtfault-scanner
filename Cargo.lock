@@ -189,6 +189,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "aim-sync"
+version = "0.8.0"
+dependencies = [
+ "aim-session",
+ "aim-sync",
+ "aim-types",
+ "async-trait",
+ "axum",
+ "flate2",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "aim-tools"
 version = "0.8.0"
 dependencies = [
