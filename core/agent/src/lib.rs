@@ -25,6 +25,7 @@
 //! * [`local_agents`] — agent CLIs installed on this computer, found and run.
 //! * [`council`] — several models answering one question together.
 //! * [`claims`] — a chat answer that says "no faults", checked against what was read.
+//! * [`reconcile`] — how facts that do not agree fit together, proposed and checked.
 //! * [`settings`] — which providers are configured, and where the keys live.
 //! * [`error`] — failures, and the [`error::Secret`] wrapper that keeps
 //!   credentials out of logs.
@@ -39,6 +40,7 @@ pub mod local_agents;
 pub mod privacy;
 pub mod prompts;
 pub mod provider;
+pub mod reconcile;
 pub mod report;
 pub mod run;
 pub mod scripted;
