@@ -14,6 +14,9 @@ import { Glyph } from "./Instruments";
 import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { GarageCar } from "../api/types";
+import { CarKnowledge } from "./CarKnowledge";
+import { KnowledgeQuestionList } from "./KnowledgeQuestions";
+import { Sheet } from "./phone";
 import { ErrorBanner, Spinner } from "./primitives";
 import { dateTime } from "./CompareSessions";
 
@@ -75,6 +78,7 @@ export function GaragePane({ onChanged }: { onChanged?: () => void }) {
           Every car this app has connected to. Each one keeps its own visits, codes and what was learned about it.
         </p>
         <ErrorBanner error={error} />
+        <KnowledgeQuestionList onChanged={() => { void load(); onChanged?.(); }} />
         {cars === null && !error && <Spinner label="Opening the garage" />}
         {cars?.length === 0 && (
           <div className="card muted">No cars yet. Connect to one and it will be kept here.</div>
@@ -87,6 +91,7 @@ export function GaragePane({ onChanged }: { onChanged?: () => void }) {
               others={known.filter((k) => k.id !== c.id)}
               onRename={(name) => act(() => api.renameCar(c.id, name))}
               onMerge={(into) => act(() => api.mergeCar(c.id, into))}
+              onLearned={() => void load()}
             />
           ))}
         </div>
@@ -100,12 +105,16 @@ function CarCard({
   others,
   onRename,
   onMerge,
+  onLearned,
 }: {
   car: GarageCar;
   others: GarageCar[];
   onRename: (name: string | null) => Promise<void>;
   onMerge: (into: string) => Promise<void>;
+  /** Something known about the car was hidden, brought back or undone. */
+  onLearned: () => void;
 }) {
+  const [knows, setKnows] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(car.nickname ?? "");
   const [merging, setMerging] = useState(false);
@@ -176,10 +185,18 @@ function CarCard({
       ) : (
         <div className="garage-actions">
           <button onClick={() => setEditing(true)}>{car.nickname ? "Rename" : noVin ? "Name it" : "Give it a name"}</button>
+          {car.vin && car.finding_count > 0 && (
+            <button onClick={() => setKnows(true)}>What it taught</button>
+          )}
           {noVin && others.length > 0 && (
             <button onClick={() => setMerging(true)}>It's one of my cars</button>
           )}
         </div>
+      )}
+      {car.vin && (
+        <Sheet open={knows} onClose={() => setKnows(false)} title={carName(car)} tall>
+          <CarKnowledge vin={car.vin} onChanged={onLearned} />
+        </Sheet>
       )}
     </div>
   );

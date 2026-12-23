@@ -1091,6 +1091,105 @@ export interface VehicleFinding {
   session_id: string | null;
 }
 
+/** One device's sightings of a fact. */
+export interface FactSighting {
+  device_id: string;
+  device: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+/** A fact about a vehicle, and everywhere it was seen. */
+export interface KnownFact extends VehicleFinding {
+  id: string;
+  first_seen_at: string;
+  /** Measured by the app, rather than typed or fetched from elsewhere. */
+  measured: boolean;
+  sightings: FactSighting[];
+}
+
+export interface FactDecision {
+  id: string;
+  action: string;
+  reason: string;
+  /** "person", or "model:" and the model's name. */
+  decided_by: string;
+  decided_at: string;
+}
+
+/** Everything known about one subject on one vehicle. */
+export interface KnownSubject {
+  subject: string;
+  standing: "settled" | "open" | "asking" | "unsure";
+  shown: (KnownFact & { condition: string | null })[];
+  /** Kept, and not shown first. `decision` is what to undo, when it was one. */
+  earlier: (KnownFact & { why: string; decision: string | null })[];
+  hidden: (KnownFact & { why: string; decision: string | null })[];
+  decision: FactDecision | null;
+}
+
+/** Facts that contradict each other, for the person to settle. */
+export interface KnowledgeQuestion {
+  vin: string;
+  car: string | null;
+  /** The fact the AI model would pick. */
+  suggests: string | null;
+  reason: string | null;
+  asked_by: string | null;
+  subject: KnownSubject;
+}
+
+export interface KnowledgeQuestions {
+  questions: KnowledgeQuestion[];
+  /** Subjects with several facts that nobody has fitted together yet. */
+  open: number;
+}
+
+export interface Reconciling {
+  settled: number;
+  asking: number;
+  open: number;
+  problem: string | null;
+}
+
+export interface SyncReport {
+  facts_received: number;
+  decisions_received: number;
+  vehicles_received: number;
+  sessions_received: number;
+  sessions_sent: number;
+  knowledge_sent: boolean;
+  recordings_waiting: number;
+  problems: { file: string; why: string }[];
+  stopped: boolean;
+}
+
+/** Keeping this device in step with the person's others. */
+export interface SyncStatus {
+  /** Whether there are details to sign in to Google with. */
+  available: boolean;
+  client_source: "settings" | "environment" | "build" | null;
+  client_id: string | null;
+  connected: boolean;
+  account: string | null;
+  needs_sign_in: boolean;
+  device_name: string;
+  devices: { name: string; this_one: boolean }[];
+  sign_in: { code: string; url: string; seconds_left: number } | null;
+  sign_in_problem: string | null;
+  running: boolean;
+  reconciling: boolean;
+  last_good: string | null;
+  last: { at: string; ended: { done: SyncReport } | { failed: { why: string } } } | null;
+  reconciled: Reconciling | null;
+  recordings_on_mobile_data: boolean;
+  only_when_asked: boolean;
+  reconcile: boolean;
+  metered: boolean;
+  folder: string;
+  manage_url: string;
+}
+
 export interface VehicleKnowledge {
   vin?: string;
   count?: number;

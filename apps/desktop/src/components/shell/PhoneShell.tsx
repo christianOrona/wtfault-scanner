@@ -133,9 +133,12 @@ const NAV: { dest: PhoneDest; label: string }[] = [
 export function BottomNav({
   active,
   onSelect,
+  asking = 0,
 }: {
   active: PhoneDest;
   onSelect: (dest: PhoneDest) => void;
+  /** Questions about facts that only the person can settle. */
+  asking?: number;
 }) {
   return (
     <nav className="bottomnav" aria-label="Screens">
@@ -148,6 +151,9 @@ export function BottomNav({
         >
           <NavIcon dest={n.dest} />
           <span className="bottomnav-label">{n.label}</span>
+          {n.dest === "more" && asking > 0 && (
+            <span className="bottomnav-badge" aria-label={`${asking} to decide`}>{asking}</span>
+          )}
         </button>
       ))}
     </nav>
@@ -245,9 +251,11 @@ export function PhoneStrip({
 export function MoreScreen({
   connected,
   onPick,
+  asking = 0,
 }: {
   connected: boolean;
   onPick: (tab: Tab) => void;
+  asking?: number;
 }) {
   return (
     <div className="pane more-screen">
@@ -262,7 +270,10 @@ export function MoreScreen({
               onClick={() => onPick(t)}
             >
               <span className={"menu-symbol icon-"+t}><Glyph name={({garage:"garage",features:"features",adapter:"bt",recorder:"record",sessions:"clock",settings:"gear"} as Record<string,string>)[t]}/></span>
-              <span className="menu-label">{PHONE_TITLE[t]}</span>
+              <span className="menu-label">
+                {PHONE_TITLE[t]}
+                {t === "garage" && asking > 0 && <span className="tag pending more-asking">{asking} to decide</span>}
+              </span>
               <span className="menu-detail">
                 {offline ? "Connect to a vehicle first." : hintOf(t)}
               </span>

@@ -663,10 +663,15 @@ pub fn reveal_logs() -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
-/// The only places this app will open a browser at: its own project pages and
-/// its author's profile. A link in the About box, nothing else.
-const OPENABLE: [&str; 2] =
-    ["https://github.com/christianOrona/wtfault-scanner", "https://www.linkedin.com/in/"];
+/// The only places this app will open a browser at: its own project pages, its
+/// author's profile, and the two Google pages a sync needs: where a code is
+/// typed in, and where access is taken away.
+const OPENABLE: [&str; 4] = [
+    "https://github.com/christianOrona/wtfault-scanner",
+    "https://www.linkedin.com/in/",
+    "https://www.google.com/device",
+    "https://myaccount.google.com/connections",
+];
 
 /// Whether `url` is one of the app's own links, written plainly.
 ///
@@ -723,11 +728,15 @@ mod tests {
             "https://github.com/christianOrona/wtfault-scanner/issues",
             "https://github.com/christianOrona/wtfault-scanner/releases",
             "https://www.linkedin.com/in/christian-orona-30957335/",
+            "https://www.google.com/device",
+            "https://myaccount.google.com/connections",
         ] {
             assert!(is_openable(ok), "{ok}");
         }
         for no in [
             "https://example.com/",
+            "https://www.google.com/search",
+            "https://www.google.com/devices-evil",
             "http://github.com/christianOrona/wtfault-scanner",
             "https://github.com/christianOrona/wtfault-scanner-evil",
             "https://github.com/christianOrona-evil/wtfault-scanner",

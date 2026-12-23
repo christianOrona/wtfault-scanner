@@ -95,6 +95,15 @@ pub fn for_prompt(findings: &[Finding]) -> String {
          ruled out — it has been tried here and did not work.\n",
     );
 
+    // More than one line about the same thing: they are kept side by side
+    // because they do not agree, or because nobody has said how they fit
+    // together. Read separately, each looks like settled fact.
+    let mut about: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for f in &ordered {
+        *about.entry(f.subject.as_str()).or_default() += 1;
+    }
+    let mut any_shared = false;
+
     // A finding this application did not measure says so on its own line. The
     // heading above is true of the rest, and a sentence somebody typed must
     // not inherit it.
@@ -105,6 +114,12 @@ pub fn for_prompt(findings: &[Finding]) -> String {
             FindingOutcome::Established => "ESTABLISHED",
             FindingOutcome::Observed => "OBSERVED",
         };
+        let shared = about[f.subject.as_str()] > 1;
+        any_shared |= shared;
+        let mark = match shared {
+            true => format!("{mark}, ONE OF SEVERAL ABOUT {}", f.subject),
+            false => mark.to_string(),
+        };
         if is_measurement_authority(&f.authority) {
             s.push_str(&format!("- [{mark}] {} ({})\n", f.claim, f.evidence));
         } else {
@@ -114,6 +129,13 @@ pub fn for_prompt(findings: &[Finding]) -> String {
                 f.authority, f.claim, f.evidence
             ));
         }
+    }
+    if any_shared {
+        s.push_str(
+            "Lines marked ONE OF SEVERAL are about the same thing. Unless each says when it \
+             holds, they may disagree and it is not settled which is right: say so, and do not \
+             rely on one of them alone.\n",
+        );
     }
     if any_not_measured {
         s.push_str(
@@ -149,6 +171,19 @@ mod tests {
 
     /// A finding somebody typed in is not presented to a model as a
     /// measurement, whatever outcome it claims.
+    /// Two facts that do not agree must not each read as settled.
+    #[test]
+    fn facts_about_the_same_thing_say_that_there_is_another() {
+        let s = for_prompt(&[
+            finding("bus.secondary.modules", FindingOutcome::Observed, "40 modules answer"),
+            finding("bus.secondary.modules", FindingOutcome::Observed, "12 modules answer"),
+            finding("bus.primary.protocol", FindingOutcome::Observed, "CAN"),
+        ]);
+        assert_eq!(s.matches("ONE OF SEVERAL ABOUT bus.secondary.modules").count(), 2, "{s}");
+        assert!(s.contains("- [OBSERVED] CAN"), "{s}");
+        assert!(s.contains("not settled which is right"), "{s}");
+    }
+
     #[test]
     fn a_finding_nobody_measured_says_so_in_the_prompt() {
         let mut typed = finding("a", FindingOutcome::Established, "the gate is open");

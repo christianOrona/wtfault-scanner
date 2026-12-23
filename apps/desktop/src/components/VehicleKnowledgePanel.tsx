@@ -21,6 +21,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Contribution, VehicleFinding } from "../api/types";
+import { CarKnowledge } from "./CarKnowledge";
+import { Sheet } from "./phone";
 import { sendsUnencrypted } from "./ProblemReport";
 
 /** Order: what was ruled out, then what holds, then what was merely seen. */
@@ -41,6 +43,7 @@ export function VehicleKnowledgePanel({
 } = {}) {
   const [findings, setFindings] = useState<VehicleFinding[] | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [history, setHistory] = useState(false);
   const [sharing, setSharing] = useState<Contribution | null>(null);
   const [shareSaid, setShareSaid] = useState<string | null>(null);
   const [shareSending, setShareSending] = useState(false);
@@ -116,8 +119,8 @@ export function VehicleKnowledgePanel({
       </p>
 
       <div className="knowledge-list">
-        {shown.map((f) => (
-          <div className="knowledge-item" key={f.subject}>
+        {shown.map((f, i) => (
+          <div className="knowledge-item" key={`${f.subject}-${i}`}>
             <span className={`knowledge-mark ${f.outcome}`}>{LABEL[f.outcome] ?? f.outcome}</span>
             <div style={{ minWidth: 0 }}>
               <div className="knowledge-claim">{f.claim}</div>
@@ -135,10 +138,15 @@ export function VehicleKnowledgePanel({
             {expanded ? "show less" : `show all ${sorted.length}`}
           </button>
         )}
+        <button onClick={() => setHistory(true)}>History and changes</button>
         <button onClick={() => (sharing ? setSharing(null) : void openShare())}>
           {sharing ? "close" : "Share what this vehicle taught"}
         </button>
       </div>
+
+      <Sheet open={history} onClose={() => setHistory(false)} title="What is known about this car" tall>
+        <CarKnowledge onChanged={() => void load()} />
+      </Sheet>
 
       {sharing && (
         <div style={{ marginTop: 10 }}>

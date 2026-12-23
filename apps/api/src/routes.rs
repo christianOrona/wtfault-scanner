@@ -39,6 +39,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/profiles/preview", post(preview_profile))
         .route("/api/v1/profiles/import", post(import_profile))
         .route("/api/v1/profiles/reload", post(reload_profiles))
+        // ---- what is known about each car, and keeping devices in step ----
+        .route("/api/v1/knowledge", get(crate::knowledge_routes::ledger))
+        .route("/api/v1/knowledge/questions", get(crate::knowledge_routes::questions))
+        .route("/api/v1/knowledge/decide", post(crate::knowledge_routes::decide))
+        .route("/api/v1/knowledge/undo", post(crate::knowledge_routes::undo))
+        .route("/api/v1/knowledge/reconcile", post(crate::knowledge_routes::reconcile_now))
+        .route("/api/v1/sync", get(crate::sync::status))
+        .route("/api/v1/sync/settings", post(crate::sync::set_settings))
+        .route(
+            "/api/v1/sync/connect",
+            post(crate::sync::connect).delete(crate::sync::cancel_connect),
+        )
+        .route("/api/v1/sync/disconnect", post(crate::sync::disconnect))
+        .route("/api/v1/sync/run", post(crate::sync::run_now))
         .route("/api/v1/features", get(features))
         .route("/api/v1/features/{id}", get(read_feature))
         .route("/api/v1/config/capture", post(capture_configuration))
@@ -1817,10 +1831,14 @@ struct OpenBody {
 
 /// Open one of the app's own links in the default browser.
 ///
-/// Only the project's pages and the author's profile are accepted; see
+/// Only the project's pages, the author's profile and the two Google pages a
+/// sync needs are accepted; see
 /// [`crate::support::is_openable`]. Anything else is a `400`.
-async fn support_open(Json(body): Json<OpenBody>) -> ApiResult<Json<Value>> {
-    match crate::support::open_link(&body.url) {
+async fn support_open(
+    State(state): State<AppState>,
+    Json(body): Json<OpenBody>,
+) -> ApiResult<Json<Value>> {
+    match state.sync.open_link(&body.url) {
         Ok(()) => Ok(Json(serde_json::json!({ "opened": body.url }))),
         Err(e) => Err(ApiError::bad_request(e)),
     }

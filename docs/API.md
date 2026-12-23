@@ -1184,10 +1184,87 @@ A finding:
 `outcome` is `established`, `ruled_out` or `observed`. **Ruled out is the
 expensive one** — "this does not work on this vehicle" costs a session on a real
 truck to learn and is the finding most easily lost, so show it prominently.
-`subject` is the key: one finding per subject per VIN, and recording the same
-subject again replaces it. A setting written and read back is `observed`, never
+`subject` says what a finding is about. Recording another one on the same subject
+keeps both; this lists what is **shown**, which is usually one per subject and
+more when they all hold or nobody has settled which does. `GET /knowledge` has
+all of it. A setting written and read back is `observed`, never
 `established`; only somebody seeing the vehicle behave differently establishes
 it.
+
+#### `GET /knowledge?vin=`
+
+Everything kept about one car, by subject. Without `vin`, the connected car.
+
+```json
+{ "vin": "1FT7W2BT6KEC00001", "subjects": [ {
+  "subject": "bus.secondary.modules",
+  "standing": "settled",
+  "shown":   [ { "id": "9f…", "claim": "28 modules answer…", "measured": true, "condition": null, "sightings": [ { "device": "Garage laptop", "first_seen_at": "…", "last_seen_at": "…" } ] } ],
+  "earlier": [ { "id": "3c…", "claim": "9 modules answer…", "why": "A later look that reached less.", "decision": null } ],
+  "hidden":  [],
+  "decision": null
+} ] }
+```
+
+Each fact also has the fields of a finding. `standing` is `settled`, `open`
+(several facts, not yet fitted together), `asking` (they contradict each other
+and wait for a person) or `unsure`. `earlier[].decision` is what to undo to bring
+that fact back; `null` where a rule set it aside.
+
+#### `GET /knowledge/questions`
+
+What only a person can settle, over every car: `{ "questions": [ { "vin", "car",
+"subject": { … }, "suggests": "<fact id>", "reason", "asked_by" } ], "open": 2 }`.
+`open` counts subjects that are side by side and have not been looked at.
+
+#### `POST /knowledge/decide`
+
+`{ "vin", "subject", "choice": "keep" | "both" | "leave" | "hide", "fact": "<id>",
+"conditions": { "<id>": "engine off" } }`. `keep` and `hide` need `fact`;
+`conditions` is for `both`. Answers with the decision's id and the subject as it
+now stands. It changes what is shown and nothing else: no fact is deleted, and
+whether a module may be written to does not depend on it.
+
+#### `POST /knowledge/undo`
+
+`{ "decision": "<id>" }`. Takes one back, a person's or the model's.
+
+#### `POST /knowledge/reconcile`
+
+Has the selected model look at what is open, without the VIN. `{ "settled": 1,
+"asking": 1, "open": 0, "problem": null }`; `problem` says why nothing more was
+done, such as no model being set up.
+
+### Keeping devices in step
+
+See `docs/SYNC.md` for what is sent and how it merges.
+
+#### `GET /sync`
+
+How it stands: `available` (there is a Google client to sign in with),
+`connected`, `account`, `needs_sign_in`, `sign_in` (`{ code, url, seconds_left }`
+while waiting for the person), `running`, `reconciling`, `last_good`, and `last`,
+which is `{ "at", "ended": { "done": { … } } }` or `{ "failed": { "why" } }`. The
+sign-in itself is never in it.
+
+#### `POST /sync/connect`, `DELETE /sync/connect`
+
+Get a code to enter at Google, or stop waiting. `409 precondition_failed`
+without a client.
+
+#### `POST /sync/run`
+
+Sync now. Answers at once; poll `GET /sync`.
+
+#### `POST /sync/disconnect`
+
+Forget the sign-in on this device. Nothing is deleted anywhere, and other
+devices stay connected.
+
+#### `POST /sync/settings`
+
+Any of `device_name`, `only_when_asked`, `recordings_on_mobile_data`,
+`reconcile`, and `client_id` with `client_secret`. What is left out stays.
 
 #### `POST /vehicles/knowledge`
 
@@ -2272,7 +2349,8 @@ setting lives at `72E` and is requested at `726`.
 ```
 
 The result is remembered against the vehicle, so a gate measured open stays open
-across restarts. Only this application's own measurement counts: a finding about
+across restarts. Only this application's own measurement, taken on this device,
+counts: one that arrived by sync or import is shown and opens nothing, and a finding about
 a write gate recorded through `POST /vehicles/knowledge` opens nothing. A module
 that has not answered a scan in this session is `precondition_failed`.
 

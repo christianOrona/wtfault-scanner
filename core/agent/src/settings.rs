@@ -410,6 +410,61 @@ pub struct ProviderSettings {
     /// Said the wrong way round so that a file from before it means "allowed".
     #[serde(default)]
     pub lookups_off: bool,
+    /// Keeping this device and the person's others in step.
+    #[serde(default)]
+    pub sync: SyncSettings,
+}
+
+/// What a sync between devices needs to remember on this one.
+///
+/// Kept outside the session database, which is itself what is synced: a device
+/// id that travelled with it would make two devices with one identity, and a
+/// sign-in has no business in a file that is handed around.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SyncSettings {
+    /// Which device this is. Made once, and never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    /// What the person calls it, when they have changed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
+    /// Whose Drive it is connected to, for the screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// What gives access to it. Kept where API keys are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<Secret>,
+    /// The person's own Google client, in place of the build's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Its secret. Kept where API keys are kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<Secret>,
+    /// Recordings may go over a metered connection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recordings_on_mobile_data: bool,
+    /// Only sync when asked. Said this way round so that nothing means "by
+    /// itself", which is what somebody who connected it expects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_when_asked: bool,
+    /// The model is not asked how facts that disagree fit together.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconcile_off: bool,
+}
+
+impl SyncSettings {
+    /// Its secrets, and what each is called in the credential store.
+    ///
+    /// The device id is part of the name: the store belongs to the whole user
+    /// account, and the demo profile, or a second copy of the app, must not
+    /// find itself signed in with this one's. No provider can have these ids.
+    fn secrets(&mut self) -> Vec<(String, &mut Option<Secret>)> {
+        let Some(device) = self.device_id.clone() else { return Vec::new() };
+        vec![
+            (format!("sync:google:{device}"), &mut self.refresh_token),
+            (format!("sync:client:{device}"), &mut self.client_secret),
+        ]
+    }
 }
 
 /// Most members a council may have besides its lead.
@@ -501,7 +556,10 @@ pub struct SettingsStore {
 /// in the app's private storage where other apps cannot read it, and the
 /// interface says so.
 fn platform_credentials() -> Box<dyn CredentialStore> {
-    if cfg!(target_os = "android") {
+    // For tests and for running two copies side by side: a run that must not
+    // leave anything in the credential store of whoever's machine it is.
+    let in_file = std::env::var_os("AIM_KEYS_IN_FILE").is_some();
+    if cfg!(target_os = "android") || in_file {
         Box::new(crate::credentials::NoCredentialStore)
     } else {
         Box::new(OsCredentialStore)
@@ -595,6 +653,11 @@ impl SettingsStore {
                 p.api_key = Some(key);
             }
         }
+        for (id, secret) in settings.sync.secrets() {
+            if let Some(kept) = self.credentials.get(&id) {
+                *secret = Some(kept);
+            }
+        }
         Ok(settings)
     }
 
@@ -619,6 +682,16 @@ impl SettingsStore {
                 // A provider whose key was cleared must lose it from the store
                 // too, or the next load would resurrect it from there.
                 _ => self.credentials.delete(&p.id),
+            }
+        }
+        for (id, secret) in settings.sync.secrets() {
+            match &secret {
+                Some(value) if !value.is_empty() => {
+                    if self.credentials.set(&id, value) {
+                        *secret = None;
+                    }
+                }
+                _ => self.credentials.delete(&id),
             }
         }
         self.write(&settings)
@@ -872,6 +945,30 @@ mod tests {
 
     /// The whole point. A key goes to the credential store and the file that
     /// used to hold it no longer contains it anywhere.
+    /// The sign-in goes where API keys go, under this device's own name, and
+    /// is gone from there once it is forgotten.
+    #[test]
+    fn a_sync_sign_in_is_kept_like_a_key_and_forgotten_like_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("providers.json");
+        let (store, creds) = store_with(&dir);
+        let mut settings = ProviderSettings::default();
+        settings.sync.device_id = Some("dev_1".into());
+        settings.sync.refresh_token = Some(Secret::new("refresh-me"));
+        settings.sync.account = Some("someone@example.com".into());
+        store.save(&settings).unwrap();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("refresh-me"), "{on_disk}");
+        assert!(creds.get("sync:google:dev_1").is_some());
+        let back = store.load().unwrap();
+        assert_eq!(back.sync.refresh_token.as_ref().unwrap().expose(), "refresh-me");
+
+        settings.sync.refresh_token = None;
+        store.save(&settings).unwrap();
+        assert!(creds.get("sync:google:dev_1").is_none());
+        assert!(store.load().unwrap().sync.refresh_token.is_none());
+    }
+
     #[test]
     fn a_saved_key_goes_to_the_store_and_not_into_the_file() {
         let dir = tempfile::tempdir().unwrap();

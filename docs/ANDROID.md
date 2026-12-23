@@ -57,8 +57,9 @@ not supported yet.
 | Export buttons | Write to Downloads and say where | Open the share sheet; the file goes where you send it |
 | Screen | Sleeps as Windows is set to | Stays on while an adapter is connected |
 
-Sessions do not move between the two by themselves. They are separate
-databases on separate devices.
+Sessions move between the two by themselves once both are connected to the same
+Google Drive: see [SYNC.md](SYNC.md). Until then they are separate databases on
+separate devices.
 
 ## Getting a session off the phone
 
@@ -205,6 +206,8 @@ losing it means everyone has to uninstall and reinstall.
 | `…/java/com/wtfault/scanner/SharePlugin.kt` | Opens the share sheet for one file in the app's export folder |
 | `…/res/xml/file_paths.xml` | The one folder another app may be granted a read of: `cache/exports` |
 | `apps/desktop/src-tauri/src/android_share.rs` | The core's file handoff over that plugin |
+| `…/java/com/wtfault/scanner/DevicePlugin.kt` | The phone's name, whether its connection is metered, and opening a page in the browser |
+| `apps/desktop/src-tauri/src/android_device.rs` | The core's side of that plugin, used by sync |
 | `apps/api/src/handoff.rs` | The seam: how a shell with no Downloads folder hands a file over |
 | `core/transport/src/platform.rs` | The seam: how a shell offers links the OS does not expose as ports |
 | `…/res/xml/network_security_config.xml` | Plain HTTP to `127.0.0.1` only, which the interface needs to reach the core |

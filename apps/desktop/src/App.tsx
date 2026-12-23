@@ -14,6 +14,7 @@ import { AdapterPane } from "./components/AdapterPane";
 import { RecorderPane } from "./components/RecorderPane";
 import { SessionsPane } from "./components/SessionsPane";
 import { GaragePane } from "./components/GaragePane";
+import { useAsking } from "./hooks/useAsking";
 import { InspectPane } from "./components/InspectPane";
 import { AskPane } from "./components/AskPane";
 import { SettingsPane } from "./components/SettingsPane";
@@ -88,6 +89,7 @@ export default function App() {
      its own, not a tab), and which sheet is open. One sheet state, so two can
      never be open at once. */
   const phone = useIsPhone();
+  const asking = useAsking(true);
   const [moreList, setMoreList] = useState(false);
   const [sheet, setSheet] = useState<null | "module" | "connection" | "issues">(null);
   /** The phone's one-line "working" strip, expanded to its full note. */
@@ -464,7 +466,7 @@ export default function App() {
       )}
       {!phone && (
       <>
-      <DesktopRail active={tab} connected={connected} pick={goTab} version={health?.build_version} count={faultCount}/>
+      <DesktopRail active={tab} connected={connected} pick={goTab} version={health?.build_version} count={faultCount} asking={asking}/>
       <div className="topbar desktop-bar">
         <button className="desk-vehicle" disabled={!connected} onClick={()=>setModuleOpen(true)} title={vin??"Vehicle and modules"}>
           <span className="desk-icon"><Glyph name="car"/></span>
@@ -638,7 +640,7 @@ export default function App() {
                   {suppressBootError && <Spinner label="Starting the diagnostic core" />}
                 </div>
               )
-              : moreList ? <MoreScreen connected={false} onPick={goTab} />
+              : moreList ? <MoreScreen connected={false} onPick={goTab} asking={asking} />
               : tab === "sessions" ? <SessionsPane health={health} />
               : tab === "garage" ? <GaragePane />
               : tab === "settings" ? <SettingsPane onChanged={refreshAgent} health={health} />
@@ -738,7 +740,7 @@ export default function App() {
                   ]}
                 />
               )}
-              {phone && moreList && <MoreScreen connected onPick={goTab} />}
+              {phone && moreList && <MoreScreen connected onPick={goTab} asking={asking} />}
 
               {/* The two agent panes stay mounted and are hidden when
                   inactive, unlike every other tab.
@@ -845,7 +847,7 @@ export default function App() {
         </div>
       </div>
 
-      {phone && <BottomNav active={dest} onSelect={onNav} />}
+      {phone && <BottomNav active={dest} onSelect={onNav} asking={asking} />}
 
       {/* The phone's sheets. Desktop shows the same things in the sidebar, the
           header and the block above the panes. */}

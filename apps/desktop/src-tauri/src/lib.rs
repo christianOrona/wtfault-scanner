@@ -49,6 +49,8 @@ const PREFERRED_PORT: u16 = if cfg!(all(target_os = "android", debug_assertions)
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "android")]
+mod android_device;
+#[cfg(target_os = "android")]
 mod android_share;
 
 /// The one directory this application keeps anything in.
@@ -186,7 +188,10 @@ pub fn run() {
     // Registered before `setup`, so its links are installed by the time the
     // core first lists ports.
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(android::init()).plugin(android_share::init());
+    let builder = builder
+        .plugin(android::init())
+        .plugin(android_share::init())
+        .plugin(android_device::init());
 
     builder
         .setup(|app| {
@@ -295,6 +300,10 @@ fn start_core(app: &mut tauri::App) -> tauri::Result<()> {
     };
 
     let state = AppState::new(store, decoders, config);
+    #[cfg(target_os = "android")]
+    if let Some(phone) = android_device::info(app.handle()) {
+        state.sync.set_device(phone, &state.store, &state.settings);
+    }
 
     tracing::info!(
         %addr,
@@ -314,6 +323,8 @@ fn start_core(app: &mut tauri::App) -> tauri::Result<()> {
     };
 
     let router = aim_api::routes::router(state.clone()).fallback(serve_ui);
+    // Does nothing until somebody connects an account.
+    tauri::async_runtime::spawn(aim_api::sync::keep_in_step(state.clone()));
     tauri::async_runtime::spawn(async move {
         let listener = tokio::net::TcpListener::from_std(listener)
             .expect("cannot adopt the loopback listener into the async runtime");

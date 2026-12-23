@@ -223,8 +223,11 @@ adapter (see [Get started](#get-started)).
 
 - **Reports.** Copy the report as text or save it, source labels included, and
   export codes and live data as CSV.
-- **Laptop and phone.** Export the database on one device and import it on
-  another. Sessions are filed under the vehicle by its VIN.
+- **Laptop and phone.** Connect both to a folder in your own Google Drive and
+  they keep each other up to date, or export the database on one and import it
+  on the other. Facts that disagree are both kept, sorted out by your AI model,
+  and put to you when they contradict each other. See
+  [docs/SYNC.md](docs/SYNC.md); not yet run against Google itself.
 - **Android, as a preview.** The same app on a phone. See
   [Get started](#get-started) for what is untested.
 
@@ -327,7 +330,8 @@ Try that with a paid scan tool.
 
 That is the AI. The app still checks GitHub for updates, and looks up a car the
 first time you connect it, with the VIN's last six digits left off. Settings has
-a switch for the look-ups. The
+a switch for the look-ups. If you connect a Google Drive to
+[share between your devices](docs/SYNC.md), it goes to your own. The
 [privacy policy](docs/CODE_SIGNING.md#privacy-policy) lists every case.
 
 ---
@@ -416,6 +420,7 @@ knew.
 | [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md) | how releases are built and signed, and the privacy policy |
 | [`docs/CALIBRATION.md`](docs/CALIBRATION.md) | which software a module runs, and matching a calibration file to it, read-only |
 | [`docs/REPORTS.md`](docs/REPORTS.md) | problem reports: what Send does, and running the endpoint |
+| [`docs/SYNC.md`](docs/SYNC.md) | keeping devices in step: what is sent, how facts merge, and the Google setup |
 | [`docs/ANDROID.md`](docs/ANDROID.md) | the Android app: installing, building, signing, and how it differs |
 | [`docs/AT-THE-CAR.md`](docs/AT-THE-CAR.md) | what to check next time a vehicle is connected |
 | [`docs/RELEASING.md`](docs/RELEASING.md) | cutting a release: what to bump, in what order, and the traps |

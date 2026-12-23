@@ -89,12 +89,15 @@ export function DesktopRail({
   version,
   pick,
   count,
+  asking = 0,
 }: {
   active: Tab;
   connected: boolean;
   version?: string;
   pick: (tab: Tab) => void;
   count: number | null;
+  /** Questions about facts that only the person can settle. */
+  asking?: number;
 }) {
   function link(key: Tab) {
     const [label, glyph, tint, hint] = pages[key];
@@ -113,6 +116,9 @@ export function DesktopRail({
         <span>{label}</span>
         {key === "codes" && !!count && (
           <b title="Distinct codes at last read">{count}</b>
+        )}
+        {key === "garage" && asking > 0 && (
+          <b title="Facts that contradict each other, for you to settle">{asking}</b>
         )}
       </button>
     );
