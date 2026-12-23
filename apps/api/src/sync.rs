@@ -143,9 +143,20 @@ impl SyncState {
         self.device.read().ok().and_then(|slot| slot.as_deref().map(ask))
     }
 
-    fn own_name(&self) -> String {
+    /// What to call this device when the person has not said.
+    ///
+    /// The shell knows best. Until it has spoken, which on a phone is a moment
+    /// after the core starts, the name from last time stands: a name that
+    /// changed and changed back on every start would be sent to every other
+    /// device each time.
+    fn own_name(&self, store: &SessionStore, id: &str) -> String {
+        let last_time = || {
+            let known = store.devices().unwrap_or_default();
+            known.into_iter().find(|(known, _)| known == id).map(|(_, name)| name)
+        };
         self.info(|d| d.name())
             .flatten()
+            .or_else(last_time)
             .or_else(|| std::env::var("COMPUTERNAME").ok())
             .or_else(|| std::env::var("HOSTNAME").ok())
             .map(|n| n.trim().to_string())
@@ -167,7 +178,7 @@ impl SyncState {
                 id
             }
         };
-        let name = saved.sync.device_name.clone().unwrap_or_else(|| self.own_name());
+        let name = saved.sync.device_name.clone().unwrap_or_else(|| self.own_name(store, &id));
         store.set_device(&id, &name)
     }
 
@@ -245,7 +256,10 @@ fn view(state: &AppState) -> ApiResult<Value> {
         "connected": connected,
         "account": sync.account,
         "needs_sign_in": connected && now.signed_out,
-        "device_name": sync.device_name.clone().unwrap_or_else(|| state.sync.own_name()),
+        "device_name": sync
+            .device_name
+            .clone()
+            .unwrap_or_else(|| state.sync.own_name(&state.store, &state.store.device_id())),
         "devices": state.store.devices()?.into_iter().map(|(id, name)| json!({
             "name": name, "this_one": id == state.store.device_id(),
         })).collect::<Vec<_>>(),
@@ -578,5 +592,43 @@ pub async fn keep_in_step(state: AppState) {
                 tokio::time::sleep(Duration::from_secs(3)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Phone;
+    impl DeviceInfo for Phone {
+        fn name(&self) -> Option<String> {
+            Some("Pixel 9".into())
+        }
+        fn metered(&self) -> bool {
+            true
+        }
+    }
+
+    /// The shell says what a phone is called a moment after the core starts.
+    /// If the core guessed until then, the name would change twice on every
+    /// start and be sent to every other device each time.
+    #[test]
+    fn starting_again_does_not_rename_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::with_credentials(
+            dir.path().join("providers.json"),
+            Box::new(aim_agent::credentials::NoCredentialStore),
+        );
+        let store = SessionStore::open_in_memory().unwrap();
+        let first = SyncState::new(&store, &settings);
+        first.set_device(Arc::new(Phone), &store, &settings);
+        assert_eq!(store.devices().unwrap()[0].1, "Pixel 9");
+        assert!(first.metered());
+        let before = store.knowledge_fingerprint().unwrap();
+
+        let again = SyncState::new(&store, &settings);
+        assert_eq!(store.devices().unwrap()[0].1, "Pixel 9", "before the shell has spoken");
+        again.set_device(Arc::new(Phone), &store, &settings);
+        assert_eq!(store.knowledge_fingerprint().unwrap(), before, "nothing to send");
     }
 }
