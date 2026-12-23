@@ -17,6 +17,10 @@ async fn endpoint(dir: &std::path::Path) -> SocketAddr {
         window: Duration::from_secs(3600),
         per_day: 100,
         per_day_bytes: u64::MAX,
+        total_bytes: u64::MAX,
+        max_uploads: 4,
+        upload_time: Duration::from_secs(30),
+        https_only: false,
         trust_forwarded_for: false,
         client_ip_header: None,
     };

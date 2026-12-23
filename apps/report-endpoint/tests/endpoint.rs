@@ -16,6 +16,10 @@ fn config(dir: &Path, per_address: u32, per_day: u32, trust: bool) -> Config {
         window: Duration::from_secs(3600),
         per_day,
         per_day_bytes: u64::MAX,
+        total_bytes: u64::MAX,
+        max_uploads: 4,
+        upload_time: Duration::from_secs(30),
+        https_only: false,
         trust_forwarded_for: trust,
         client_ip_header: None,
     }
@@ -280,5 +284,72 @@ async fn the_day_has_a_ceiling_in_bytes_too() {
     assert!(receipt.reason.unwrap().contains("today"));
     // Something small still fits in what is left of the day.
     assert_eq!(post(&app, report("ninety bytes or so"), None).await.0, StatusCode::CREATED);
+    assert_eq!(stored(dir.path()).len(), 2);
+}
+
+/// A day's ceiling every day still fills a disk. What is already there when
+/// the endpoint starts counts, and clearing it out makes room.
+#[tokio::test]
+async fn everything_kept_has_a_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("2026-01-01");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("1.txt"), "x".repeat(1000)).unwrap();
+    let mut config = config(dir.path(), 50, 100, false);
+    config.total_bytes = 1010;
+
+    let full = app(config.clone(), "203.0.113.7:5000");
+    let (status, receipt) = post(&full, report("more than ten bytes"), None).await;
+    assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+    assert!(receipt.reason.unwrap().contains("no room"));
+    assert_eq!(stored(dir.path()).len(), 1);
+
+    std::fs::remove_file(old.join("1.txt")).unwrap();
+    let cleared = app(config, "203.0.113.7:5000");
+    assert_eq!(post(&cleared, report("more than ten bytes"), None).await.0, StatusCode::CREATED);
+}
+
+/// A body that never ends holds the only place, and only until its time is up.
+#[tokio::test]
+async fn uploads_wait_for_nobody_and_not_for_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path(), 50, 100, false);
+    config.max_uploads = 1;
+    config.upload_time = Duration::from_millis(300);
+    let app = app(config, "203.0.113.7:5000");
+
+    let stalled = Request::post("/v1/transcripts")
+        .header("content-type", "application/json")
+        .body(Body::from_stream(futures_util::stream::pending::<std::io::Result<Vec<u8>>>()))
+        .unwrap();
+    let stalled = tokio::spawn(app.clone().oneshot(stalled));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(post(&app, report("1"), None).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    let health = Request::get("/v1/health").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(health).await.unwrap().status(), StatusCode::OK);
+
+    assert_eq!(stalled.await.unwrap().unwrap().status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(post(&app, report("2"), None).await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn plain_http_is_refused_when_asked_to() {
+    async fn from(app: &axum::Router, proto: &str) -> StatusCode {
+        let request = Request::post("/v1/reports")
+            .header("content-type", "application/json")
+            .header("x-forwarded-proto", proto)
+            .body(Body::from(report("t")))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(dir.path(), 50, 100, false);
+    let either = app(config.clone(), "172.18.0.5:5000");
+    assert_eq!(from(&either, "http").await, StatusCode::CREATED);
+    config.https_only = true;
+    let strict = app(config, "172.18.0.5:5000");
+    assert_eq!(from(&strict, "http").await, StatusCode::FORBIDDEN);
+    assert_eq!(from(&strict, "https").await, StatusCode::CREATED);
     assert_eq!(stored(dir.path()).len(), 2);
 }
