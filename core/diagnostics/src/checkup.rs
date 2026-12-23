@@ -377,6 +377,16 @@ pub fn summarise(reads: &Reads<'_>, previous: Option<&Summary>, steps: &NextStep
     let engine_light = (!lights.is_empty()).then(|| lights.contains(&true));
 
     let complete = scan.is_some_and(|d| d["stopped"].as_bool() != Some(true));
+    // Known from an earlier visit, and silent on this one.
+    let quiet: BTreeMap<String, String> = scan
+        .and_then(|d| d["quiet"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|q| {
+            let key = text(&q["module_key"])?;
+            Some((key.clone(), text(&q["name"]).unwrap_or(key)))
+        })
+        .collect();
     let mut gone = Vec::new();
     if let Some(prev) = previous {
         let known = |i: &Issue| {
@@ -394,7 +404,7 @@ pub fn summarise(reads: &Reads<'_>, previous: Option<&Summary>, steps: &NextStep
                 if !still && reported.contains(&old.module) {
                     gone.push(old.code.clone());
                 }
-            } else if !complete {
+            } else if !complete || quiet.contains_key(&old.module) {
                 let when = old.read_earlier.clone().unwrap_or_else(|| prev.taken_at.clone());
                 b.issues.push(Issue { new: false, read_earlier: Some(when), ..old.clone() });
             }
@@ -413,7 +423,11 @@ pub fn summarise(reads: &Reads<'_>, previous: Option<&Summary>, steps: &NextStep
 
     let computers = reported.len();
     let silent = answered.len() - computers;
-    let headline = headline(&b.issues, computers, silent, complete, engine_light, previous);
+    let mut headline = headline(&b.issues, computers, silent, complete, engine_light, previous);
+    if !quiet.is_empty() {
+        let names: Vec<&str> = quiet.values().map(String::as_str).collect();
+        headline.detail.push_str(&format!(" No answer this time from: {}.", names.join(", ")));
+    }
     Summary {
         taken_at: aim_types::now().to_rfc3339(),
         complete,
@@ -463,7 +477,8 @@ fn headline(
         format!("{} checked.", plural(computers, "computer", "computers"))
     };
     if silent > 0 {
-        detail.push_str(&format!(" {} did not share its faults.", plural(silent, "more", "more")));
+        let whose = if silent == 1 { "its" } else { "their" };
+        detail.push_str(&format!(" {silent} more did not share {whose} faults."));
     }
     if !complete {
         detail.push_str(match previous {
