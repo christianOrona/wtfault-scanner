@@ -353,6 +353,17 @@ pub struct ProviderSettings {
     /// machine rather than local versus hosted.
     #[serde(default)]
     pub share_identifiers: crate::privacy::ShareIdentifiers,
+    /// Where Send posts a problem report, when the person has given an
+    /// address. Kept here rather than with a provider because it has nothing
+    /// to do with which model is selected. `None` leaves it to whatever the
+    /// build or the environment says, which is usually nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_endpoint: Option<String>,
+    /// Whether a report may be sent over plain HTTP to a machine on the
+    /// person's own network. Off unless they turn it on, because the report
+    /// then crosses that network unencrypted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub report_plain_http_on_your_network: bool,
 }
 
 impl ProviderSettings {

@@ -223,34 +223,123 @@ pub struct SupportReport {
     /// rather than in the interface so that what is saved to a file and what is
     /// copied to a clipboard cannot drift apart.
     pub text: String,
-    /// Where Send would post it, when this build has an address.
+    /// Where Send would post it, when there is an address.
     pub send_to: Option<String>,
     /// What was taken out of `text`, when identifiers were withheld.
     pub withheld: Vec<String>,
 }
 
-/// Where Send posts a report, when this build has somewhere.
-///
-/// Set when the project builds a release (`AIM_REPORT_ENDPOINT` at compile
-/// time), or overridden at run time by the same variable, which is how a
-/// self-hosted endpoint or a test points the app elsewhere. HTTPS only, except
-/// to this machine.
-pub fn report_endpoint() -> Option<String> {
-    let configured = std::env::var("AIM_REPORT_ENDPOINT")
-        .ok()
-        .or_else(|| option_env!("AIM_REPORT_ENDPOINT").map(String::from))?;
-    acceptable_endpoint(&configured)
+/// Who decided where Send posts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointSource {
+    /// The address saved in Settings.
+    Settings,
+    /// `AIM_REPORT_ENDPOINT` when the app started.
+    Environment,
+    /// `AIM_REPORT_ENDPOINT` when the app was built.
+    Build,
 }
 
-/// An address Send may post to: `https://` anywhere, plain `http://` only to
-/// this machine. Judged on the parsed host, not on how the text begins, so
-/// `http://localhost.example.com` is somebody else's machine and refused.
-fn acceptable_endpoint(configured: &str) -> Option<String> {
+/// What Settings says about where reports go.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportChoice {
+    /// The address the person saved, if any.
+    pub address: Option<String>,
+    /// Whether plain `http://` is accepted for a machine on the person's own
+    /// network. Off unless they turned it on: the report then crosses that
+    /// network unencrypted.
+    pub your_network: bool,
+}
+
+impl ReportChoice {
+    /// The choice saved in a settings file.
+    ///
+    /// A file that will not load counts as no choice. Send is then offered
+    /// only where the build or the environment gives an address, and the
+    /// settings screen is where the unreadable file is reported.
+    pub fn saved(settings: &aim_agent::SettingsStore) -> Self {
+        settings.load().map(|s| Self::of(&s)).unwrap_or_default()
+    }
+
+    /// The choice held in loaded settings.
+    pub fn of(settings: &aim_agent::settings::ProviderSettings) -> Self {
+        ReportChoice {
+            address: settings.report_endpoint.clone(),
+            your_network: settings.report_plain_http_on_your_network,
+        }
+    }
+
+    /// One address and nothing else chosen.
+    pub fn to(address: impl Into<String>) -> Self {
+        ReportChoice { address: Some(address.into()), your_network: false }
+    }
+}
+
+/// Where Send posts a report, when there is somewhere, and who said so.
+///
+/// The address saved in Settings wins: it is the one the person typed and can
+/// see. Without one, `AIM_REPORT_ENDPOINT` when the app starts, then the same
+/// variable from when it was built. A saved address that is not acceptable
+/// means nowhere, rather than quietly somewhere else. See
+/// [`acceptable_endpoint`] for what is acceptable.
+pub fn report_endpoint_from(choice: &ReportChoice) -> Option<(String, EndpointSource)> {
+    let acceptable = |address: &str| acceptable_endpoint(address, choice.your_network);
+    if let Some(saved) = choice.address.as_deref().filter(|s| !s.trim().is_empty()) {
+        return acceptable(saved).map(|to| (to, EndpointSource::Settings));
+    }
+    if let Ok(started_with) = std::env::var("AIM_REPORT_ENDPOINT") {
+        return acceptable(&started_with).map(|to| (to, EndpointSource::Environment));
+    }
+    let built_with = option_env!("AIM_REPORT_ENDPOINT")?;
+    acceptable(built_with).map(|to| (to, EndpointSource::Build))
+}
+
+/// Where Send posts a report, when there is somewhere. See
+/// [`report_endpoint_from`] for whose word that is.
+pub fn report_endpoint(choice: &ReportChoice) -> Option<String> {
+    report_endpoint_from(choice).map(|(to, _)| to)
+}
+
+/// Where an address is, as far as plain HTTP is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndpointPlace {
+    /// This machine: nothing leaves it.
+    ThisMachine,
+    /// A machine on the person's own network, by address or by a name only
+    /// such a network gives.
+    YourNetwork,
+    /// Anywhere else.
+    Elsewhere,
+}
+
+/// Where an address is. `None` when it is not an address at all.
+///
+/// Judged on the parsed host, not on how the text begins, so
+/// `http://localhost.example.com` and `http://192.168.1.1.example.com` are
+/// both somebody else's machine.
+pub fn endpoint_place(address: &str) -> Option<EndpointPlace> {
+    let url = reqwest::Url::parse(address.trim()).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    Some(if matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
+        EndpointPlace::ThisMachine
+    } else if aim_agent::privacy::is_private_network(&host) {
+        EndpointPlace::YourNetwork
+    } else {
+        EndpointPlace::Elsewhere
+    })
+}
+
+/// An address Send may post to: `https://` anywhere, and plain `http://` to
+/// this machine. With `your_network`, plain `http://` to a machine on the
+/// person's own network as well, which is the one case where a report leaves
+/// the machine unencrypted and so is never the default.
+pub fn acceptable_endpoint(configured: &str, your_network: bool) -> Option<String> {
     let url = reqwest::Url::parse(configured.trim()).ok()?;
-    let this_machine = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    let ok = match url.scheme() {
-        "https" => url.host_str().is_some(),
-        "http" => this_machine,
+    let ok = match (url.scheme(), endpoint_place(configured)?) {
+        ("https", _) => true,
+        ("http", EndpointPlace::ThisMachine) => true,
+        ("http", EndpointPlace::YourNetwork) => your_network,
         _ => false,
     };
     ok.then(|| url.as_str().trim_end_matches('/').to_string())
@@ -383,15 +472,71 @@ pub struct SendOutcome {
 /// The most text Send will post, matching what the endpoint accepts.
 pub const MAX_SEND_BYTES: usize = 256 * 1024;
 
+/// The most transcript Send will post, matching what the endpoint accepts.
+pub const MAX_SEND_TRANSCRIPT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Post a report's text, exactly as shown, with the version and platform.
-pub async fn send(text: &str) -> SendOutcome {
-    let Some(to) = report_endpoint() else {
+///
+/// `choice` is what Settings says, as for [`report_endpoint`].
+pub async fn send(text: &str, choice: &ReportChoice) -> SendOutcome {
+    let within = !text.trim().is_empty() && text.len() <= MAX_SEND_BYTES;
+    post_to_endpoint(
+        choice,
+        "/v1/reports",
+        "text",
+        text,
+        within
+            .then_some(())
+            .ok_or_else(|| format!("a report must be between 1 and {MAX_SEND_BYTES} bytes")),
+        std::time::Duration::from_secs(20),
+    )
+    .await
+}
+
+/// Post a session's transcript, with the version and platform.
+///
+/// The caller anonymises it first: this sends what it is handed. A scan, a
+/// recorded drive and the module map made from either are all this one text,
+/// which is why it is the one structured thing the app sends.
+pub async fn send_transcript(transcript: &str, choice: &ReportChoice) -> SendOutcome {
+    let within = !transcript.trim().is_empty() && transcript.len() <= MAX_SEND_TRANSCRIPT_BYTES;
+    post_to_endpoint(
+        choice,
+        "/v1/transcripts",
+        "transcript",
+        transcript,
+        within.then_some(()).ok_or_else(|| {
+            format!(
+                "a transcript must be between 1 and {MAX_SEND_TRANSCRIPT_BYTES} bytes; this \
+                 one is {}. It can still be exported to a file",
+                transcript.len()
+            )
+        }),
+        // A recorded drive is megabytes, and a phone's uplink is not quick.
+        std::time::Duration::from_secs(120),
+    )
+    .await
+}
+
+/// Post `text` under `field` to `path` at the report address, and say what
+/// became of it. `fits` is the caller's verdict on its size, asked only once
+/// there is an address to name in the answer.
+async fn post_to_endpoint(
+    choice: &ReportChoice,
+    path: &str,
+    field: &str,
+    text: &str,
+    fits: Result<(), String>,
+    patience: std::time::Duration,
+) -> SendOutcome {
+    let Some(to) = report_endpoint(choice) else {
         return SendOutcome {
             sent: false,
             to: None,
             reference: None,
             reason: Some(String::from(
-                "this build has no address to send reports to; copy or save it instead",
+                "there is no address to send reports to; add one in Settings, or copy or save \
+                 it instead",
             )),
         };
     };
@@ -401,21 +546,20 @@ pub async fn send(text: &str) -> SendOutcome {
         reference: None,
         reason: Some(reason),
     };
-    if text.trim().is_empty() || text.len() > MAX_SEND_BYTES {
-        return failed(format!("a report must be between 1 and {MAX_SEND_BYTES} bytes"));
+    if let Err(why) = fits {
+        return failed(why);
     }
 
     let body = serde_json::json!({
         "version": crate::update::current_version(),
         "platform": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        "text": text,
+        field: text,
     });
-    let client =
-        match reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build() {
-            Ok(c) => c,
-            Err(e) => return failed(format!("could not prepare the request: {e}")),
-        };
-    let response = match client.post(format!("{to}/v1/reports")).json(&body).send().await {
+    let client = match reqwest::Client::builder().timeout(patience).build() {
+        Ok(c) => c,
+        Err(e) => return failed(format!("could not prepare the request: {e}")),
+    };
+    let response = match client.post(format!("{to}{path}")).json(&body).send().await {
         Ok(r) => r,
         Err(e) => return failed(format!("could not reach {to}: {e}")),
     };
@@ -430,14 +574,22 @@ pub async fn send(text: &str) -> SendOutcome {
             reason: None,
         }
     } else {
-        let reason =
-            receipt["reason"].as_str().map(String::from).unwrap_or_else(|| status.to_string());
+        // An endpoint from before transcripts answers 404 with no receipt.
+        let reason = receipt["reason"].as_str().map(String::from).unwrap_or_else(|| {
+            if status == reqwest::StatusCode::NOT_FOUND {
+                String::from("it does not take this kind of upload; it may need updating")
+            } else {
+                status.to_string()
+            }
+        });
         failed(format!("{to} did not keep it: {reason}"))
     }
 }
 
 /// Assemble a report from what this machine knows.
-pub fn report() -> SupportReport {
+///
+/// `choice` is what Settings says, as for [`report_endpoint`].
+pub fn report(choice: &ReportChoice) -> SupportReport {
     let generated = aim_types::now().to_rfc3339();
     let app_version = crate::update::current_version().to_string();
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
@@ -481,7 +633,7 @@ pub fn report() -> SupportReport {
         log_file: log_file.map(|p| p.display().to_string()),
         has_log: !tail.is_empty(),
         text,
-        send_to: report_endpoint(),
+        send_to: report_endpoint(choice),
         withheld: Vec::new(),
     }
 }
@@ -664,20 +816,51 @@ mod tests {
 
     #[test]
     fn an_endpoint_must_be_https_unless_it_is_this_machine() {
-        assert_eq!(acceptable_endpoint("http://example.com"), None);
+        assert_eq!(acceptable_endpoint("http://example.com", false), None);
         assert_eq!(
-            acceptable_endpoint("https://reports.example.com/").as_deref(),
+            acceptable_endpoint("https://reports.example.com/", false).as_deref(),
             Some("https://reports.example.com")
         );
         assert_eq!(
-            acceptable_endpoint("http://127.0.0.1:8790").as_deref(),
+            acceptable_endpoint("http://127.0.0.1:8790", false).as_deref(),
             Some("http://127.0.0.1:8790")
         );
         // Names that only begin like this machine are somebody else's.
-        assert_eq!(acceptable_endpoint("http://localhost.attacker.example"), None);
-        assert_eq!(acceptable_endpoint("http://127.0.0.1.nip.io"), None);
-        assert_eq!(acceptable_endpoint("ftp://reports.example.com"), None);
-        assert_eq!(acceptable_endpoint("not a url"), None);
+        assert_eq!(acceptable_endpoint("http://localhost.attacker.example", false), None);
+        assert_eq!(acceptable_endpoint("http://127.0.0.1.nip.io", false), None);
+        assert_eq!(acceptable_endpoint("ftp://reports.example.com", false), None);
+        assert_eq!(acceptable_endpoint("not a url", false), None);
+    }
+
+    /// Plain HTTP reaches a machine on your own network only when that was
+    /// allowed, and never one that only looks as if it were there.
+    #[test]
+    fn plain_http_on_your_own_network_has_to_be_allowed() {
+        assert_eq!(acceptable_endpoint("http://192.168.1.207:8790", false), None);
+        assert_eq!(
+            acceptable_endpoint("http://192.168.1.207:8790", true).as_deref(),
+            Some("http://192.168.1.207:8790")
+        );
+        assert_eq!(
+            acceptable_endpoint("http://Jarvis.local:8790/", true).as_deref(),
+            Some("http://jarvis.local:8790")
+        );
+        // Allowing your own network allows nobody else's.
+        assert_eq!(acceptable_endpoint("http://example.com", true), None);
+        assert_eq!(acceptable_endpoint("http://8.8.8.8", true), None);
+        assert_eq!(acceptable_endpoint("http://192.168.1.1.example.com", true), None);
+        assert_eq!(acceptable_endpoint("http://192.168.1.5@example.com", true), None);
+        // An address spelled another way is judged as the address it is.
+        assert_eq!(
+            acceptable_endpoint("http://0xC0A801CF:8790", true).as_deref(),
+            Some("http://192.168.1.207:8790")
+        );
+        assert_eq!(acceptable_endpoint("http://134744072", true), None);
+        // HTTPS never needed allowing.
+        assert_eq!(
+            acceptable_endpoint("https://192.168.1.207", false).as_deref(),
+            Some("https://192.168.1.207")
+        );
     }
 
     #[test]
@@ -691,7 +874,7 @@ mod tests {
     fn a_report_without_any_configured_paths_still_produces_text() {
         // PATHS is process-global and other tests may have set it; what matters
         // is that a report is always a complete document rather than an error.
-        let r = report();
+        let r = report(&ReportChoice::default());
         assert!(r.text.contains("WTFault Scanner problem report"));
         assert!(r.text.contains(&r.app_version));
         assert_eq!(r.app_version, env!("CARGO_PKG_VERSION"));

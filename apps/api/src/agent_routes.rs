@@ -518,3 +518,102 @@ pub async fn privacy(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let settings = state.settings.load().map_err(agent_error)?;
     Ok(Json(privacy_view(&state, &settings)))
 }
+
+/// What `POST /api/v1/settings/reports` takes. Whatever is missing is left as
+/// it was, so the address and the switch can each be changed alone.
+#[derive(Debug, Deserialize)]
+pub struct ReportsBody {
+    /// Where Send should post. An empty string removes the saved address.
+    #[serde(default)]
+    address: Option<String>,
+    /// Accept plain `http://` for a machine on the person's own network.
+    #[serde(default)]
+    plain_http_on_your_network: Option<bool>,
+}
+
+/// Where problem reports go, and who said so.
+///
+/// `address` is what is saved here; `send_to` is where Send would post right
+/// now, which without a saved address can still be one the build or the
+/// environment gave. `null` for `send_to` means there is no Send.
+fn reports_view(settings: &aim_agent::settings::ProviderSettings) -> Value {
+    use crate::support::{endpoint_place, EndpointPlace, ReportChoice};
+    let effective = crate::support::report_endpoint_from(&ReportChoice::of(settings));
+    let send_to = effective.as_ref().map(|(to, _)| to.as_str());
+    json!({
+        "address": settings.report_endpoint,
+        "plain_http_on_your_network": settings.report_plain_http_on_your_network,
+        "send_to": send_to,
+        "source": effective.as_ref().map(|(_, source)| source),
+        // Stated outright, as the VIN is: the one case where a report leaves
+        // this machine without encryption.
+        "unencrypted": send_to.is_some_and(|to| {
+            to.starts_with("http://") && endpoint_place(to) != Some(EndpointPlace::ThisMachine)
+        }),
+    })
+}
+
+/// `GET /api/v1/settings/reports`
+pub async fn reports(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let settings = state.settings.load().map_err(agent_error)?;
+    Ok(Json(reports_view(&settings)))
+}
+
+/// `POST /api/v1/settings/reports`
+///
+/// Save the address Send posts to, or remove it, and say whether plain HTTP
+/// is accepted on the person's own network. An address Send would refuse is
+/// refused here, so what is saved is what is used.
+pub async fn set_reports(
+    State(state): State<AppState>,
+    Json(body): Json<ReportsBody>,
+) -> ApiResult<Json<Value>> {
+    use crate::support::{acceptable_endpoint, endpoint_place, EndpointPlace};
+    let mut settings = state.settings.load().map_err(agent_error)?;
+    // The switch first, so an address sent with it is judged by it.
+    if let Some(allowed) = body.plain_http_on_your_network {
+        settings.report_plain_http_on_your_network = allowed;
+    }
+    let your_network = settings.report_plain_http_on_your_network;
+
+    match body.address.as_deref().map(str::trim) {
+        None => {}
+        Some("") => settings.report_endpoint = None,
+        Some(typed) => {
+            // A bare name or number is what most people type. It means HTTPS,
+            // except where plain HTTP is accepted: this machine, and with the
+            // switch on, the person's own network.
+            let address = if typed.contains("://") {
+                typed.to_string()
+            } else {
+                let https = format!("https://{typed}");
+                match endpoint_place(&https) {
+                    Some(EndpointPlace::ThisMachine) => format!("http://{typed}"),
+                    Some(EndpointPlace::YourNetwork) if your_network => format!("http://{typed}"),
+                    _ => https,
+                }
+            };
+            let refused = |why: &str| {
+                ApiError::new(aim_types::AimError::new(
+                    aim_types::ErrorCode::BadRequest,
+                    format!("{typed:?} is not an address reports can be sent to: {why}"),
+                ))
+            };
+            let accepted =
+                acceptable_endpoint(&address, your_network).ok_or_else(|| match endpoint_place(
+                    &address,
+                ) {
+                    Some(EndpointPlace::YourNetwork) if address.starts_with("http://") => refused(
+                        "it is on your own network without HTTPS, which has to be allowed first",
+                    ),
+                    _ => refused(
+                        "it must begin with https://, or http:// for this computer or, when \
+                         allowed, your own network",
+                    ),
+                })?;
+            settings.report_endpoint = Some(accepted);
+        }
+    }
+    state.settings.save(&settings).map_err(agent_error)?;
+    Ok(Json(reports_view(&settings)))
+}

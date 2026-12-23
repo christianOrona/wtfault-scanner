@@ -7,6 +7,21 @@ with the caveat that everything below 1.0 is allowed to move.
 
 ### Added
 
+- **Choose where the app sends what you share.** *Settings* → *Sending what
+  you share* has a box for the address of a report endpoint. It is empty by
+  default: with no address there are no Send buttons, and nothing leaves
+  except as a file you save. `docs/REPORTS.md` says how to run an endpoint
+  of your own.
+- **Send a whole session.** *Sessions* → a session → *Send transcript* posts
+  the session's replay transcript to that address: every command and reply,
+  with the VIN replaced. A scan, a recorded drive and the module map made
+  from them are all that one file. The report endpoint takes it at
+  `POST /v1/transcripts`, up to 8 MiB, and keeps it as a file that replays.
+- **Send reports to a computer on your own network.** *Allow an address on my
+  own network without HTTPS* accepts an address such as
+  `http://192.168.1.50:8790`. It is off unless you turn it on, and the screen
+  says what it costs: the report is not encrypted on the way, and it only
+  arrives while you are on that network.
 - **See which software a module runs.** *Inspect* has a *Software on this
   module* card: the calibration identification and its checksum, and any part,
   hardware and software numbers the module will give, each with a link to the

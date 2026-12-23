@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, describeError, type ProviderInput } from "../api/client";
-import type { ProbeResult, ProfilesResponse, ProviderKindId, ProviderView, ProvidersResponse, ScanPurpose, Tone, Health } from "../api/types";
+import type { ProbeResult, ProfilesResponse, ProviderKindId, ProviderView, ProvidersResponse, ReportSettings, ScanPurpose, Tone, Health } from "../api/types";
 import { LINKS, PRODUCT_NAME, TAGLINE } from "../branding";
 import appIcon from "../assets/icon.png";
 import { ProblemReportSection } from "./ProblemReport";
@@ -470,12 +470,195 @@ export function SettingsPane({
 
       <VehicleProfiles />
 
-      <div className="section" style={{ marginTop: 26 }}>
-        <h2>Reporting a problem</h2>
-        <ProblemReportSection />
-      </div>
+      <ReportingAProblem />
 
       <About health={health ?? null} />
+    </div>
+  );
+}
+
+/**
+ * The report, and where Send posts it.
+ *
+ * The two live together because the second decides whether the first has a
+ * Send button at all. With no address there is nothing to press and nothing
+ * can leave; the report can still be copied or saved.
+ */
+function ReportingAProblem() {
+  // Counts saved changes to the address, so the report below is asked for
+  // again and its Send button appears or goes with the address.
+  const [changes, setChanges] = useState(0);
+  return (
+    <>
+      <div className="section" style={{ marginTop: 26 }}>
+        <h2>Sending what you share</h2>
+        <ReportAddress onChanged={() => setChanges((n) => n + 1)} />
+      </div>
+      <div className="section" style={{ marginTop: 26 }}>
+        <h2>Reporting a problem</h2>
+        <ProblemReportSection key={changes} />
+      </div>
+    </>
+  );
+}
+
+/** Whose word an address is, when it is not the one saved here. */
+const ADDRESS_SOURCE: Record<NonNullable<ReportSettings["source"]>, string> = {
+  settings: "saved here",
+  environment: "the one this app was started with",
+  build: "the one this build came with",
+};
+
+/**
+ * Where Send posts a report. Empty by default, and optional: it is for
+ * somebody who runs a report endpoint, or was given the address of one.
+ */
+function ReportAddress({ onChanged }: { onChanged: () => void }) {
+  const [settings, setSettings] = useState<ReportSettings | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ failed: boolean; message: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .reportSettings()
+      .then((s) => {
+        if (cancelled) return;
+        setSettings(s);
+        setDraft(s.address ?? "");
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setSaid({ failed: true, message: describeError(e).message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /** Allow or stop allowing plain HTTP on your own network. Saved at once,
+   *  like the other switches here, and whatever is typed above is left alone. */
+  async function allowYourNetwork(allowed: boolean) {
+    setBusy(true);
+    try {
+      const s = await api.setReports({ plain_http_on_your_network: allowed });
+      setSettings(s);
+      setSaid(null);
+      onChanged();
+    } catch (e) {
+      setSaid({ failed: true, message: describeError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(address: string | null) {
+    setBusy(true);
+    try {
+      const s = await api.setReports({ address: address ?? "" });
+      setSettings(s);
+      setDraft(s.address ?? "");
+      setSaid({
+        failed: false,
+        message: s.address
+          ? `Saved. Send will post to ${s.address}.`
+          : s.send_to
+            ? `Removed. Send goes back to ${s.send_to}.`
+            : "Removed. Nothing can be sent; reports and transcripts can still be saved.",
+      });
+      onChanged();
+    } catch (e) {
+      // Refused, so nothing changed: the address in use is still the old one.
+      setSaid({ failed: true, message: describeError(e).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const typed = draft.trim();
+  const unchanged = typed === (settings?.address ?? "");
+
+  return (
+    <div className="card">
+      <div style={{ fontWeight: 500 }}>Where it is sent</div>
+      <div className="explain">
+        Optional. With no address there are no Send buttons, and nothing leaves this app
+        except as a file you save. With one, three things can be sent to it, each only
+        when you press its Send button: a problem report, what a vehicle taught, and a
+        session's transcript (a scan or a recorded drive, with the VIN replaced).
+      </div>
+      <div className="field" style={{ marginTop: 10 }}>
+        <label htmlFor="report-address">Address</label>
+        <input
+          id="report-address"
+          type="url"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={draft}
+          placeholder="https://reports.example.org"
+          disabled={busy || !settings}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !unchanged) void save(typed || null);
+          }}
+        />
+        <span className="faint">
+          Must begin with https://. Plain http:// is accepted only for this computer
+          {settings?.plain_http_on_your_network ? " and your own network." : "."}
+        </span>
+      </div>
+      <label className="row" style={{ gap: 6, fontSize: 12, marginTop: 10 }}>
+        <input
+          type="checkbox"
+          checked={settings?.plain_http_on_your_network ?? false}
+          disabled={busy || !settings}
+          onChange={(e) => void allowYourNetwork(e.target.checked)}
+        />
+        Allow an address on my own network without HTTPS
+      </label>
+      <div className="explain">
+        For an endpoint on a computer of yours, typed as its address on your network, such
+        as http://192.168.1.50:8790. What is sent there is not encrypted, so anybody on
+        that network could read it, and it only arrives while this device is on that
+        network.
+      </div>
+      <div className="row" style={{ gap: 8, marginTop: 10 }}>
+        <button
+          className="primary"
+          onClick={() => void save(typed || null)}
+          disabled={busy || !settings || unchanged}
+        >
+          {busy ? <Spinner label="Saving" /> : "Save"}
+        </button>
+        {settings?.address && (
+          <button onClick={() => void save(null)} disabled={busy}>
+            Remove
+          </button>
+        )}
+      </div>
+      {said && (
+        <div className={said.failed ? "cls-bus_error" : "faint"} style={{ fontSize: 11, marginTop: 8 }}>
+          {said.message}
+        </div>
+      )}
+      {settings && !said && (
+        <div className="faint" style={{ fontSize: 11, marginTop: 8 }}>
+          {settings.send_to && settings.source
+            ? settings.source === "settings"
+              ? `Send posts to ${settings.send_to}.`
+              : `Send posts to ${settings.send_to}, ${ADDRESS_SOURCE[settings.source]}. An address saved here replaces it.`
+            : settings.address
+              ? "The saved address cannot be used, so there are no Send buttons."
+              : "No address, so there are no Send buttons."}
+        </div>
+      )}
+      {settings?.unencrypted && (
+        <div className="cls-bus_error" style={{ fontSize: 11, marginTop: 6 }}>
+          What is sent to this address is not encrypted on the way.
+        </div>
+      )}
     </div>
   );
 }

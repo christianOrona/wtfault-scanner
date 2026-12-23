@@ -749,3 +749,123 @@ async fn a_contribution_names_the_vehicle_without_its_vin() {
     assert!(text.contains("[ruled out]") && text.contains("[observed]"), "{text}");
     assert!(text.find("[ruled out]") < text.find("[observed]"), "ruled out leads: {text}");
 }
+
+/// The report address is a setting: saved, it is where Send goes; removed,
+/// there is nowhere unless the build or the environment gave one.
+#[tokio::test]
+async fn the_report_address_is_saved_in_settings_and_offered_to_send() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    assert_eq!(h.get("/settings/reports").await["address"], Value::Null);
+
+    // Plain HTTP to somebody else's machine is refused, and nothing is saved.
+    let (status, _) =
+        h.post_raw("/settings/reports", json!({ "address": "http://example.com" })).await;
+    assert_eq!(status, 400);
+    assert_eq!(h.get("/settings/reports").await["address"], Value::Null);
+
+    // A bare name means HTTPS, and is kept without its trailing slash.
+    let saved = h.post("/settings/reports", json!({ "address": " reports.example.org/ " })).await;
+    assert_eq!(saved["address"], "https://reports.example.org");
+    assert_eq!(saved["send_to"], "https://reports.example.org");
+    assert_eq!(saved["source"], "settings");
+    assert_eq!(h.get("/support/report").await["send_to"], "https://reports.example.org");
+
+    assert_eq!(saved["unencrypted"], false);
+
+    // A machine on your own network without HTTPS is refused until allowed.
+    let home = "http://192.168.1.207:8790";
+    let (status, refusal) = h.post_raw("/settings/reports", json!({ "address": home })).await;
+    assert_eq!(status, 400);
+    assert!(refusal.to_string().contains("allowed first"), "{refusal}");
+    assert_eq!(h.get("/settings/reports").await["address"], "https://reports.example.org");
+
+    // The switch alone leaves the address as it was.
+    let allowed = h.post("/settings/reports", json!({ "plain_http_on_your_network": true })).await;
+    assert_eq!(allowed["plain_http_on_your_network"], true);
+    assert_eq!(allowed["address"], "https://reports.example.org");
+
+    // With it on, a bare address on your own network means plain HTTP, and
+    // the answer says the report will not be encrypted.
+    let lan = h.post("/settings/reports", json!({ "address": "192.168.1.207:8790" })).await;
+    assert_eq!(lan["address"], home);
+    assert_eq!(lan["send_to"], home);
+    assert_eq!(lan["unencrypted"], true);
+    assert_eq!(h.get("/support/report").await["send_to"], home);
+    // Somebody else's machine is still refused.
+    let (status, _) =
+        h.post_raw("/settings/reports", json!({ "address": "http://example.com" })).await;
+    assert_eq!(status, 400);
+
+    // Switched off again, the address stays saved and is no longer used.
+    let off = h.post("/settings/reports", json!({ "plain_http_on_your_network": false })).await;
+    assert_eq!(off["address"], home);
+    assert_ne!(off["send_to"], home);
+    assert_eq!(off["unencrypted"], false);
+
+    let removed = h.post("/settings/reports", json!({ "address": "" })).await;
+    assert_eq!(removed["address"], Value::Null);
+    assert_ne!(removed["source"], "settings");
+}
+
+/// A whole session goes to the report address as its replay transcript, and
+/// what arrives has no VIN in it: the one structured thing the app sends.
+#[tokio::test]
+async fn a_session_is_sent_as_its_anonymised_transcript() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    ok(&h.post("/adapter/connect", json!({})).await, "connect");
+    ok(&h.post("/vehicles/identify", json!({})).await, "identify");
+    ok(&h.post("/modules", json!({})).await, "scan");
+    let session = h.get("/adapter").await["session_id"].as_str().unwrap().to_string();
+
+    // With nowhere to send to, the answer says so and nothing is an error.
+    let nowhere = h.post(&format!("/sessions/{session}/transcript/send"), json!({})).await;
+    if nowhere["to"].is_null() {
+        assert_eq!(nowhere["sent"], false);
+        assert!(nowhere["reason"].as_str().unwrap().contains("Settings"), "{nowhere}");
+    }
+
+    let kept = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let config = aim_report_endpoint::Config {
+        dir: kept.path().to_path_buf(),
+        per_address: 5,
+        window: Duration::from_secs(3600),
+        per_day: 100,
+        per_day_bytes: u64::MAX,
+        trust_forwarded_for: false,
+    };
+    let app = aim_report_endpoint::router(config)
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    h.post("/settings/reports", json!({ "address": format!("http://{endpoint}") })).await;
+
+    let sent = h.post(&format!("/sessions/{session}/transcript/send"), json!({})).await;
+    assert_eq!(sent["sent"], true, "{sent}");
+    let reference = sent["reference"].as_str().unwrap();
+
+    let day = std::fs::read_dir(kept.path()).unwrap().next().unwrap().unwrap().path();
+    let arrived = std::fs::read_to_string(day.join(format!("{reference}.transcript"))).unwrap();
+    assert_eq!(
+        sent["bytes"].as_u64().unwrap() as usize + arrived.lines().next().unwrap().len() + 1,
+        arrived.len()
+    );
+    assert!(arrived.contains("\n> ") && arrived.contains("\n< "), "no exchanges in it");
+    // The VIN is gone as text and as the bytes the vehicle sent it in.
+    assert!(!arrived.contains(aim_simulator::SIMULATED_VIN));
+    assert_eq!(
+        aim_diagnostics::transcript::vin_residue(&arrived, aim_simulator::SIMULATED_VIN),
+        None
+    );
+    // It is the same text Export writes, which is how a person reads it first.
+    let exported = h
+        .client
+        .get(format!("{}/sessions/{session}/transcript", h.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(arrived.ends_with(&exported));
+}

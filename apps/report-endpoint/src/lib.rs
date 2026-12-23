@@ -6,14 +6,28 @@
 //! Most problems are still never reported, because moving the text anywhere
 //! is a second job. This is the place a Send button can post it to.
 //!
+//! It takes two things, each at its own address:
+//!
+//! - **A report** (`POST /v1/reports`): text a person read on screen. A
+//!   problem report, or what a vehicle taught.
+//! - **A session transcript** (`POST /v1/transcripts`): every command the app
+//!   sent an adapter and every line it answered, in the simulator's
+//!   transcript format, with the VIN anonymised by the app before it left.
+//!   A scan, a recorded drive and the module map made from either are all
+//!   this one file, replayed.
+//!
 //! # What it will not become
 //!
 //! It is an attack surface by existing, so it is kept dumb on purpose:
 //!
 //! - **A bounded body.** A report is text the person has read on screen.
-//!   Anything larger than [`MAX_TEXT_BYTES`] is refused before it is parsed.
-//! - **A rate limit per address**, and a ceiling per day across everybody, so
-//!   a loop in somebody's client or a deliberate flood fills nothing.
+//!   Anything larger than [`MAX_TEXT_BYTES`] is refused before it is parsed,
+//!   and a transcript larger than [`MAX_TRANSCRIPT_BYTES`] likewise.
+//! - **A transcript has to look like one.** Every line is a note, a command
+//!   or a reply, so the larger limit is not a place to put any file at all.
+//! - **A rate limit per address**, and ceilings per day across everybody on
+//!   how many and on how many bytes, so a loop in somebody's client or a
+//!   deliberate flood fills nothing.
 //! - **Files, not a database.** Each report is one text file under a dated
 //!   folder. There is nothing to migrate, nothing to inject into, and nothing
 //!   to run it beside.
@@ -47,6 +61,14 @@ pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// [`MAX_TEXT_BYTES`] once parsed.
 pub const MAX_BODY_BYTES: usize = 4 * MAX_TEXT_BYTES + 4 * 1024;
 
+/// The most transcript accepted, in bytes. A first scan of a real vehicle is
+/// a quarter of a megabyte; this leaves room for a recorded drive.
+pub const MAX_TRANSCRIPT_BYTES: usize = 8 * 1024 * 1024;
+
+/// The whole request body for a transcript. Its lines are short and each
+/// newline escapes to two bytes, so twice the text is generous.
+pub const MAX_TRANSCRIPT_BODY_BYTES: usize = 2 * MAX_TRANSCRIPT_BYTES + 4 * 1024;
+
 /// How long `version` and `platform` may be.
 const MAX_LABEL_CHARS: usize = 64;
 
@@ -61,6 +83,9 @@ pub struct Config {
     pub window: Duration,
     /// Reports accepted from everybody per day, so the disk cannot be filled.
     pub per_day: u32,
+    /// Bytes kept from everybody per day. The count alone stopped bounding the
+    /// disk once a transcript could be megabytes.
+    pub per_day_bytes: u64,
     /// Take the client address from `X-Forwarded-For`. Only behind a proxy
     /// that sets it; anywhere else a client could name any address it liked.
     pub trust_forwarded_for: bool,
@@ -76,6 +101,18 @@ pub struct Report {
     pub platform: String,
     /// The report, exactly as the person saw it.
     pub text: String,
+}
+
+/// One session's transcript, as the app posts it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transcript {
+    /// The app's version.
+    pub version: String,
+    /// The operating system and architecture the app says it runs on.
+    pub platform: String,
+    /// The transcript: `# note`, `> command` and `< reply` lines.
+    pub transcript: String,
 }
 
 /// What a sender is told.
@@ -100,6 +137,7 @@ struct Counters {
     by_address: HashMap<IpAddr, (Instant, u32)>,
     day: u64,
     today: u32,
+    today_bytes: u64,
     sequence: u64,
 }
 
@@ -115,7 +153,12 @@ pub fn router(config: Config) -> Router {
         AppState { config: Arc::new(config), counters: Arc::new(Mutex::new(Counters::default())) };
     Router::new()
         .route("/v1/health", get(|| async { "ok" }))
-        .route("/v1/reports", post(receive))
+        .route("/v1/reports", post(receive).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)))
+        .route(
+            "/v1/transcripts",
+            post(receive_transcript).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT_BODY_BYTES)),
+        )
+        // Anything else that grows a body gets the small limit, not axum's.
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
@@ -144,6 +187,30 @@ fn label_ok(s: &str) -> bool {
     !s.is_empty()
         && s.chars().count() <= MAX_LABEL_CHARS
         && s.chars().all(|c| c.is_ascii_graphic() || c == ' ')
+}
+
+/// Whether text is a transcript: nothing but notes, commands and replies.
+///
+/// The same three line beginnings the simulator's replay reads. Control
+/// characters are refused, since no adapter line has one and a file someone
+/// opens should not carry them.
+fn looks_like_a_transcript(text: &str) -> bool {
+    let mut exchanged = false;
+    for line in text.lines() {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            continue;
+        }
+        if line.chars().any(|c| c.is_control() && c != '\t') {
+            return false;
+        }
+        match line.as_bytes()[0] {
+            b'#' => {}
+            b'>' | b'<' => exchanged = true,
+            _ => return false,
+        }
+    }
+    exchanged
 }
 
 /// Who sent this, for the rate limit.
@@ -205,6 +272,90 @@ async fn receive(
     }
 
     let address = client_address(&headers, peer, state.config.trust_forwarded_for);
+    let contents = |stamp: Duration| {
+        format!(
+            "version  : {}\nplatform : {}\nreceived : {}\n\n{}",
+            report.version,
+            report.platform,
+            stamp.as_secs(),
+            report.text
+        )
+    };
+    keep(&state, address, "txt", report.text.len(), contents).await
+}
+
+async fn receive_transcript(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Result<Json<Transcript>, axum::extract::rejection::JsonRejection>,
+) -> (StatusCode, Json<Receipt>) {
+    let sent = match body {
+        Ok(Json(sent)) => sent,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(Receipt::refused(format!(
+                    "a transcript is at most {MAX_TRANSCRIPT_BYTES} bytes"
+                ))),
+            )
+        }
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(Receipt::refused(
+                    "the body is not a transcript: expected version, platform and transcript",
+                )),
+            )
+        }
+    };
+    if sent.transcript.len() > MAX_TRANSCRIPT_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(Receipt::refused(format!("a transcript is at most {MAX_TRANSCRIPT_BYTES} bytes"))),
+        );
+    }
+    if !looks_like_a_transcript(&sent.transcript) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(Receipt::refused(
+                "this is not a transcript: every line must be a # note, a > command or a < reply",
+            )),
+        );
+    }
+    if !label_ok(&sent.version) || !label_ok(&sent.platform) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(Receipt::refused("version and platform must be short printable text")),
+        );
+    }
+
+    let address = client_address(&headers, peer, state.config.trust_forwarded_for);
+    // Notes ahead of the sender's own, so the file kept is still a transcript
+    // and replays as it stands.
+    let contents = |stamp: Duration| {
+        format!(
+            "# received {} from version {} on {}\n{}",
+            stamp.as_secs(),
+            sent.version,
+            sent.platform,
+            sent.transcript
+        )
+    };
+    keep(&state, address, "transcript", sent.transcript.len(), contents).await
+}
+
+/// Count something against the limits and, inside them, write it as one file.
+///
+/// `extension` is chosen here, never by the sender. `bytes` is what the
+/// sender's text weighs against the day's byte ceiling.
+async fn keep(
+    state: &AppState,
+    address: IpAddr,
+    extension: &'static str,
+    bytes: usize,
+    contents: impl FnOnce(Duration) -> String,
+) -> (StatusCode, Json<Receipt>) {
     let now = Instant::now();
     let today = unix_now().as_secs() / 86_400;
     let sequence = {
@@ -212,11 +363,18 @@ async fn receive(
         if c.day != today {
             c.day = today;
             c.today = 0;
+            c.today_bytes = 0;
         }
         if c.today >= state.config.per_day {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Json(Receipt::refused("too many reports today; please try again tomorrow")),
+            );
+        }
+        if c.today_bytes.saturating_add(bytes as u64) > state.config.per_day_bytes {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(Receipt::refused("too much received today; please try again tomorrow")),
             );
         }
         let window = state.config.window;
@@ -231,6 +389,7 @@ async fn receive(
         }
         entry.1 += 1;
         c.today += 1;
+        c.today_bytes += bytes as u64;
         c.sequence += 1;
         c.sequence
     };
@@ -238,32 +397,26 @@ async fn receive(
     let stamp = unix_now();
     let reference = format!("{}-{:03}-{sequence}", stamp.as_secs(), stamp.subsec_millis());
     let folder = state.config.dir.join(date_of(today));
-    let contents = format!(
-        "version  : {}\nplatform : {}\nreceived : {}\n\n{}",
-        report.version,
-        report.platform,
-        stamp.as_secs(),
-        report.text
-    );
+    let contents = contents(stamp);
     let written = async {
         tokio::fs::create_dir_all(&folder).await?;
-        tokio::fs::write(folder.join(format!("{reference}.txt")), contents).await
+        tokio::fs::write(folder.join(format!("{reference}.{extension}")), contents).await
     }
     .await;
 
     match written {
         Ok(()) => {
-            tracing::info!(reference, "report kept");
+            tracing::info!(reference, extension, bytes, "kept");
             (
                 StatusCode::CREATED,
                 Json(Receipt { accepted: true, reference: Some(reference), reason: None }),
             )
         }
         Err(e) => {
-            tracing::error!(error = %e, "could not write a report");
+            tracing::error!(error = %e, "could not write what was sent");
             (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(Receipt::refused("the report could not be kept; nothing was stored")),
+                Json(Receipt::refused("it could not be kept; nothing was stored")),
             )
         }
     }
@@ -287,5 +440,17 @@ mod tests {
         assert!(!label_ok(""));
         assert!(!label_ok("line\nbreak"));
         assert!(!label_ok(&"x".repeat(65)));
+    }
+
+    #[test]
+    fn a_transcript_is_notes_commands_and_replies_and_nothing_else() {
+        assert!(looks_like_a_transcript("# a note\n> ATZ\n< ELM327 v1.4b\n"));
+        assert!(looks_like_a_transcript("> 0100\r\n< 7E8 06 41 00 BE 3F A8 13\r\n\r\n"));
+        // Notes alone say nothing was exchanged with anything.
+        assert!(!looks_like_a_transcript("# only a note\n"));
+        assert!(!looks_like_a_transcript(""));
+        assert!(!looks_like_a_transcript("> ATZ\nMZ\u{0}\u{1} a program\n"));
+        assert!(!looks_like_a_transcript("> ATZ\n< OK\u{7}\n"));
+        assert!(!looks_like_a_transcript("{\"not\": \"a transcript\"}"));
     }
 }

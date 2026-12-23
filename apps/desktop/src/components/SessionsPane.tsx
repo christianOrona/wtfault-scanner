@@ -36,6 +36,41 @@ export function SessionsPane({ health }: { health: Health | null }) {
   const [savedTo, setSavedTo] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
 
+  // Where a transcript could be sent, when Settings has an address. Without
+  // one there is no Send button here, as everywhere else.
+  const [sendTo, setSendTo] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .reportSettings()
+      .then((s) => {
+        if (!cancelled) setSendTo(s.send_to);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const sendTranscript = useCallback(async (id: string) => {
+    setSending(true);
+    setSavedTo(null);
+    try {
+      const sent = await api.sendTranscript(id);
+      const size = `${Math.max(1, Math.round(sent.bytes / 1024))} KB`;
+      setSavedTo(
+        sent.sent
+          ? `Sent the transcript (${size}) to ${sent.to}${sent.reference ? `, reference ${sent.reference}` : ""}. Nothing else was sent.`
+          : `Not sent: ${sent.reason ?? "unknown reason"}. You can still export it.`,
+      );
+    } catch (e) {
+      setSavedTo(`Not sent: ${describeError(e).message}. You can still export it.`);
+    } finally {
+      setSending(false);
+    }
+  }, []);
+
   // Bringing in what another device recorded. Two steps on purpose: the file
   // is read and the person is told exactly what it would add before any of it
   // is kept, because a merge into the history cannot be taken back out.
@@ -123,6 +158,15 @@ export function SessionsPane({ health }: { health: Health | null }) {
             >
               Export transcript
             </button>
+            {sendTo && (
+              <button
+                title="Posts the same text Export transcript saves: every command sent to the adapter and every reply in this session, with the VIN replaced. Export it first to read exactly what is sent."
+                onClick={() => void sendTranscript(detail.session.id)}
+                disabled={sending}
+              >
+                {sending ? "Sending…" : `Send transcript to ${new URL(sendTo).host}`}
+              </button>
+            )}
             <button
               onClick={() =>
                 void saveFile(
@@ -139,6 +183,16 @@ export function SessionsPane({ health }: { health: Health | null }) {
         </div>
         {savedTo && (
           <div className="faint" style={{ marginBottom: 10 }}>{savedTo}</div>
+        )}
+        {sendTo && (
+          <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
+            Send transcript posts this session to {sendTo}: every command sent to the
+            adapter and every reply, with the VIN replaced, which is the same text Export
+            transcript saves. Nothing is sent unless you press it.
+            {sendTo.startsWith("http://") && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]?/.test(sendTo)
+              ? " It is not encrypted on the way."
+              : ""}
+          </div>
         )}
         <ErrorBanner error={error} />
         <SessionDetailView detail={detail} measurements={measurements} />

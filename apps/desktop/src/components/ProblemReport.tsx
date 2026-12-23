@@ -5,8 +5,9 @@
 // for and nothing to fill in: the report is already written, and the three
 // buttons are copy it, save it, and show me the folder.
 //
-// Nothing is sent unless the person presses Send, and Send only exists in a
-// build that was given somewhere to send to (#50). A log carries VINs, fault
+// Nothing is sent unless the person presses Send, and Send only exists when
+// there is an address to send to: one saved in Settings, or one the build was
+// given (#50). A log carries VINs, fault
 // codes and file paths with somebody's own name in them, so identifiers are
 // withheld by default: the text on screen is the text that is copied, saved or
 // sent, and the box above it says what was taken out.
@@ -25,6 +26,20 @@ import type { SupportReport } from "../api/types";
 function reportFilename(): string {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   return `wtfault-report-${stamp}.txt`;
+}
+
+/**
+ * Whether Send would leave this machine without encryption: plain HTTP to
+ * anywhere but this machine, which the core accepts only for an address on the
+ * person's own network, and only once they have allowed it.
+ */
+function sendsUnencrypted(sendTo: string): boolean {
+  try {
+    const url = new URL(sendTo);
+    return url.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /** What the last three buttons are currently saying. */
@@ -198,7 +213,9 @@ export function ProblemReportPanel({ report }: { report: SupportReport }) {
         {sentTo
           ? `This text was sent to ${sentTo}. Nothing else was.`
           : shown.send_to
-          ? `Nothing above has been sent anywhere. Send posts exactly this text, with the app's version and your operating system, to ${shown.send_to}, and nothing else.`
+          ? `Nothing above has been sent anywhere. Send posts exactly this text, with the app's version and your operating system, to ${shown.send_to}, and nothing else.${
+              sendsUnencrypted(shown.send_to) ? " It is not encrypted on the way." : ""
+            }`
           : "Nothing above has been sent anywhere. It is assembled on this machine and goes no further unless you send it."}
       </p>
     </div>

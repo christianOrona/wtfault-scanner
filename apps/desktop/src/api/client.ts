@@ -11,7 +11,9 @@
 
 import type {
   Contribution,
+  ReportSettings,
   SendOutcome,
+  TranscriptSent,
   ProcedureCheck, ProcedureInfo, ProcedureMeasurement,
   AdapterStatus, CapabilitiesResponse, ConnectData, DtcData, FreezeFrameData,
   Health, IdentifyData, Measurement, ModuleIdentity, ModuleRecord, PortsResponse,
@@ -359,6 +361,12 @@ export const api = {
     request<SupportReport>(`/support/report${withhold ? "?withhold=true" : ""}`),
   /** Send the report text, exactly as shown, to the address this build has. */
   supportSend: (text: string) => post<SendOutcome>("/support/send", { text }),
+  /** Where Send posts, and whether that came from Settings. */
+  reportSettings: () => request<ReportSettings>("/settings/reports"),
+  /** Save where Send posts. What is left out stays as it was; an empty
+   *  address removes the saved one. */
+  setReports: (body: { address?: string; plain_http_on_your_network?: boolean }) =>
+    post<ReportSettings>("/settings/reports", body),
   /** What the connected vehicle taught, ready to share. Sends nothing. */
   contribution: () => request<Contribution>("/vehicles/contribution"),
   /** Open the log folder in the desktop's own file manager. */
@@ -411,6 +419,9 @@ export const api = {
   /** One session's adapter exchanges as a replay transcript, VIN anonymised. */
   exportTranscript: (id: string, filename: string) =>
     post<Exported>(`/sessions/${enc(id)}/transcript`, { filename }),
+  /** Post that same transcript, VIN anonymised, to the address in Settings. */
+  sendTranscript: (id: string) =>
+    post<TranscriptSent>(`/sessions/${enc(id)}/transcript/send`, {}),
   setVoice: (body: { purpose?: ScanPurpose; tone?: Tone }) =>
     post<{ purpose: ScanPurpose; tone: Tone }>("/settings/voice", body),
   features: () => request<ToolResult<FeaturesData>>("/features"),
