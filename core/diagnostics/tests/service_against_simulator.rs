@@ -7,11 +7,12 @@
 use aim_adapter::{DiagnosticAdapter, Elm327Adapter, Elm327Config};
 use aim_decoders::DecoderSet;
 use aim_diagnostics::DiagnosticService;
-use aim_safety::SafetyGate;
 use aim_session::SessionStore;
 use aim_simulator::{ScenarioId, SimulatedTransport};
 use aim_types::{ConnectionState, DtcStatus, ErrorCode, EventKind};
 use std::sync::Arc;
+
+mod common;
 
 const USER: &str = "user:test";
 
@@ -26,7 +27,7 @@ fn cold_start_on(db: &std::path::Path) -> DiagnosticService {
     let store = SessionStore::open(db).unwrap();
     let decoders = Arc::new(DecoderSet::generic_obd().unwrap());
     let mut service =
-        DiagnosticService::start(adapter, store, decoders, SafetyGate::phase1(), None).unwrap();
+        DiagnosticService::start(adapter, store, decoders, common::gate(), None).unwrap();
     assert!(service.connect(USER).success, "connect");
     service
 }
@@ -38,8 +39,7 @@ fn service(scenario: ScenarioId) -> (DiagnosticService, aim_simulator::SharedEmu
         Box::new(Elm327Adapter::new(Box::new(transport), Elm327Config::fast()));
     let store = SessionStore::open_in_memory().unwrap();
     let decoders = Arc::new(DecoderSet::generic_obd().unwrap());
-    let service =
-        DiagnosticService::start(adapter, store, decoders, SafetyGate::phase1(), None).unwrap();
+    let service = DiagnosticService::start(adapter, store, decoders, common::gate(), None).unwrap();
     (service, emulator)
 }
 
@@ -425,7 +425,7 @@ fn clearing_codes_needs_confirmation_and_a_stopped_engine() {
 
     // Confirmed, but the DPF scenario has the engine running, which is a
     // precondition failure rather than a permission one. Still nothing sent.
-    let result = service.clear_dtcs(Some("ECU_7E8"), USER, Some("the-owner"));
+    let result = service.clear_dtcs(Some("ECU_7E8"), USER, common::approve_clear(Some("ECU_7E8")));
     if !result.success {
         assert_eq!(result.error.unwrap().code, ErrorCode::PreconditionFailed);
     }
@@ -547,15 +547,19 @@ fn monitor_tests_report_the_measured_value_against_the_vehicles_own_limit() {
 
     let near = monitors
         .iter()
-        .find(|m| m["mid"] == 0x86 && m["tid"] == 0x80)
+        .find(|m| m["mid"] == 0xB0 && m["tid"] == 0x80)
         .expect("the marginal particulate filter test");
     assert_eq!(near["passed"], true, "still inside its limits");
     assert!(near["margin"].as_f64().unwrap() < 0.10, "and within a tenth of them: {near:?}");
     assert_eq!(near["name"], "Particulate filter, bank 1");
+    // A part that is about to fail comes with where to look and what for.
+    assert_eq!(near["region"], "exhaust");
+    assert_eq!(near["part"]["id"], "particulate_filter");
+    assert!(near["part"]["looks_like"].as_str().unwrap().contains("canister"), "{near}");
 
     let failed = monitors
         .iter()
-        .find(|m| m["mid"] == 0x86 && m["tid"] == 0x82)
+        .find(|m| m["mid"] == 0xB0 && m["tid"] == 0x82)
         .expect("the failing particulate filter test");
     assert_eq!(failed["passed"], false);
 
@@ -579,6 +583,9 @@ fn a_monitor_this_build_cannot_name_still_reports_its_verdict() {
         .expect("the unlisted monitor must still be reported");
     assert_eq!(unknown["name"], "Manufacturer monitor 0xC4");
     assert_eq!(unknown["unknown_monitor"], true);
+    // And it is not drawn anywhere: nobody published what it tests.
+    assert_eq!(unknown["region"], "unknown");
+    assert!(unknown["part"].is_null(), "{unknown}");
     assert_eq!(unknown["passed"], true);
     // Its scaling is unknown too, so the numbers stay raw rather than invented.
     assert_eq!(unknown["unknown_scaling"], true);
@@ -1016,7 +1023,7 @@ fn service_with_profile_and_emulator(
         adapter,
         SessionStore::open_in_memory().unwrap(),
         Arc::new(decoders),
-        SafetyGate::phase1(),
+        common::gate(),
         None,
     )
     .unwrap();
@@ -1142,7 +1149,7 @@ fn capturing_twice_around_a_change_identifies_the_bits_that_moved() {
         "test_body_setting",
         aim_diagnostics::DesiredValue::On,
         USER,
-        "the-owner",
+        common::approve_change("test_body_setting", aim_diagnostics::DesiredValue::On),
     );
     assert!(changed.success, "the change failed: {:?}", changed.error);
 
@@ -1213,7 +1220,7 @@ fn a_write_the_module_accepts_and_ignores_is_reported_as_unverified() {
         "test_body_setting",
         aim_diagnostics::DesiredValue::On,
         USER,
-        "the-owner",
+        common::approve_change("test_body_setting", aim_diagnostics::DesiredValue::On),
     );
 
     assert!(r.success, "the operation ran; what it reports is the point");
@@ -1237,7 +1244,7 @@ fn a_write_the_module_refuses_is_an_error_naming_the_refusal() {
         "test_body_setting",
         aim_diagnostics::DesiredValue::On,
         USER,
-        "the-owner",
+        common::approve_change("test_body_setting", aim_diagnostics::DesiredValue::On),
     );
     assert!(!r.success, "a refused write must not read as a success");
 
@@ -1258,7 +1265,7 @@ fn a_change_to_the_value_already_set_writes_nothing() {
         "test_body_setting",
         aim_diagnostics::DesiredValue::Off,
         USER,
-        "the-owner",
+        common::approve_change("test_body_setting", aim_diagnostics::DesiredValue::Off),
     );
     assert!(r.success);
     let data = r.data.as_ref().unwrap();
@@ -1607,7 +1614,7 @@ fn a_silent_bus_mentions_the_last_time_this_adapter_worked() {
         Box::new(Elm327Adapter::new(Box::new(transport), Elm327Config::fast()));
     let decoders = Arc::new(DecoderSet::generic_obd().unwrap());
     let mut service =
-        DiagnosticService::start(adapter, store, decoders, SafetyGate::phase1(), None).unwrap();
+        DiagnosticService::start(adapter, store, decoders, common::gate(), None).unwrap();
 
     let r = service.connect(USER);
     let codes: Vec<&str> = r.warnings.iter().map(|w| w.code.as_str()).collect();
@@ -1884,7 +1891,7 @@ fn service_on_disk(
         adapter,
         SessionStore::open(db).unwrap(),
         Arc::new(decoders),
-        SafetyGate::phase1(),
+        common::gate(),
         None,
     )
     .unwrap();
@@ -1924,7 +1931,12 @@ fn a_change_blocked_only_by_an_unasked_module_is_offered_and_asking_opens_it() {
         before.checks.iter().filter(|c| !c.passed).map(|c| c.id.as_str()).collect();
     assert_eq!(failed, vec!["mapping_known"]);
 
-    let probe = service.probe_write_gate_for_feature("test_body_setting", USER, Some("the-owner"));
+    let probe = service.probe_write_gate_for_feature(
+        "test_body_setting",
+        aim_diagnostics::DesiredValue::On,
+        USER,
+        common::approve_gate_for_change("test_body_setting", aim_diagnostics::DesiredValue::On),
+    );
     assert!(probe.success, "probe failed: {:?}", probe.error);
     assert_eq!(probe.data.as_ref().unwrap()["writes_open_without_security"], true);
 
@@ -1975,8 +1987,12 @@ fn a_write_gate_measured_before_a_restart_is_still_known_after_it() {
         assert!(first.identify_vehicle(USER).success);
         key_on_engine_off(&emulator);
         prepare_for_write(&mut first);
-        let probe =
-            first.probe_write_gate_for_feature("test_body_setting", USER, Some("the-owner"));
+        let probe = first.probe_write_gate_for_feature(
+            "test_body_setting",
+            aim_diagnostics::DesiredValue::On,
+            USER,
+            common::approve_gate_for_change("test_body_setting", aim_diagnostics::DesiredValue::On),
+        );
         assert!(probe.success, "probe failed: {:?}", probe.error);
     }
 
@@ -2137,7 +2153,7 @@ fn a_uds_only_module_is_cleared_in_its_own_language() {
         |r: &aim_types::ToolResult| r.data.as_ref().unwrap()["dtcs"].as_array().unwrap().len();
     assert_eq!(count(&before), 2);
 
-    let cleared = service.clear_dtcs(Some("ECU_768"), USER, Some("the-owner"));
+    let cleared = service.clear_dtcs(Some("ECU_768"), USER, common::approve_clear(Some("ECU_768")));
     assert!(cleared.success, "{:?}", cleared.error);
     assert_eq!(cleared.data.as_ref().unwrap()["service"], "uds_0x14");
     assert!(cleared.warnings.iter().any(|w| w.code == "cleared_over_uds"));
@@ -2155,4 +2171,55 @@ fn clearing_a_uds_module_still_needs_confirmation() {
     assert_eq!(refused.error.unwrap().code, ErrorCode::ConfirmationRequired);
     let still = service.read_dtcs(Some("ECU_768"), USER);
     assert_eq!(still.data.as_ref().unwrap()["dtcs"].as_array().unwrap().len(), 2);
+}
+
+/// A trouble code about one kind of part says which, where to look and what
+/// it looks like. Read from the code's published range, the same on every
+/// vehicle; nothing here is about where this truck keeps it.
+#[test]
+fn a_code_about_one_kind_of_part_comes_with_what_to_look_for() {
+    let (mut service, _) = connected(ScenarioId::DpfRegen);
+    service.scan_modules(USER);
+    let read = service.read_dtcs(None, USER);
+    assert!(read.success, "{:?}", read.error);
+    let dtcs: Vec<aim_diagnostics::DtcReport> =
+        serde_json::from_value(read.data.unwrap()["dtcs"].clone()).unwrap();
+    assert!(!dtcs.is_empty());
+    for dtc in dtcs.iter().filter(|d| ["P2463", "P242F", "P2002"].contains(&d.code.as_str())) {
+        let part = dtc.part.as_ref().unwrap_or_else(|| panic!("{} names no part", dtc.code));
+        assert_eq!(part.id, "particulate_filter", "{}", dtc.code);
+        assert_eq!(dtc.region, aim_decoders::Region::Exhaust, "{}", dtc.code);
+        assert!(!part.find_it.is_empty() && !part.looks_like.is_empty());
+    }
+}
+
+/// The full scan's faults are placed too. They are three-byte codes, and the
+/// three-byte form was once passed where the two-byte code was wanted, so no
+/// fault from a body or chassis module was ever placed.
+#[test]
+fn a_full_scan_fault_is_placed_by_its_base_code() {
+    let (mut service, _) = connected(ScenarioId::Healthy);
+    let scan = service.scan_all_modules(USER);
+    assert!(scan.success, "{:?}", scan.error);
+    let data = scan.data.unwrap();
+    let wheel_speed = data["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["faults"].as_array().into_iter().flatten())
+        .find(|f| f["base_code"] == "C0035")
+        .expect("the simulated truck holds a wheel speed sensor fault");
+    assert_eq!(wheel_speed["region"], "wheels", "{wheel_speed}");
+    // A zone and no part: the standard gives chassis codes no one kind of part.
+    assert!(wheel_speed["part"].is_null(), "{wheel_speed}");
+
+    // A network fault is a conversation that did not happen. It is nowhere.
+    let lost = data["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["faults"].as_array().into_iter().flatten())
+        .find(|f| f["base_code"] == "U0121")
+        .expect("and a lost-communication fault");
+    assert_eq!(lost["region"], "unknown", "{lost}");
 }

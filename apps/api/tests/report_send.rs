@@ -18,6 +18,7 @@ async fn endpoint(dir: &std::path::Path) -> SocketAddr {
         per_day: 100,
         per_day_bytes: u64::MAX,
         trust_forwarded_for: false,
+        client_ip_header: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

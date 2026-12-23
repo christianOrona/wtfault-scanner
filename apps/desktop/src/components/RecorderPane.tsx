@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // The Flight Recorder. Every adapter request, reply, decision and reading, in
 // order, with no gaps.
 //
@@ -10,6 +11,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionEvent } from "../api/types";
 import { saveFile, savedNote, scanFilename, toCsv } from "./exportFile";
 import { Spinner, localTime } from "./primitives";
+import { ActionMenu, Hint } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+
+const WHAT_IS_THIS =
+  "Every question we asked the car and every answer it gave, in order, exactly as it happened. This is the proof behind every number in the app.";
 
 const KINDS = [
   "all", "adapter", "dtc", "measurement", "module", "safety", "tool", "session",
@@ -34,6 +40,7 @@ export function RecorderPane({
   const [filter, setFilter] = useState<Filter>("all");
   const [follow, setFollow] = useState(true);
   const [savedTo, setSavedTo] = useState<string | null>(null);
+  const phone = useIsPhone();
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<number, HTMLDivElement>());
 
@@ -58,18 +65,87 @@ export function RecorderPane({
     if (follow && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [shown.length, follow]);
 
+  // Defined once for the desktop's Export button and the phone's menu.
+  const exportShown = () =>
+    void saveFile(
+      // The filter is in the name. A file holding a filtered view and
+      // called "recorder" would read as the whole recording, which is
+      // the sort of quiet lie this pane exists to prevent.
+      scanFilename(filter === "all" ? "recorder" : `recorder-${filter}`, null, "csv"),
+      toCsv(
+        ["seq", "timestamp", "kind", "detail", "raw"],
+        shown.map((e) => [e.seq, e.timestamp, e.kind.kind, plain(e), raw(e)]),
+      ),
+    )
+      .then((r) => setSavedTo(savedNote(r)))
+      .catch(() => setSavedTo("could not save"));
+
+  const status = (
+    <>
+      {socket === "connecting" && <Spinner label="connecting" />}
+      {socket === "open" && !live && <Spinner label="replaying backlog" />}
+      {live && <span className="pill"><span className="dot ready" />live</span>}
+      {socket === "closed" && <span className="pill"><span className="dot" />stream closed</span>}
+      {recovering && <Spinner label="re-reading a gap" />}
+    </>
+  );
+
   return (
-    <div className="pane" style={{ display: "flex", flexDirection: "column", padding: 0 }}>
+    <div className="pane recorder" style={{ display: "flex", flexDirection: "column", padding: 0 }}>
+      {phone ? (
+        // One line of title and state, then the kinds as chips: a select and
+        // a checkbox and a button beside a title took three lines on a phone
+        // and left the log a strip at the bottom.
+        <div className="recorder-head">
+          <div className="row recorder-title">
+            <strong>Flight recorder</strong>
+            <Hint>{WHAT_IS_THIS}</Hint>
+            {status}
+            <span className="recorder-menu">
+              <ActionMenu
+                title="Flight recorder"
+                items={[
+                  {
+                    label: follow ? "Stop following new events" : "Follow new events",
+                    detail: follow
+                      ? "The list stays where you scroll it."
+                      : "The list jumps to each new event as it arrives.",
+                    onSelect: () => setFollow((f) => !f),
+                  },
+                  {
+                    label: filter === "all" ? "Export all events" : `Export ${filter} events`,
+                    detail: "Write these events to a file, including the raw adapter lines.",
+                    disabled: !shown.length,
+                    onSelect: exportShown,
+                  },
+                ]}
+              />
+            </span>
+          </div>
+          <div className="recorder-chips" role="group" aria-label="Show">
+            {KINDS.map((k) => (
+              <button
+                key={k}
+                className="chip"
+                aria-pressed={filter === k}
+                onClick={() => setFilter(k)}
+              >
+                {k}
+              </button>
+            ))}
+          </div>
+          <div className="faint recorder-count">
+            {filter === "all" ? `${events.length} events` : `${shown.length} of ${events.length} events`}
+            {!follow && " · not following"}
+          </div>
+        </div>
+      ) : (
       <div className="row" style={{ padding: "10px 16px", borderBottom: "1px solid var(--line)", justifyContent: "space-between" }}>
         <div className="row">
-          <strong>Flight recorder</strong>
-          <span className="term" title="Every question we asked the car and every answer it gave, in order, exactly as it happened. This is the proof behind every number in the app.">what is this?</span>
+          <strong className="desk-caption"><Glyph name="record" size={19}/> Event log</strong>
+          <span className="term" title={WHAT_IS_THIS}>what is this?</span>
           <span className="faint">{events.length} events</span>
-          {socket === "connecting" && <Spinner label="connecting" />}
-          {socket === "open" && !live && <Spinner label="replaying backlog" />}
-          {live && <span className="pill"><span className="dot ready" />live</span>}
-          {socket === "closed" && <span className="pill"><span className="dot" />stream closed</span>}
-          {recovering && <Spinner label="re-reading a gap" />}
+          {status}
         </div>
         <div className="row">
           <select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
@@ -82,27 +158,15 @@ export function RecorderPane({
           <button
             disabled={!shown.length}
             title="Write these events to a file, including the raw adapter lines"
-            onClick={() =>
-              void saveFile(
-                // The filter is in the name. A file holding a filtered view and
-                // called "recorder" would read as the whole recording, which is
-                // the sort of quiet lie this pane exists to prevent.
-                scanFilename(filter === "all" ? "recorder" : `recorder-${filter}`, null, "csv"),
-                toCsv(
-                  ["seq", "timestamp", "kind", "detail", "raw"],
-                  shown.map((e) => [e.seq, e.timestamp, e.kind.kind, plain(e), raw(e)]),
-                ),
-              )
-                .then((r) => setSavedTo(savedNote(r)))
-                .catch(() => setSavedTo("could not save"))
-            }
+            onClick={exportShown}
           >
             Export
           </button>
         </div>
       </div>
+      )}
       {savedTo && (
-        <div className="faint" style={{ padding: "6px 16px" }}>
+        <div className="faint recorder-saved" style={{ padding: "6px 16px" }}>
           {savedTo}
           {filter !== "all" && savedTo !== "could not save" && ` — ${filter} events only`}
         </div>
@@ -195,9 +259,18 @@ function describe(e: SessionEvent): React.ReactNode {
     case "safety_decision":
       return (
         <span className={k.allowed ? "" : "cls-bus_error"}>
-          {String(k.operation)} [{String(k.level)}] {k.allowed ? "allowed" : "REFUSED"} for{" "}
-          {String(k.initiator)}
+          {String(k.operation)} [{k.level == null ? "not a known operation" : String(k.level)}]{" "}
+          {k.allowed ? "allowed" : "REFUSED"} for {String(k.initiator)}
+          {k.approval ? ` - ${String(k.approval)}` : ""}
           {k.reason ? ` - ${String(k.reason)}` : ""}
+        </span>
+      );
+    case "config_write":
+      return (
+        <span className={k.outcome === "verified" ? "" : "cls-bus_error"}>
+          {String(k.feature_id)}: {String(k.did)} on {String(k.module)}, {String(k.before)} to{" "}
+          {String(k.intended)}. Module answered {String(k.reply)}, read back{" "}
+          {k.read_back == null ? "nothing" : String(k.read_back)}: {String(k.outcome)}
         </span>
       );
     case "tool_invoked":

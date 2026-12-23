@@ -44,3 +44,6 @@ scorecards/
 
 # aider (the local agent) writes this cache into whatever tree it runs in.
 .aider*
+
+# Secrets for the report endpoint's tunnel (docs/REPORTS.md).
+apps/report-endpoint/.env

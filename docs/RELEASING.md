@@ -52,6 +52,12 @@ as a chore for later.
 `docs/HANDOFF.md` is the original specification, not a worklog. It has not
 changed since the initial commit and a release does not touch it.
 
+**Read the README against what this release contains.** Its download button
+leads to the latest release, and it is edited on `main` between releases, so
+it can describe something the download does not have yet (#67). This is the
+one moment it can be made true: anything it says "arrives with the next
+release" either arrives now and loses those words, or still does not.
+
 ## 4. Bump the version — in more places than you think
 
 **Four files CI cross-checks.** The workflow refuses to build if these disagree
@@ -146,6 +152,14 @@ the version before it.
 
 ## Traps
 
+- **Wait for both Windows installers before launching the release executable.**
+  Tauri temporarily patches the executable for each installer. Opening it during
+  packaging can lock the file and leave the first installer's marker in place.
+  If a retry warns that `__TAURI_BUNDLE_TYPE` is missing, close the app and
+  rebuild the executable before packaging again. For a local build, run
+  `cargo clean --release -p ai-mechanic-desktop` in `apps/desktop/src-tauri`,
+  then `npx tauri build --ci` in `apps/desktop`. Check the log for both
+  `msi` and `nsis` patch steps.
 - **Testing the release-notes extraction locally gives a false negative.** The
   workflow pulls the changelog section with `awk` using `"^## \\[" v "\\]"`.
   Under gawk that builds a character class and matches nothing; CI runs on

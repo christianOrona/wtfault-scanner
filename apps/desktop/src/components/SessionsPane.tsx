@@ -1,14 +1,18 @@
+import { Glyph } from "./Instruments";
 // Session history. Readable whether or not an adapter is connected - and only
 // persisted at all when the server was started with --db, which is worth
 // saying out loud rather than showing an empty list.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, describeError, type ImportSummary, type SessionDetail } from "../api/client";
 import type { Health, Measurement, SessionSummary } from "../api/types";
 import { ErrorBanner, Spinner, localTime } from "./primitives";
 import { saveFile, savedNote, scanFilename, toCsv } from "./exportFile";
 import { PaneIntro } from "../explain";
-import { CompareSessions } from "./CompareSessions";
+import { CompareSessions, dateTime } from "./CompareSessions";
+import { ActionMenu, Disclosure } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 export function SessionsPane({ health }: { health: Health | null }) {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
@@ -16,6 +20,12 @@ export function SessionsPane({ health }: { health: Health | null }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const phone = useIsPhone();
+  // On a phone, comparing two scans is a screen of its own, opened from the
+  // list. Below a long list it was a pair of pickers nobody scrolled to.
+  const [comparing, setComparing] = useState(false);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -130,13 +140,104 @@ export function SessionsPane({ health }: { health: Health | null }) {
     api.measurements(selected).then((r) => setMeasurements(r.measurements)).catch(() => {});
   }, [selected]);
 
+  const view: "list" | "detail" | "compare" =
+    selected && detail ? "detail" : phone && comparing ? "compare" : "list";
+
+  // Back leaves a session or the comparison before it leaves the screen.
+  const closeSession = useCallback(() => setSelected(null), []);
+  const closeCompare = useCallback(() => setComparing(false), []);
+  useBackHandler(phone && !!selected, closeSession);
+  useBackHandler(phone && comparing && !selected, closeCompare);
+
+  // The list and the screens opened from it share one scroller. A session
+  // opens at its top, and Back puts the list back where it was.
+  useLayoutEffect(() => {
+    if (!phone || !paneRef.current) return;
+    paneRef.current.scrollTop = view === "list" ? listScroll.current : 0;
+  }, [view, phone]);
+
+  function leaveList(go: () => void) {
+    if (view === "list") listScroll.current = paneRef.current?.scrollTop ?? 0;
+    go();
+  }
+
+  const exportTranscript = (d: SessionDetail) =>
+    // No VIN in the name: the point of this file is that it has none.
+    void api
+      .exportTranscript(d.session.id, scanFilename("replay", null, "transcript"))
+      .then((r) => setSavedTo(savedNote(r)))
+      .catch((e) => setSavedTo(`Could not export the transcript: ${describeError(e).message}`));
+
+  const exportEverything = (d: SessionDetail) =>
+    void saveFile(
+      scanFilename("session", d.vehicle?.vin ?? null, "csv"),
+      sessionCsv(d, measurements ?? []),
+    )
+      .then((r) => setSavedTo(savedNote(r)))
+      .catch(() => setSavedTo("could not save"));
+
+  const TRANSCRIPT_HELP =
+    "Every command sent to the adapter and every reply, with the VIN replaced. Replays without the vehicle.";
+  const IMPORT_HELP =
+    "Bring in a database exported from another device. You are shown what it would add first.";
+  const EXPORT_HELP =
+    "One file holding every session here, with timestamps, readings and the raw exchanges. Another install can open it.";
+
   // Opening a session takes over the pane rather than appending below the
   // list. The old arrangement put everything under the fold, and the only
   // signal that it was there was the scrollbar changing size - which is not a
   // signal, it is an accident somebody has to notice.
-  if (selected && detail) {
+  if (view === "detail" && detail) {
+    const sendButton = sendTo && (
+      <button
+        title="Posts the same text Export transcript saves: every command sent to the adapter and every reply in this session, with the VIN replaced. Export it first to read exactly what is sent."
+        onClick={() => void sendTranscript(detail.session.id)}
+        disabled={sending}
+      >
+        {sending ? "Sending…" : `Send transcript to ${new URL(sendTo).host}`}
+      </button>
+    );
+    const sendNote = sendTo && (
+      <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
+        Send transcript posts this session to {sendTo}: every command sent to the
+        adapter and every reply, with the VIN replaced, which is the same text Export
+        transcript saves. Nothing is sent unless you press it.
+        {sendTo.startsWith("http://") && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]?/.test(sendTo)
+          ? " It is not encrypted on the way."
+          : ""}
+      </div>
+    );
+    if (phone) {
+      return (
+        <div className="pane sessions-pane" ref={paneRef}>
+          <button className="pm-back" onClick={closeSession}>‹ All sessions</button>
+          <div className="row session-detail-head" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+            <div style={{ minWidth: 0 }}>
+              <strong>{dateTime(detail.session.started_at)}</strong>
+              <div className="faint">{detail.session.label ?? "Unlabelled"}</div>
+            </div>
+            <ActionMenu
+              title="This session"
+              items={[
+                { label: "Export transcript", detail: TRANSCRIPT_HELP, onSelect: () => exportTranscript(detail) },
+                {
+                  label: "Export everything",
+                  detail: "One CSV with the vehicle, modules, codes and readings, VIN included.",
+                  onSelect: () => exportEverything(detail),
+                },
+              ]}
+            />
+          </div>
+          {sendButton}
+          {sendNote}
+          {savedTo && <div className="faint" style={{ marginBottom: 10 }}>{savedTo}</div>}
+          <ErrorBanner error={error} />
+          <SessionDetailView detail={detail} measurements={measurements} phone />
+        </div>
+      );
+    }
     return (
-      <div className="pane">
+      <div className="pane" ref={paneRef}>
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
           <div className="row" style={{ gap: 10 }}>
             <button onClick={() => setSelected(null)}>← All sessions</button>
@@ -146,37 +247,11 @@ export function SessionsPane({ health }: { health: Health | null }) {
             <span className="faint">{localTime(detail.session.started_at)}</span>
           </div>
           <div className="row" style={{ gap: 8 }}>
-            <button
-              title="Every command sent to the adapter and every reply, with the VIN replaced. Replays without the vehicle."
-              onClick={() =>
-                // No VIN in the name: the point of this file is that it has none.
-                void api
-                  .exportTranscript(detail.session.id, scanFilename("replay", null, "transcript"))
-                  .then((r) => setSavedTo(savedNote(r)))
-                  .catch((e) => setSavedTo(`Could not export the transcript: ${describeError(e).message}`))
-              }
-            >
+            <button title={TRANSCRIPT_HELP} onClick={() => exportTranscript(detail)}>
               Export transcript
             </button>
-            {sendTo && (
-              <button
-                title="Posts the same text Export transcript saves: every command sent to the adapter and every reply in this session, with the VIN replaced. Export it first to read exactly what is sent."
-                onClick={() => void sendTranscript(detail.session.id)}
-                disabled={sending}
-              >
-                {sending ? "Sending…" : `Send transcript to ${new URL(sendTo).host}`}
-              </button>
-            )}
-            <button
-              onClick={() =>
-                void saveFile(
-                  scanFilename("session", detail.vehicle?.vin ?? null, "csv"),
-                  sessionCsv(detail, measurements ?? []),
-                )
-                  .then((r) => setSavedTo(savedNote(r)))
-                  .catch(() => setSavedTo("could not save"))
-              }
-            >
+            {sendButton}
+            <button onClick={() => exportEverything(detail)}>
               Export everything
             </button>
           </div>
@@ -184,57 +259,92 @@ export function SessionsPane({ health }: { health: Health | null }) {
         {savedTo && (
           <div className="faint" style={{ marginBottom: 10 }}>{savedTo}</div>
         )}
-        {sendTo && (
-          <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
-            Send transcript posts this session to {sendTo}: every command sent to the
-            adapter and every reply, with the VIN replaced, which is the same text Export
-            transcript saves. Nothing is sent unless you press it.
-            {sendTo.startsWith("http://") && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]?/.test(sendTo)
-              ? " It is not encrypted on the way."
-              : ""}
-          </div>
-        )}
+        {sendNote}
         <ErrorBanner error={error} />
         <SessionDetailView detail={detail} measurements={measurements} />
       </div>
     );
   }
 
+  if (view === "compare" && sessions) {
+    return (
+      <div className="pane sessions-pane" ref={paneRef}>
+        <button className="pm-back" onClick={closeCompare}>‹ All sessions</button>
+        <CompareSessions sessions={sessions} />
+      </div>
+    );
+  }
+
+  const picker = (
+    <input
+      ref={filePicker}
+      type="file"
+      accept=".sqlite,application/octet-stream"
+      style={{ display: "none" }}
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        // Cleared so that choosing the same file again still fires.
+        e.target.value = "";
+        if (file) void previewImport(file);
+      }}
+    />
+  );
+
   return (
-    <div className="pane">
+    <div className="pane sessions-pane" ref={paneRef}>
       <PaneIntro kind="concept" id="session" />
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <strong>Sessions</strong>
-        <div className="row" style={{ gap: 8 }}>
-          <input
-            ref={filePicker}
-            type="file"
-            accept=".sqlite,application/octet-stream"
-            style={{ display: "none" }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              // Cleared so that choosing the same file again still fires.
-              e.target.value = "";
-              if (file) void previewImport(file);
-            }}
+      {phone ? (
+        <div className="row sessions-head" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+          <div className="row">
+            <strong>Sessions</strong>
+            {(busy || importing || copying) && <Spinner />}
+          </div>
+          {picker}
+          {/* The database export carries every VIN on this device, so its
+              warning rides on the row that does it rather than a paragraph
+              above the list. */}
+          <ActionMenu
+            title="Sessions"
+            items={[
+              {
+                label: "Import database",
+                detail: IMPORT_HELP,
+                disabled: importing,
+                onSelect: () => filePicker.current?.click(),
+              },
+              {
+                label: "Export database",
+                detail: `${EXPORT_HELP} It holds every VIN here: keep it to yourself; a session's transcript is the one made to pass on.`,
+                disabled: copying || !sessions?.length,
+                onSelect: () => void exportDatabase(),
+              },
+              { label: "Refresh", disabled: busy, onSelect: () => void load() },
+            ]}
           />
+        </div>
+      ) : (
+      <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
+        <strong className="desk-caption"><Glyph name="clock" size={19}/> Saved visits</strong>
+        <div className="row" style={{ gap: 8 }}>
+          {picker}
           <button
-            title="Bring in a database exported from another device. You are shown what it would add first."
+            title={IMPORT_HELP}
             onClick={() => filePicker.current?.click()}
             disabled={importing}
           >
-            {importing && !incoming ? <Spinner /> : "Import database"}
+            <Glyph name="up" size={19}/>{importing && !incoming ? <Spinner /> : "Import database"}
           </button>
           <button
-            title="One file holding every session here, with timestamps, readings and the raw exchanges. Another install can open it."
+            title={EXPORT_HELP}
             onClick={() => void exportDatabase()}
             disabled={copying || !sessions?.length}
           >
-            {copying ? <Spinner /> : "Export database"}
+            <Glyph name="download" size={19}/>{copying ? <Spinner /> : "Export database"}
           </button>
           <button onClick={() => void load()} disabled={busy}>{busy ? <Spinner /> : "Refresh"}</button>
         </div>
       </div>
+      )}
       {savedTo && (
         <div className="faint" style={{ marginBottom: 10 }}>
           {savedTo}
@@ -258,7 +368,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
               Left out, <span className="mono">{s.id}</span>: {s.reason}.
             </div>
           ))}
-          <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>
+          <div className="faint small-print" style={{ fontSize: 12, marginTop: 8 }}>
             Nothing already here is replaced by anything older, and importing the same file twice
             adds nothing the second time. An import cannot be undone.
           </div>
@@ -274,7 +384,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
           </div>
         </div>
       )}
-      {!!sessions?.length && (
+      {!phone && !!sessions?.length && (
         <div className="faint" style={{ fontSize: 12, marginBottom: 10 }}>
           The database export is everything recorded on this device, VINs included. Keep it to
           yourself; a session's transcript is the one made to pass on.
@@ -283,19 +393,62 @@ export function SessionsPane({ health }: { health: Health | null }) {
 
       <ErrorBanner error={error} />
 
+      {/* Not saving is a fact worth saying anywhere. The advice about a
+          command-line flag is for somebody running the server by hand; the
+          phone app starts its own engine and cannot be given flags. */}
       {health && !health.database && (
         <div className="banner info">
           <span className="b-code">in-memory</span>
-          <span>
-            This server was started without <code>--db</code>, so nothing is written to disk and
-            history disappears when it stops. Restart with <code>--db ./sessions.sqlite</code> to keep it.
-          </span>
+          {phone ? (
+            <span>Sessions are not being saved on this device. History disappears when the app stops.</span>
+          ) : (
+            <span>
+              This server was started without <code>--db</code>, so nothing is written to disk and
+              history disappears when it stops. Restart with <code>--db ./sessions.sqlite</code> to keep it.
+            </span>
+          )}
         </div>
       )}
 
       {sessions && !sessions.length && <div className="empty">No sessions recorded yet.</div>}
 
-      {!!sessions?.length && (
+      {phone && sessions && sessions.length > 1 && (
+        <button className="sessions-compare" onClick={() => leaveList(() => setComparing(true))}>
+          Compare two scans
+        </button>
+      )}
+
+      {phone && !!sessions?.length && (
+        <div className="session-list">
+          {sessions.map((s) => (
+            <button
+              key={s.session.id}
+              className="session-row"
+              onClick={() => leaveList(() => setSelected(s.session.id))}
+            >
+              <span className="session-row-main">
+                <span className="session-row-when">
+                  {dateTime(s.session.started_at)}
+                  {!s.session.ended_at && <span className="tag" style={{ marginLeft: 6 }}>open</span>}
+                </span>
+                <span className={s.session.label ? "session-row-label" : "session-row-label faint"}>
+                  {s.session.label ?? "Unlabelled"}
+                </span>
+                <span className="session-row-vin mono faint">
+                  {s.vehicle?.vin ? `VIN …${s.vehicle.vin.slice(-8)}` : "vehicle not identified"}
+                </span>
+                <span className="session-row-counts faint">
+                  {some(s.module_count, "module")} · {some(s.dtc_count, "code")} ·{" "}
+                  {some(s.measurement_count, "reading")}
+                </span>
+              </span>
+              <span className="session-row-chevron" aria-hidden="true">›</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {!phone && !!sessions?.length && (
         <table>
           <thead>
             <tr>
@@ -326,7 +479,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
         </table>
       )}
 
-      {sessions && sessions.length > 1 && <CompareSessions sessions={sessions} />}
+      {!phone && sessions && sessions.length > 1 && <CompareSessions sessions={sessions} />}
 
     </div>
   );
@@ -401,10 +554,13 @@ function Field({ k, v }: { k: string; v: string | null }) {
 function SessionDetailView({
   detail,
   measurements,
+  phone = false,
 }: {
   detail: SessionDetail;
   measurements: Measurement[] | null;
+  phone?: boolean;
 }) {
+  if (phone) return <SessionDetailPhone detail={detail} measurements={measurements} />;
   return (
     <div className="section">
   <h2>Session {detail.session.id}</h2>
@@ -517,6 +673,153 @@ function SessionDetailView({
         {detail.event_count} recorded events. The full exchange behind every number above is in
         the flight recorder; tests, diagnoses and agent traces are empty in this build.
       </div>
+    </div>
+  );
+}
+
+/** How many readings a phone lists before asking. A session can hold
+ *  hundreds, and a list that long is a scroll nobody finishes. */
+const READINGS_STEP = 50;
+
+/**
+ * The same session, laid out for a phone: the vehicle as label and value
+ * rows, and each kind of record as a section that opens on a tap, its count
+ * in the title. Codes open by default; they are what people come back for.
+ */
+function SessionDetailPhone({
+  detail,
+  measurements,
+}: {
+  detail: SessionDetail;
+  measurements: Measurement[] | null;
+}) {
+  const [shownReadings, setShownReadings] = useState(READINGS_STEP);
+  const v = detail.vehicle;
+  return (
+    <div className="session-detail-phone">
+      {v && (
+        <div className="card">
+          <div className="kv-list">
+            <KV k="VIN" v={v.vin} mono />
+            <KV k="Make" v={v.make} />
+            <KV k="Year" v={v.year != null ? String(v.year) : null} />
+            <KV k="Model" v={v.model} />
+          </div>
+          <div className="faint small-print" style={{ marginTop: 8 }}>
+            Only what the VIN standard encodes is filled in. Model, trim and engine stay empty
+            because this build has no licensed VIN database and will not guess.
+          </div>
+        </div>
+      )}
+
+      {!!detail.dtcs.length && (
+        <Disclosure summary={`Codes recorded (${detail.dtcs.length})`} defaultOpen>
+          <div className="record-list">
+            {detail.dtcs.map((d, i) => (
+              <div className="record-item" key={`${d.code}-${d.status}-${i}`}>
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="mono" style={{ fontWeight: 600 }}>{d.code}</span>
+                  <span className={`tag ${d.status}`}>{d.status}</span>
+                  <span className="faint">{d.occurrence}x</span>
+                </div>
+                <div className={d.description ? undefined : "faint"}>
+                  {d.description ?? "not in the catalog"}
+                </div>
+                <div className="faint small-print">read {dateTime(d.read_at)}</div>
+              </div>
+            ))}
+          </div>
+        </Disclosure>
+      )}
+
+      {!!detail.modules.length && (
+        <Disclosure summary={`Modules (${detail.modules.length})`}>
+          <div className="record-list">
+            {detail.modules.map((m) => (
+              <div className="record-item" key={m.id}>
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="mono" style={{ fontWeight: 600 }}>{m.module_key}</span>
+                  <span className="mono faint">{m.address}</span>
+                </div>
+                <div className={m.name ? undefined : "faint"}>{m.name ?? "did not report a name"}</div>
+                {m.protocol && <div className="faint mono small-print">{m.protocol}</div>}
+              </div>
+            ))}
+          </div>
+        </Disclosure>
+      )}
+
+      {/* Readings were never shown here at all. The old view reported a count
+          of events and stopped, which is most of why this read as a summary of
+          a session rather than the session. */}
+      {!!measurements?.length && (
+        <Disclosure summary={`Readings (${measurements.length})`}>
+          <div className="record-list">
+            {measurements.slice(0, shownReadings).map((m, i) => (
+              <div className="record-item" key={`${m.signal_id}-${i}`}>
+                <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+                  <span className="mono record-name">{m.signal_id}</span>
+                  <span className="mono">
+                    {m.value ?? m.text_value ?? <span className="faint">-</span>}
+                    {m.unit ? ` ${m.unit}` : ""}
+                  </span>
+                </div>
+                {/* The bytes the value was decoded from. This is what makes a
+                    reading checkable rather than merely readable. */}
+                <div className="faint small-print">
+                  {m.raw_value && <span className="mono">raw {m.raw_value} · </span>}
+                  {localTime(m.timestamp)}
+                </div>
+              </div>
+            ))}
+          </div>
+          {measurements.length > shownReadings && (
+            <button
+              className="record-more"
+              onClick={() => setShownReadings((n) => n + READINGS_STEP * 2)}
+            >
+              Show more ({(measurements.length - shownReadings).toLocaleString()} left)
+            </button>
+          )}
+        </Disclosure>
+      )}
+
+      {!!detail.connections.length && (
+        <Disclosure summary={`Connections (${detail.connections.length})`}>
+          <div className="record-list">
+            {detail.connections.map((c) => (
+              <div className="record-item" key={c.id}>
+                <div className="mono">{c.adapter_id}</div>
+                <div className="faint">
+                  {c.transport}
+                  {c.firmware ? ` · firmware ${c.firmware}` : ""}
+                </div>
+                <div className="faint small-print">
+                  {dateTime(c.connected_at)} to{" "}
+                  {c.disconnected_at ? localTime(c.disconnected_at) : "still open"}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Disclosure>
+      )}
+
+      <div className="card faint" style={{ marginTop: 10 }}>
+        {detail.event_count} recorded events. The full exchange behind every number above is in
+        the flight recorder; tests, diagnoses and agent traces are empty in this build.
+      </div>
+      <div className="faint mono small-print session-id">Session {detail.session.id}</div>
+    </div>
+  );
+}
+
+/** One label and value, on a line of their own: the phone's answer to a
+ *  row of four columns. */
+function KV({ k, v, mono = false }: { k: string; v: string | null; mono?: boolean }) {
+  return (
+    <div className="kv-row">
+      <span className="faint kv-label">{k}</span>
+      <span className={mono ? "mono kv-val" : "kv-val"}>{v ?? <span className="faint">not reported</span>}</span>
     </div>
   );
 }

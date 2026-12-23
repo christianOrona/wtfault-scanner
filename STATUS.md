@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-10-04**
+Last reviewed: **2026-12-17**
 
 ---
 
@@ -13,13 +13,18 @@ Evidence, not intention. Everything here has run against a vehicle.
 
 | | |
 |---|---|
-| Vehicles seen | 4 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
+| Vehicles seen | 5 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey, 2016 Mazda3), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
 | Adapters | FTDI USB at 500000 baud, Bluetooth ELM327 clone at 38400, OBDLink MX+ (STN) |
-| Sessions recorded | 41 on a real adapter |
-| Adapter exchanges logged | ~54,500 |
+| Phones | Pixel 9 (Android 17) over Bluetooth to the STN adapter: one 71-minute drive in the 2019 F-250 |
+| Sessions recorded | 44 on a real adapter |
+| Adapter exchanges logged | ~74,400 |
 
-OBD-II services 01–0A, UDS 0x10/0x19/0x22/0x27/0x2E/0x3E, full-bus module sweep,
+OBD-II services 01–0A, UDS 0x10/0x19/0x22/0x2E/0x3E, full-bus module sweep,
 Mode 06, readiness, live data, session comparison, flight recorder.
+
+UDS 0x27 is sent in one form only: a seed request, to learn whether a module
+has security access at all. No key is ever sent, and nothing here unlocks a
+module.
 
 A guided procedure reached its measured state on a real engine for the first
 time on 2026-09-11: `warm_idle` went `waiting` → `holding` → `measured` at 86 °C
@@ -36,6 +41,36 @@ measured a case where four bytes read back correctly and nothing moved.
 ## Findings from real sessions
 
 Mined from the local session database. These are measured counts, not guesses.
+
+### A phone drive lost half its readings to Android's app freezer
+
+A 71-minute drive in the 2019 F-250 on 2026-12-16, live data on a Pixel 9 over
+Bluetooth (an STN adapter: it answers `STPX`), six signals from the ECM at 7E8.
+13,898 readings were recorded, every one the phone showed, none negative and
+none out of order. But the stream stopped three times, for 2, 21 and 15
+minutes, 38 minutes in all. Each stop began 20 to 70 seconds after the app left
+the screen and ended the second it came back, matched against Android's own
+usage log; the request in flight at the time reported `elapsed_ms` of up to
+1,253,815. The adapter dropped the Bluetooth link during the two long ones and
+the core reconnected each time.
+
+**Fixed.** The app now runs a foreground service, with a notification, while
+an adapter is linked, so Android cannot freeze it. A link the adapter drops
+keeps the service for 90 seconds, because the reconnect usually happens with
+the app off screen and Android refuses to start the service from there.
+Not yet measured on a drive.
+
+Also measured, as a baseline for this truck: coolant held 84–91 °C (mean
+86.6), intake air 13–42 °C, manifold pressure 94–245 kPa absolute (96 at
+idle), up to 2,936 rpm and 126 km/h, mean load 25%. No codes; warm-ups since
+cleared reads 255, the counter's ceiling. One request for six PIDs took about
+1.7 s, each PID answered alone in 120–360 ms.
+
+The phone showed negative numbers when slowing down, which no reading was.
+The trend chart padded its axis 12% past the readings, so a speed chart
+ending at 0 labelled its bottom about −15, and a truck standing still got an
+axis of −1 to 1. **Fixed**: a reading that never goes below zero gets an axis
+that starts at zero at the lowest.
 
 ### The first vehicle that is not a Ford
 
@@ -54,13 +89,37 @@ results were read from the engine. What it showed that the truck could not:
 - **Its engine has no PID 05.** It lists 59 service 01 PIDs, and coolant
   temperature, intake air temperature and air flow are only on 67, 68 and 66.
   This build decoded none of them, so the car had no coolant temperature at
-  all and *Warm idle* could never see a warm engine. Decoders for 66, 67, 68
-  and A6 (odometer) are **added, unverified**; the guided tests still ask for
-  PID 05. Eighteen of its PIDs have no decoder.
+  all and *Warm idle* could never see a warm engine. **Fixed, in the
+  simulator**: whatever asks for one of the three older readings is given the
+  newer PID on an engine that lists that and not the older one, and the
+  simulated Odyssey now lacks 05, 0F and 10 as the real one does. Decoders for
+  66, 67, 68 and A6 (odometer) are unverified. Its recorded replies decode to
+  87 and 57 degC on two coolant sensors with the gauge at about half, 60 degC
+  intake air and 4.75 g/s of air: plausible, and checked against nothing else
+  the car said.
+- **Its recorded odometer reply is ten miles from the dash.** `00 06 B0 1C`
+  decodes to 43,830.0 km, which is 27,234.7 miles; the owner read 27,224.
+  Either the layout is right and one digit was misread, or it is wrong by
+  0.04 %. Not settled, and PID A6 stays unverified.
+- **Ten more of its PIDs are decoded, none of them read yet.** Wide-range
+  oxygen sensor voltage and lambda (24, 28), fuel tank vapour pressure (32),
+  secondary oxygen sensor trims (55-58), engine friction (8E) and the two PID
+  lists above 80. Its first session asked for none of them, so nothing recorded
+  checks them. Five have no decoder: 13, 6C, 9D, 9E and 9F. PID 41 has been
+  decoded since, and has not been read either.
 - **Every module refused every standard identification identifier**
   (`7F 22 31` to F187, F188, F18A, F191, F195, F197 and Ford's two), so 11 of
   13 are still listed by address. The engine and transmission name themselves
   and report a calibration identification through service 09.
+  **Built, not yet seen on a car** (#15): Hondas report a part number at F181,
+  which that visit never asked. It is now asked on a Honda, and
+  `vehicle-profiles/honda/modules.yaml` names a module by its base, from
+  openpilot's public Odyssey part numbers at the addresses this car answered
+  on. Adding it showed the module-name model was Ford-shaped: Ford's
+  identifiers, part-number shape and make were in the code. They are data now,
+  and Honda added no Honda code. The recording replayed with F181 replies
+  added names five more modules; one (18DAF128) never reaches F181, because
+  its first identification request got no answer at all.
 - **Those calibration identifications were read and kept nowhere.** **Fixed**:
   the software identity read stores them on the module.
 - **One module's fault list was cut off** at 97 of 163 bytes, twice: it
@@ -75,6 +134,41 @@ results were read from the engine. What it showed that the truck could not:
 
 The owner read 27,224 on the odometer that day, which is what PID A6 will be
 checked against.
+
+### A Mazda, and its as-built file
+
+A 2016 Mazda3 through the OBDLink MX+ on 2026-12-11: two sessions, about
+4,950 exchanges. The main bus is 11-bit CAN at 500 kbit/s with 15 modules; the
+second, on pins 3 and 11, runs at 125 kbit/s with four. The VIN decodes as
+"Mazda (Japan)", 2016, with no model.
+
+- **Its body modules answer Ford's own identifiers.** 720, 726, 731, 737 and
+  7B7 refused the standard names (F187, F18A, F195, F197) and gave part
+  numbers through F111, F113 and F188, as the F-250 does. 726 also answered
+  F191.
+- **Its as-built file is Ford's format**, lines labelled like `726-01-01`
+  with a closing checksum byte, for the same five modules, and all five were
+  awake on the bus. The import refused it because it allowed Ford's marques
+  only. **Fixed**: Mazda files are accepted.
+- **Whether its blocks follow Ford's numbering is not measured.** Nothing read
+  `DE00`-`DEFF` on those modules, so block N ↔ `0xDE00 + (N - 1)` is
+  still Ford-only evidence, and the app says so on a Mazda until a comparison
+  against the live modules settles it.
+- 7F1 refused to report its faults.
+
+### Self-tests were shown under the wrong names
+
+Found at a desk on 2026-10-12, from the Odyssey's recording. Its engine reports
+self-test results at 01, 02, 05, 06, 21, 22, 31, 35, 36, 3A, 3C, 3D, 81, 82
+and A2 to A7: a petrol V6's oxygen sensors, catalysts, valve timing, vapour
+leak checks, fuel system and six cylinders. The table this build shipped
+called 3A valve timing, 3D a filler-cap leak check, 81 and 82 NOx
+aftertreatment, and had no name for 35 or 36. It had been wrong from 39
+upward since the first commit, and the simulator had been written to match it.
+
+**Fixed.** The names follow SAE J1979 as python-OBD lists them, which is what
+the Odyssey's own set of ids fits. Pass, fail and margin never used the name
+and were not affected. Not looked at on a vehicle since.
 
 ### Certain PIDs time out repeatedly and we keep asking
 
@@ -222,9 +316,31 @@ removed, not yet against the 2012 truck.
 
 ## What is built
 
-- **Configuration writes**, behind a typed confirmation, the full precondition
-  list, and mandatory read-back verification. A module answering "accepted" is
-  not treated as a changed setting.
+- **What a failing part looks like and roughly where it is.** A turning 3D
+  vehicle in one of four typical shapes, with the area a finding is in lit up
+  inside it. Seventeen kinds
+  of part, each with a drawing, a description and where to look, shown for a
+  trouble code, a full-scan fault, a self-test that is failing or close to it,
+  and an inspection finding. Read from the published ranges of generic codes
+  and self-test ids, never from a model. Looked at in the running app against
+  the virtual truck; no inspection with a real model has been run with it.
+- **Configuration writes**, behind an approval the core issues for one
+  specific change, the full precondition list, and mandatory read-back
+  verification. A module answering "accepted" is not treated as a changed
+  setting, and a write whose outcome could not be read is reported as not
+  known rather than as failed.
+- **Nothing reaches the vehicle as a write without the safety gate's
+  authorization for exactly that.** Every request passes one place that lets
+  reads through by service and refuses anything else that does not carry it.
+  A community signal file can only describe reads, and the API answers
+  requests from this computer only. Tested against the simulator and by
+  switching each guard off in turn; the read-back retries have not run on a
+  real module.
+- **A reading is taken from the PID the engine has it on.** Coolant
+  temperature, intake air temperature and air flow asked for by their older
+  names are read from the newer PIDs on an engine that has only those, for
+  live data, the assistant and guided tests alike. On the virtual Odyssey
+  only.
 - **Reading a feature's current setting**, including the case where no mapping
   exists — which reports what is known, what is not, and the four steps that
   would establish the rest.
@@ -292,6 +408,40 @@ removed, not yet against the 2012 truck.
   K-line and reported the silence as the vehicle's. The frame format now
   follows the ELM327's documented output; no pre-CAN vehicle has been
   connected.
+- **A phone app that goes on the drive** (0.8.0). Below 760 px the app has
+  a bottom bar, one main button per screen and large live tiles; Back closes
+  the top sheet before it leaves the app. It connected to a real adapter
+  from a Pixel 9 and recorded a 71-minute drive. While an adapter is linked a
+  foreground service keeps it reading off screen; that service has not yet
+  run on a drive.
+- **Garage, Ask your mechanic and per-car dashboards** (0.8.0). One card per
+  car with its visits and last codes, a name you choose, and a way to fold a
+  visit with no VIN into a car. Each fault code opens Ask with the code, its
+  meaning, where the part is and the freeze frame written out. The Live
+  dashboard keeps its order, styles, sizes and warning limits per car.
+  Tested against the virtual vehicles; on the phone, the F-250's drive was
+  kept under its card with its dashboard. Ask your mechanic has not been
+  used at a real car.
+- **Android Auto, sideloaded** (0.8.0). The car screen shows the readings
+  marked for it and the fault codes, through the phone app. Android Auto
+  lists it only when installed with `scripts/install-for-android-auto.ps1`;
+  checked on a Pixel 9 with Android Auto 18.1, where it appears in
+  *Customize launcher*. Not yet opened on a car's display.
+- **The agents already on the computer, and a Mechanic council** (0.7.2).
+  *Ask* can run on Claude Code, Codex or Gemini CLI under the owner's own
+  sign-in, with each agent's own tools off, so every read of the vehicle
+  still goes through the same tool registry and safety gate as any other
+  model. A council of two to five models gives its view of the same readings
+  and the answer shown is the merged one, with each member's opinion folded
+  under it. The VIN is held back unless every member may have it. Ask only:
+  inspection reports still use one model. Tested against the simulator and
+  scripted models; a real signed-in Claude Code answered in the expected
+  shape, Codex and Gemini have not answered a real turn, and the Windows
+  discovery paths are unit-tested only (`docs/MECHANIC-COUNCIL.md`).
+- **Free models through OpenRouter.** A key with no credit uses free models,
+  picks the next when one fails or is withdrawn, and stops at the daily
+  allowance with the reset time. Tested against a fake OpenRouter; one real
+  inspection on a real key is still to do (#65).
 - **Updates are checked before they are kept.** A downloaded installer must
   match the SHA-256 its release states, in `SHA256SUMS.txt` and in GitHub's
   record of the file. That catches a damaged or swapped download; it does not
@@ -300,10 +450,6 @@ removed, not yet against the 2012 truck.
 ## Pending, as of 2026-10-04
 
 Desk work that is ready to pick up:
-- Wideband oxygen sensors: PIDs 24-2B (voltage, `(256C+D)*8/65535` V) and
-  34-3B (current, `(256C+D)/256 - 128` mA), both checked against python-OBD.
-  Lambda from bytes A-B needs a second output for numeric PIDs, which the file
-  format does not have yet.
 - PID 13 (which O2 sensors are present): the two sources disagree on which
   nibble is bank 1. Needs a third source before it is decoded.
 
@@ -312,13 +458,16 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - The 2023 Odyssey again, to check what was fixed after its first scan and
   the four new readings (`docs/AT-THE-CAR.md`, 3a). Its first scan is done and
   its replay is in CI (#39, #59).
-- #64 the Android build against the paired adapter, then the screen staying
-  on and a database export through the share sheet. A recorded drive waits on
-  all three.
-- #65 one inspection on a real OpenRouter key.
-- #50 host the report endpoint, then put its address in Settings (or build a
-  release with `AIM_REPORT_ENDPOINT`).
-- #62 SignPath approval, then #48's unattended install.
+- #64 a second phone drive, now that readings should carry on off screen:
+  count the gaps against the first drive's 38 minutes lost. Open WTFault on
+  the car's display while there. The first drive connected and recorded.
+- #65 one inspection on a real OpenRouter key. Everything else, rotation
+  and the daily cap included, is tested against a fake OpenRouter.
+- #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
+  ready in `apps/report-endpoint/`), then save the address in Settings or set the `AIM_REPORT_ENDPOINT`
+  repository variable and build a release.
+- A way to sign releases, then #48's unattended install. The SignPath
+  Foundation route did not go ahead (#62 is closed), and none is chosen yet.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car
   is its real test.
 
@@ -326,14 +475,23 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 
 Honest gaps, in the order they matter.
 
-- **The Android app has never met a real adapter.** It builds in CI, installs,
-  and runs the whole core in the emulator against the virtual vehicle. The
-  Bluetooth link to a paired ELM327 is written but unverified until a phone
-  connects to one in the driveway (#64). The same goes for the two things a
-  drive needs from the phone: the screen staying on while an adapter is
-  connected, and a session leaving through the share sheet. The export itself
-  is tested and has been run on the desktop; its Android half has not run
-  anywhere yet.
+- **Where a part is on your vehicle.** The picture is a typical part and the
+  highlighted area is where that kind of part is on any vehicle. This project
+  has part locations and photographs for no vehicle. Manufacturer-specific
+  codes, most body and chassis codes and network codes name no part, and a
+  code whose cause could be several parts shows an area only. The body shape
+  is picked by hand once: it is not read from the VIN.
+- **The Android app has met one adapter, on one drive.** A Pixel 9 read the
+  2019 F-250 through an STN adapter for 71 minutes on 2026-12-16 (#64). No
+  ELM327 clone has been tried from a phone, and the fix for Android freezing
+  the app off screen has not run on a drive. The Android Auto screens have
+  not been opened on a car's display. The two things a drive needs from the
+  phone have run in an emulator, not on a phone: a database export and a CSV
+  export are staged in the cache and the share sheet opens with them, and the
+  window flag keeps the screen on past its timeout and lets it sleep once
+  cleared (`scripts/android-device-tests.sh`, the `android-emulator` CI job).
+  Whether the Bluetooth plugin sets that flag while a real link is open, and
+  what an app picked from the share sheet does with the file, are untested.
 
 - **Both outside sources have been used from a driveway once** (2026-09-28,
   the 2019 F-250). vPIC decoded it as a 6.7 L V8 diesel F-250 and settled the
@@ -421,6 +579,9 @@ Honest gaps, in the order they matter.
   FCA / Stellantis Secure Gateway, from public documentation. A listed vehicle
   is told about it and its write plans say so; a module measured accepting
   writes overrules the listing. No gateway vehicle has been connected.
+- **Mazda as-built files are imported, not yet checked against the car.**
+  The file's format is confirmed on a 2016 Mazda3; its block numbering is
+  not, and *compare to factory* on that car is what would settle it.
 - **No configuration mapping can be obtained without a vehicle.** There is no
   open, redistributable dataset of as-built bit meanings for any manufacturer:
   OBDb documents signals rather than configuration, the one open Ford decoder

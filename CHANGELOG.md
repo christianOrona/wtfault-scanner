@@ -8,9 +8,9 @@ with the caveat that everything below 1.0 is allowed to move.
 ### Added
 
 - **Choose where the app sends what you share.** *Settings* → *Sending what
-  you share* has a box for the address of a report endpoint. It is empty by
-  default: with no address there are no Send buttons, and nothing leaves
-  except as a file you save. `docs/REPORTS.md` says how to run an endpoint
+  you share* has a box for the address of a report endpoint. A saved address
+  overrides the runtime and build defaults. Without any of these addresses,
+  Send buttons stay hidden. `docs/REPORTS.md` says how to run an endpoint
   of your own.
 - **Send a whole session.** *Sessions* → a session → *Send transcript* posts
   the session's replay transcript to that address: every command and reply,
@@ -22,6 +22,208 @@ with the caveat that everything below 1.0 is allowed to move.
   `http://192.168.1.50:8790`. It is off unless you turn it on, and the screen
   says what it costs: the report is not encrypted on the way, and it only
   arrives while you are on that network.
+
+## [0.8.0] — 2026-12-17
+
+The phone is now a scanner you can take on a drive. It has a layout made for
+a phone, keeps reading when you switch to a map, and can put your readings on
+the car's own screen through Android Auto. Each car you connect gets a card in
+the Garage with its own dashboard, and any fault code is one tap from a
+conversation with your mechanic.
+
+If you are on 0.7.2, this also brings everything listed under 0.7.3 below,
+which was never published on its own: the Mazda as-built import, every
+wide-range oxygen sensor, and your FORScan notes beside the settings.
+
+### Added
+
+- **Ask your mechanic.** Every fault code has a button that opens Ask with the
+  code, what it means, where the part is and the freeze frame already written
+  out, so the next question is one tap. A list of codes has one button for all
+  of them, because several codes are often one problem.
+- **Garage.** Every car the app has connected to, one card each: its name, its
+  visits, its last codes and how much was learned about it. Give a car a name.
+  An old car that cannot report its VIN starts a new nameless car on every
+  visit; say which of your cars it was and its visits move there.
+- **Arrange the Live dashboard, per car.** Order the readings, show each as a
+  number, a bar or a trend, make one wide, and set a limit to warn above or
+  below. Saved for each car and brought back next time.
+- **Android Auto (sideloaded).** The car screen shows the dashboard readings
+  you marked for it and the engine's fault codes, read through the phone app.
+  It cannot go on Google Play: a scanner is not a kind of app Android Auto
+  accepts there, and Android Auto hides apps that did not come from Play.
+  docs/ANDROID.md says how to install it from a computer so the car lists it.
+
+### Changed
+
+- **A phone layout on Android, not the desktop squeezed.** A bottom bar
+  (Check, Codes, Live, Ask, More), one main button per screen within reach of
+  your thumb, live readings as large tiles, and Back that closes the top sheet
+  before it leaves the app. The page stays clear of the clock, the gesture bar
+  and the keyboard. The desktop is unchanged.
+
+- **A new app icon** that survives Android's round crop: the wrench-bot's face
+  on the logo's navy, without the words that were too small to read.
+
+### Fixed
+
+- **Live data on a phone stopped when the app left the screen.** Android froze
+  the app within a minute of switching to a map or the screen locking, and a
+  71-minute drive kept only 33 minutes of readings. While an adapter is
+  connected the app now shows a notification and keeps reading.
+- **Trend charts showed negative numbers for readings that cannot be
+  negative.** Slowing to a stop put about −15 on a speed chart's axis. A
+  reading that never goes below zero now gets an axis that starts at zero.
+
+## [0.7.3] — 2026-12-11
+
+Mazda owners can import their as-built file: the manufacturer's record of how
+the car's modules were set up at the factory. Your FORScan notes can sit
+beside the settings they describe, more of your engine's sensors are read, and
+the VIN no longer reaches a hosted model by way of a tool result.
+
+### Added
+
+- **As-built import on a Mazda.** A Mazda's file comes in the same format as
+  Ford's, and the app used to refuse it on anything that was not a Ford. It is
+  checked against your VIN before anything is kept, and it stays on your
+  computer. One thing is not confirmed on a Mazda yet: that the file's
+  sections line up with the settings the car reports live. The app says so,
+  and *compare to factory*, run while connected, checks it on your car.
+- **Every wide-range oxygen sensor the standard defines.** Sensors 1 to 8 are
+  read as voltage and air-fuel ratio (PIDs 24 to 2B) or as current and air-fuel
+  ratio (PIDs 34 to 3B), whichever the engine lists. Only 24 and 28 were read
+  before. None has been read on a vehicle yet, and each says so.
+
+- **Your FORScan notes, beside the setting they describe.** As-built notes you
+  have read in the FORScan community can go in `catalog/forscan/` in the
+  profiles folder. Each setting's details then show what your notes say about
+  it, labelled as a community claim. They stay on your computer: they never
+  ship with the app and nothing you share carries them.
+- **Which self-checks finished on this drive.** PID 41 is read: the same
+  monitors as the readiness reading, for the current drive cycle rather than
+  since the codes were cleared. The 2023 Odyssey lists it; not yet read on a
+  vehicle.
+
+### Changed
+
+- **On a Mazda, the as-built card no longer offers Ford's download page.**
+- **Sharing what your vehicle taught leaves out what is already known.** A
+  finding the app's own catalogue or your FORScan notes already record for
+  your model is no longer offered, and the panel lists what was left out and
+  why. A finding that something does not work is always offered, and says
+  which source it contradicts.
+
+### Fixed
+
+- **The VIN no longer reaches a hosted model through a tool result.** With
+  the privacy setting on its default, the VIN was kept out of the prompt but
+  went out anyway as the answer to "identify the vehicle", to OpenRouter,
+  Anthropic and xAI alike. Every tool result is now cleaned of it, and of its
+  serial half, before a model outside your network sees it. The maker, model
+  year and region still go.
+- **OpenRouter keeps free models that are due to retire** until the day they
+  go, instead of dropping them as soon as a date is announced.
+- **A free model OpenRouter has withdrawn** within the hour the model list is
+  kept no longer ends the inspection. The next one is tried, and the withdrawn
+  one is not offered again.
+
+## [0.7.2] — 2026-11-24
+
+*Ask* can now use the AI agents already on your computer, Claude Code, Codex
+and Gemini CLI, on your own sign-in and with no API key. And you can have more
+than one of them look at the same question: a Mechanic council where the model
+in use reads the vehicle, the others give their view, and you see the merged
+answer.
+
+### Added
+
+- **Use the agents already on your computer.** Settings now lists Claude Code,
+  Codex and Gemini CLI when they are installed, each one tap from being the
+  model. They run with your own sign-in, so no API key is needed. Their own
+  tools are switched off: the app still does every read of the vehicle itself,
+  through the same safety checks as any other model.
+- **Mechanic council.** Tick other models in Settings and every answer in
+  *Ask* gets their second opinion. The model in use reads the vehicle, the
+  others give their view of the same readings, and the answer you see is the
+  merged one. What each said is one click away under the answer. Inspection
+  reports are unchanged and still use one model.
+
+## [0.7.1] — 2026-10-13
+
+When the app tells you a part is failing, it now shows you the part. A vehicle
+like yours turns on the screen with the area to look in lit up, the part is
+labelled, and underneath is what that kind of part looks like and where to find
+it. It is a typical vehicle and a typical place, and it says so: nobody has
+measured where the part is on yours.
+
+Also in this release: the names beside your car's self-tests were wrong for
+most of them, and are right now.
+
+### Added
+
+- **See what the part is and where to look.** When the app says something is
+  failing or close to it, it now draws a vehicle like yours, turning slowly,
+  with the part of it to look in lit up and the part labelled. Under it are a
+  drawing of that kind of part, what it looks like in plain words, and where
+  to look for it. It appears under the codes on *Codes*, beside a self-test
+  that is failing or wearing out, on each fault in a *Full scan*, and on each
+  finding in an AI inspection, and the saved report says it in words.
+- **A car, an SUV, a pickup or a van.** Pick the one nearest yours and it is
+  remembered. Each has its engine, gearbox, exhaust, fuel tank, battery and
+  brakes inside it, and you can drag it round to look from any side. On a
+  computer that cannot draw it, a flat outline is shown instead.
+- **Seventeen kinds of part,** among them oxygen sensors, the catalytic
+  converter, the particulate filter, the EGR valve, ignition coils, injectors,
+  the thermostat, the turbocharger, the fuel vapour system and the fuel cap.
+  A code that could be several parts, such as a misfire, shows the area and
+  no part.
+- **What it is not.** The drawing is a typical part, and the area is where
+  that kind of part is on any vehicle. Nobody has measured where it is on
+  yours, and the line under the picture says so. The AI is never asked where
+  a part is: the app reads that from the code.
+
+### Fixed
+
+- **Live data no longer has a strip blinking above it.** The strip that says
+  what the car is being asked appeared for every reading, twice a second, and
+  pushed the page down each time. It now waits a second, which is when
+  somebody starts to wonder.
+- **A fault from a body or chassis module is now placed.** The outline was
+  never offered for a fault found by the full scan, whatever it was.
+- **An oxygen sensor heater fault points at the exhaust,** where the sensor
+  is. It pointed under the bonnet.
+
+- **Self-tests are called what they are.** The table that names each of the
+  car's self-tests was wrong for most of them: a petrol Honda's fuel system
+  tests were shown as diesel NOx tests, a fuel vapour leak check as valve
+  timing, and an oxygen sensor heater as purge flow. Whether a test passed, and
+  how close it was to its limit, were always right; the name beside it often
+  was not. The names now follow the standard, and oxygen sensor heaters,
+  valve timing, secondary air and banks 3 and 4 are named where they were
+  listed by number.
+
+## [0.7.0] — 2026-10-12
+
+Two things. The app is harder to make do something you did not ask for, and it
+understands a car that is not a Ford better than it did.
+
+Changing a setting or clearing codes now takes an approval the app itself
+issues for that one change, a signal file from the community can only ever
+describe a read, and the app answers this computer and nothing else. A 2023
+Honda Odyssey had its first real scan, and what that found is fixed: a minute
+lost on a bus the car does not have, and a coolant temperature that was there
+all along on a reading the app never asked for. The app also reads which
+software a module runs, and can tell you whether a file you have is that
+software.
+
+The newer readings are marked unverified until they have been checked on a
+car, and the Odyssey fixes have only met the virtual one. If you call the
+local API yourself, the four routes that change a vehicle take an `approval`
+where they took a `confirmation`; `docs/API.md` has the new shapes.
+
+### Added
+
 - **See which software a module runs.** *Inspect* has a *Software on this
   module* card: the calibration identification and its checksum, and any part,
   hardware and software numbers the module will give, each with a link to the
@@ -63,9 +265,80 @@ with the caveat that everything below 1.0 is allowed to move.
   newer cars.** Some engines, a 2023 Honda Odyssey among them, report these
   only on newer PIDs. They are read now, marked unverified until checked
   against a car.
+- **Those readings are used wherever the older ones were asked for.** *Warm
+  idle* waits on coolant temperature, and on such an engine it could never see
+  one. A guided test, the assistant and the live dashboard now read each from
+  the PID the engine has it on, and say which they read.
+- **A second coolant or air flow sensor, when the engine has one.** The newer
+  PIDs say which of their sensors are fitted. A second one is shown, and one
+  that is not fitted is no longer at risk of reading as -40 degrees.
+- **More readings on newer petrol engines.** Wide-range oxygen sensor voltage
+  and fuel mixture (lambda), fuel tank vapour pressure, the correction from
+  the oxygen sensor after the catalytic converter, and engine friction. All
+  marked unverified: no car has been asked for them yet.
+
+### Changed
+
+- **Changing a setting or clearing codes takes an approval the app issues,
+  not a sentence the caller sends.** `POST /approvals` asks for one, for one
+  specific change. The change is then sent with its id and the word that was
+  typed, and the core checks both: that it is the right word, that the approval
+  is for exactly this setting and value or this module, that it has not been
+  used, and that it is recent. The `confirmation` field on
+  `/features/{id}/apply`, both `write-gate` routes and `/dtcs/clear` is gone,
+  and so are `initiator` and `confirmation` on `/tools/{name}`. Nothing changes
+  on screen: the same word is typed in the same place. `docs/API.md` has the
+  new shapes.
+- **The API answers this computer only.** A request whose `Host` or `Origin` is
+  not this machine is refused, the live-data and recorder streams included, so
+  a web page open in a browser cannot call it.
 
 ### Fixed
 
+- **A community signal file could make a read send a write.** A signal set
+  says which service each signal is read with, and that was sent exactly as
+  written. A file that named a write, a reset or a clear there would have had
+  it sent when the assistant asked to read that signal, with no confirmation
+  and recorded as a read. The signal set shipped with the app never did. A
+  signal set can now only describe reads, and nothing that is not a read
+  leaves for the vehicle without the safety gate's authorization for exactly
+  that.
+- **A change that could not be checked is no longer reported as one that
+  failed, or as one that did nothing.** When the module accepted a write and
+  then did not answer the read that checks it, the result was a bare read
+  error. When its answer to the write was lost, or was only "still working on
+  it", the result said the module had not accepted the write, on a record that
+  had changed. And a record that came back as neither the old value nor the new
+  one was shown as "already set". The record is now read to settle each of
+  these, and what cannot be settled says that it is not known.
+- **A note typed into a vehicle's knowledge is no longer filed as a
+  measurement.** One recorded through the API was stored as measured this
+  session, and one such note about a module was enough to have it treated as
+  measured accepting changes. It is stored as a person's statement, the
+  assistant is told which lines those are, and only the app's own measurement
+  counts for a module.
+- **The recorder shows a refused operation at its real level.** A refused
+  *clear codes*, which is L1, was written down as L2. The level now comes from
+  the same place the gate decides from.
+- **No spelling of a caller's name gets a model past the gate.** The rule that a
+  model may not change a vehicle matched `agent:` at the start of a name, so
+  `Agent:` did not match. Anything that is not a person is refused.
+- **Ask no longer says the engine has no faults without reading its codes.**
+  Asked whether a truck was safe to drive, the assistant read only the full
+  scan and answered that there was nothing in the engine module. The engine
+  had three codes. The full scan reads each module's own fault memory and not
+  the trouble codes a code reader shows, and nothing in its result said so. It
+  says so now, module by module. An answer that says "no faults" when the
+  trouble codes were not read for it is also held back until they are, and if
+  the model says it again anyway the answer opens with a note that they were
+  not read.
+- **The Full scan screen no longer calls an engine clean because its fault
+  list is empty.** The same truck's engine module was listed as "answered, no
+  faults stored", and a scan that found nothing said "all clear". A module
+  that may keep trouble codes now says that this scan does not read them,
+  with a *Read its codes* button that opens *Codes* on that module. "All
+  clear" is kept for a scan that left nothing unread. The note at the top of
+  the scan says the same in plain language.
 - **A file declared to be two calibrations is no longer an exact match.** If
   one of the two was the module's, the file was called exact. It is now
   *conflicting evidence* and is not judged either way.

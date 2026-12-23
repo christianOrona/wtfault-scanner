@@ -1,3 +1,5 @@
+import {DesktopInspection} from "./DesktopInspection";
+import type {Tab} from "./shell/tabs";
 // The pre-purchase inspection: one button, then a report a non-mechanic can act on.
 //
 // Presentation rules, all of them load-bearing:
@@ -10,7 +12,7 @@
 //  * `not_checked` is given the same weight as the findings. A buyer who thinks
 //    a clean scan means a sound car has been misled by this screen.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type {
   AgentStatus, ClaimSource, Finding, InspectResponse, Report, ScanPurpose, TraceEntry,
@@ -24,6 +26,9 @@ import { ModuleProbeCard } from "./ModuleProbeCard";
 import { MonitorTestsCard } from "./MonitorTestsCard";
 import { ReadinessCard } from "./ReadinessCard";
 import { PaneIntro } from "../explain";
+import { WhereItIs } from "./WhereItIs";
+import { ActionMenu, Disclosure, Hint, PhoneActions } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 /**
  * The verdict, said the way the reader needs to hear it.
@@ -90,6 +95,7 @@ const SOURCE: Record<ClaimSource, { label: string; title: string }> = {
 };
 
 export function InspectPane({
+  onNavigate,onCount,canRead,
   agent,
   connected,
   onEvidence,
@@ -100,6 +106,7 @@ export function InspectPane({
   descriptor,
   moduleKey,
 }: {
+  onNavigate:(t:Tab)=>void;onCount:(n:number)=>void;canRead:boolean;
   agent: AgentStatus | null;
   connected: boolean;
   /** Session to follow for live progress while a run is in flight. */
@@ -124,6 +131,8 @@ export function InspectPane({
   const [runStartedAt, setRunStartedAt] = useState<Date | null>(null);
   const timer = useRef<number | null>(null);
   const progress = useAgentProgress(sessionId, running, runId);
+  const phone = useIsPhone();
+  const share = useShareReport(result, vin, descriptor);
 
   // A scan is minutes, not seconds. A running clock is the difference between
   // "this is working" and "this has hung".
@@ -157,27 +166,52 @@ export function InspectPane({
     }
   }, [onFinished]);
 
+  const backToChecks = () => { setResult(null); setError(null); share.reset(); };
+
+  const overview=!phone&&!running&&!result&&<DesktopInspection key={JSON.stringify([sessionId,moduleKey])}
+    {...{moduleKey,descriptor,onNavigate,onCount,canRead,onEvidence}}/>;
   if (!agent?.ready) {
     return (
       <div className="pane">
+      {overview}
         <div className="card">
           <strong>No model is set up yet.</strong>
-          <p className="muted">
+          <p className="muted" style={phone ? { marginBottom: 0 } : undefined}>
             {agent?.reason ?? "The agent needs a model provider before it can explain anything."}
           </p>
-          <button className="primary" onClick={onOpenSettings}>Set one up</button>
+          {!phone && <button className="primary" onClick={onOpenSettings}>Set one up</button>}
         </div>
         {/* The quick checks are the app's own reads and need no model, so a
             missing model hides only the inspection, not them. */}
-        {connected && <QuickChecks moduleKey={moduleKey} onEvidence={onEvidence} />}
+        {connected && <QuickChecks moduleKey={moduleKey} onEvidence={onEvidence} phone={phone} />}
+        <PhoneActions>
+          <button className="primary" onClick={onOpenSettings}>Set up a model</button>
+        </PhoneActions>
       </div>
     );
   }
 
   return (
     <div className="pane">
+      {overview}
       <PaneIntro kind="concept" id="inspection" />
-      <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
+      {/* On a phone: one sentence and the cost behind a tap, and the button
+          pinned at the bottom instead of in this header. */}
+      {phone && !running && !result && (
+        <div className="card pc-ai-card">
+          <strong>AI inspection</strong>
+          <div className="muted" style={{ marginTop: 2 }}>
+            Your AI model reads the vehicle and writes up what it found in plain words.
+          </div>
+          <Disclosure summary="What it costs, and when you need it">
+            It spends AI requests, usually 10 to 30. You do not need it to see faults: the Whole
+            car scan under Codes reads every computer with no AI at all. Set whether this is your
+            vehicle or one you are considering in Settings - it changes what the report is
+            written for.
+          </Disclosure>
+        </div>
+      )}
+      {!phone && <div className="row" style={{ justifyContent: "space-between", marginBottom: 14 }}>
         <div>
           {/* This was "Full inspection", two tabs along from "Full vehicle
               scan", and nothing said which one spends AI requests. They are
@@ -198,7 +232,7 @@ export function InspectPane({
               The report is worth keeping until it is explicitly dismissed, so
               this clears it rather than being a browser-style back button. */}
           {result && !running && (
-            <button onClick={() => { setResult(null); setError(null); }}>
+            <button onClick={backToChecks}>
               Back to checks
             </button>
           )}
@@ -208,7 +242,7 @@ export function InspectPane({
               : result ? "Inspect again" : "Inspect this vehicle"}
           </button>
         </div>
-      </div>
+      </div>}
 
       {!connected && (
         <div className="banner caution">
@@ -225,10 +259,49 @@ export function InspectPane({
           that no warning light will mention?". Both are a handful of reads and
           neither needs the model. */}
       {connected && !running && !result && (
-        <QuickChecks moduleKey={moduleKey} onEvidence={onEvidence} />
+        <QuickChecks moduleKey={moduleKey} onEvidence={onEvidence} phone={phone} />
       )}
 
-      {running && <LiveProgress elapsed={elapsed} lines={progress} runId={runId} startedAt={runStartedAt} />}
+      {running && <LiveProgress elapsed={elapsed} lines={progress} runId={runId} startedAt={runStartedAt} phone={phone} />}
+
+      {/* After a run, on a phone: what can be done with the result, in a
+          menu. Sharing it is the main action and sits at the bottom. */}
+      {phone && result && !running && (
+        <div className="row pc-report-head">
+          <span className="faint">
+            {result.report ? "Send this to a mechanic, or keep it for the seller." : "The run ended without a report."}
+          </span>
+          <ActionMenu
+            title="Report actions"
+            items={[
+              {
+                label: share.copied ? "Copied" : "Copy as text",
+                detail: "To paste into a message or a garage's booking form.",
+                onSelect: () => void share.copy(),
+                hidden: !result.report,
+              },
+              {
+                label: share.showText ? "Hide the text" : "Show the text",
+                detail: "The whole report as plain text, to select from.",
+                onSelect: () => share.setShowText((v) => !v),
+                hidden: !result.report,
+              },
+              {
+                label: "Inspect again",
+                detail: "A new run. It spends AI requests again.",
+                onSelect: () => void run(),
+                disabled: !connected,
+                hidden: !result.report,
+              },
+              {
+                label: "Back to checks",
+                detail: "Put this report away and show the quick checks.",
+                onSelect: backToChecks,
+              },
+            ]}
+          />
+        </div>
+      )}
 
       {result && !result.report && (
         <div className="banner serious">
@@ -259,15 +332,34 @@ export function InspectPane({
 
       {result?.report && (
         <>
-          <ShareReport result={result} vin={vin} descriptor={descriptor} />
+          {phone ? <ShareStatus share={share} /> : <ShareReport share={share} />}
           <ReportView
             report={result.report}
             meta={result}
             onEvidence={onEvidence}
             purpose={agent?.purpose ?? "owner"}
+            phone={phone}
           />
         </>
       )}
+
+      <PhoneActions>
+        {running ? (
+          <button className="primary" disabled>
+            <Spinner label={`Inspecting… ${elapsed}s`} />
+          </button>
+        ) : result?.report ? (
+          // On a phone, saving a file opens the share sheet: that is what
+          // "save" means there, so the button says so.
+          <button className="primary" onClick={() => void share.save()} disabled={share.saving}>
+            {share.saving ? <Spinner label="Opening" /> : "Share report"}
+          </button>
+        ) : (
+          <button className="primary" onClick={() => void run()} disabled={!connected}>
+            {result ? "Inspect again" : "Inspect this vehicle"}
+          </button>
+        )}
+      </PhoneActions>
     </div>
   );
 }
@@ -283,10 +375,29 @@ export function InspectPane({
 function QuickChecks({
   moduleKey,
   onEvidence,
+  phone = false,
 }: {
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
+  phone?: boolean;
 }) {
+  if (phone) {
+    // Two checks anyone buying a car wants, each one line until opened. The
+    // module's software and its diagnostic sessions are for somebody who
+    // already knows why they want them, so they wait behind one more tap.
+    if (!moduleKey) return null;
+    return (
+      <div className="section pc-quick">
+        <h2>Quick checks</h2>
+        <ReadinessCard moduleKey={moduleKey} onEvidence={onEvidence} />
+        <MonitorTestsCard moduleKey={moduleKey} onEvidence={onEvidence} />
+        <Disclosure summary="Advanced checks" className="pc-advanced">
+          <CalibrationCard moduleKey={moduleKey} onEvidence={onEvidence} />
+          <ModuleProbeCard moduleKey={moduleKey} />
+        </Disclosure>
+      </div>
+    );
+  }
   return (
     <>
       <ReadinessCard moduleKey={moduleKey} onEvidence={onEvidence} />
@@ -297,18 +408,25 @@ function QuickChecks({
   );
 }
 
-function ShareReport({
-  result,
-  vin,
-  descriptor,
-}: {
-  result: InspectResponse;
-  vin: string | null;
-  descriptor: string | null;
-}) {
-  const [copied, setCopied] = useState(false);
+type Share = ReturnType<typeof useShareReport>;
 
-  const text = () => reportToText(result, { vin, descriptor });
+/** Copy, save and show-as-text for a finished report, shared by both layouts. */
+function useShareReport(result: InspectResponse | null, vin: string | null, descriptor: string | null) {
+  const [copied, setCopied] = useState(false);
+  const [showText, setShowText] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // A new run is a new report: what was said about the last one goes with it.
+  useEffect(() => {
+    setCopied(false);
+    setShowText(false);
+    setSaved(null);
+    setSaveError(null);
+  }, [result]);
+
+  const text = () => (result ? reportToText(result, { vin, descriptor }) : "");
 
   async function copy() {
     try {
@@ -321,11 +439,6 @@ function ShareReport({
       setShowText(true);
     }
   }
-
-  const [showText, setShowText] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
 
   async function save() {
     setSaving(true);
@@ -342,6 +455,17 @@ function ShareReport({
     }
   }
 
+  function reset() {
+    setShowText(false);
+    setSaved(null);
+    setSaveError(null);
+  }
+
+  return { text, copy, save, reset, copied, showText, setShowText, saving, saved, saveError };
+}
+
+function ShareReport({ share }: { share: Share }) {
+  const { copy, save, copied, showText, setShowText, saving } = share;
   return (
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -360,7 +484,26 @@ function ShareReport({
           </button>
         </div>
       </div>
+      <ShareStatus share={share} bare />
+    </div>
+  );
+}
 
+/** Where the report went, or why it did not, and the text when asked for. */
+function ShareStatus({ share, bare = false }: { share: Share; bare?: boolean }) {
+  const { text, copied, showText, saved, saveError } = share;
+  // On a phone this is all that is left of the card above the report, so it
+  // only takes room when there is something to say.
+  const phoneCopied = !bare && copied;
+  if (!bare && !saved && !saveError && !showText && !phoneCopied) return null;
+  const body = (
+    <>
+      {phoneCopied && (
+        <div className="banner info" style={{ marginTop: 10, marginBottom: 0 }}>
+          <span className="b-code">copied</span>
+          <span>The report is on the clipboard.</span>
+        </div>
+      )}
       {saved && (
         <div className="banner info" style={{ marginTop: 10, marginBottom: 0 }}>
           <span className="b-code">saved</span>
@@ -392,14 +535,63 @@ function ShareReport({
           }}
         />
       )}
-    </div>
+    </>
   );
+  return bare ? body : <div className="pc-share-status">{body}</div>;
 }
 
-function LiveProgress({ elapsed, lines, runId, startedAt }: { elapsed: number; lines: ProgressLine[]; runId: number; startedAt: Date | null }) {
+function LiveProgress({
+  elapsed,
+  lines,
+  runId,
+  startedAt,
+  phone = false,
+}: {
+  elapsed: number;
+  lines: ProgressLine[];
+  runId: number;
+  startedAt: Date | null;
+  phone?: boolean;
+}) {
   const mins = Math.floor(elapsed / 60);
   const clock = mins ? `${mins}m ${elapsed % 60}s` : `${elapsed}s`;
   const last = lines[lines.length - 1];
+
+  if (phone) {
+    // The clock and the one step it is on, large enough to read at arm's
+    // length beside a car. Every step so far is one tap away.
+    const now = !last ? "Starting up…" : last.done ? "Thinking about what it just read…" : last.text;
+    return (
+      <div className="card pc-progress">
+        <Spinner label={`Inspecting — ${clock}`} />
+        <div className="pc-progress-now">{now}</div>
+        {startedAt && (
+          <div className="faint pc-small">
+            Run {runId}, started {startedAt.toLocaleTimeString()}
+          </div>
+        )}
+        {lines.length > 0 && (
+          <Disclosure summary={`Steps so far (${lines.length})`}>
+            <div className="events pc-steps">
+              {lines.map((l) => (
+                <div key={l.seq} className="pc-step">
+                  <span style={{ color: l.done ? (l.ok ? "var(--ok)" : "var(--caution)") : "var(--text-faint)" }}>
+                    {l.done ? (l.ok ? "✓" : "!") : "·"}
+                  </span>
+                  <span className={l.done ? "faint" : ""}>{l.text}</span>
+                </div>
+              ))}
+            </div>
+          </Disclosure>
+        )}
+        <Disclosure summary="Why does it take this long?">
+          Reads take milliseconds; the waiting is the model deciding what to check next. A local
+          model takes several minutes, a hosted one under a minute. You can switch tabs — this
+          keeps running.
+        </Disclosure>
+      </div>
+    );
+  }
 
   return (
     <div className="card">
@@ -450,11 +642,13 @@ function ReportView({
   meta,
   onEvidence,
   purpose,
+  phone = false,
 }: {
   report: Report;
   meta: InspectResponse;
   onEvidence: (ref: number) => void;
   purpose: ScanPurpose;
+  phone?: boolean;
 }) {
   const v = verdictCopy(report.verdict, purpose);
   const costs = [...(report.findings ?? []), ...(report.watch_items ?? [])]
@@ -490,7 +684,24 @@ function ReportView({
         </div>
       </div>
 
-      {band && (
+      {band && phone && (
+        // The figure, the marker that it is the AI's guess, and the full
+        // caveat one tap away.
+        <div className="card pc-band">
+          <div className="faint">Rough total, if everything found were fixed</div>
+          <div className="row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+            <span className="value-big">
+              {band.currency} {Math.round(band.low)}–{Math.round(band.high)}
+            </span>
+            <span className="tag unverified">AI estimate</span>
+          </div>
+          <Disclosure summary="Not a quote: what this figure is">
+            These figures are the AI&apos;s general knowledge, not a quote and not measured from
+            this vehicle. Use them to know roughly what you are looking at, then get a real quote.
+          </Disclosure>
+        </div>
+      )}
+      {band && !phone && (
         <div className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <span className="faint">Rough total, if everything found were fixed</span>
@@ -516,7 +727,7 @@ function ReportView({
         <h2>What was found</h2>
         {report.findings?.length ? (
           report.findings.map((f, i) => (
-            <FindingCard key={i} finding={f} onEvidence={onEvidence} />
+            <FindingCard key={i} finding={f} onEvidence={onEvidence} phone={phone} />
           ))
         ) : (
           <div className="banner caution">
@@ -531,8 +742,7 @@ function ReportView({
       </div>
 
       {!!report.watch_items?.length && (
-        <div className="section">
-          <h2>Likely to need attention later</h2>
+        <ReportPart phone={phone} title="Likely to need attention later" count={report.watch_items.length}>
           <div className="banner caution">
             <span className="b-code">prediction</span>
             <span>
@@ -541,14 +751,16 @@ function ReportView({
             </span>
           </div>
           {report.watch_items.map((f, i) => (
-            <FindingCard key={i} finding={f} onEvidence={onEvidence} />
+            <FindingCard key={i} finding={f} onEvidence={onEvidence} phone={phone} />
           ))}
-        </div>
+        </ReportPart>
       )}
 
+      {/* Open on a phone too: the file header gives this the same weight as
+          the findings, because a clean scan read as a sound car is the
+          mistake this report exists to prevent. */}
       {!!report.not_checked?.length && (
-        <div className="section">
-          <h2>What this scan could not check</h2>
+        <ReportPart phone={phone} title="What this scan could not check" count={report.not_checked.length} defaultOpen>
           <div className="card">
             <ul className="caveats">
               {report.not_checked.map((n, i) => <li key={i}>{n}</li>)}
@@ -558,22 +770,20 @@ function ReportView({
               gearbox wear. A clean report here is not a clean bill of health.
             </div>
           </div>
-        </div>
+        </ReportPart>
       )}
 
       {!!report.next_steps?.length && (
-        <div className="section">
-          <h2>What to do next</h2>
+        <ReportPart phone={phone} title="What to do next" count={report.next_steps.length}>
           <div className="card">
             <ol style={{ margin: 0, paddingLeft: 20 }}>
               {report.next_steps.map((s, i) => <li key={i} style={{ marginBottom: 4 }}>{s}</li>)}
             </ol>
           </div>
-        </div>
+        </ReportPart>
       )}
 
-      <div className="section">
-        <h2>How this was produced</h2>
+      <ReportPart phone={phone} title="How this was produced">
         <div className="card">
           <div className="provenance" style={{ marginTop: 0 }}>
             <span>{meta.steps} steps</span>
@@ -583,17 +793,53 @@ function ReportView({
           </div>
           <TraceList trace={meta.trace} onEvidence={onEvidence} />
         </div>
-      </div>
+      </ReportPart>
     </>
+  );
+}
+
+/**
+ * A part of the report after the findings. On desktop a titled section as it
+ * always was; on a phone a disclosure, so the verdict and the findings are
+ * the screen and the rest is a list of things to open. The title carries the
+ * count, so a folded "could not check (6)" still says there is something there.
+ */
+function ReportPart({
+  phone,
+  title,
+  count,
+  children,
+  defaultOpen = false,
+}: {
+  phone: boolean;
+  title: string;
+  count?: number;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  if (phone) {
+    return (
+      <Disclosure summary={count != null ? `${title} (${count})` : title} className="pc-report-part" defaultOpen={defaultOpen}>
+        {children}
+      </Disclosure>
+    );
+  }
+  return (
+    <div className="section">
+      <h2>{title}</h2>
+      {children}
+    </div>
   );
 }
 
 function FindingCard({
   finding,
   onEvidence,
+  phone = false,
 }: {
   finding: Finding;
   onEvidence: (ref: number) => void;
+  phone?: boolean;
 }) {
   const src = SOURCE[finding.source] ?? SOURCE.model_knowledge;
   const tone =
@@ -604,7 +850,25 @@ function FindingCard({
         : "info";
 
   return (
-    <div className="card" style={{ borderLeft: `3px solid var(--${tone})` }}>
+    <div className="card pc-finding" style={{ borderLeft: `3px solid var(--${tone})` }}>
+      {phone ? (
+        // Title on its own line, then the tags, then what the source tag
+        // means: on a touch screen its tooltip was never seen, and "AI
+        // general knowledge" without "not checked against this vehicle" is
+        // exactly the confusion the tag is there to prevent.
+        <>
+          <strong className="pc-finding-title">{finding.title}</strong>
+          <div className="row pc-finding-tags">
+            <span className={`tag ${finding.severity === "info" ? "" : "confirmed"}`}>
+              {finding.severity}
+            </span>
+            <span className={`tag ${finding.source === "model_knowledge" ? "unverified" : ""}`}>
+              {src.label}
+            </span>
+            <Hint label={`What "${src.label}" means`}>{src.title}</Hint>
+          </div>
+        </>
+      ) : (
       <div className="row" style={{ justifyContent: "space-between" }}>
         <strong>{finding.title}</strong>
         <div className="row">
@@ -619,6 +883,7 @@ function FindingCard({
           </span>
         </div>
       </div>
+      )}
 
       <p style={{ marginBottom: 0 }}>{finding.plain_english}</p>
 
@@ -629,6 +894,14 @@ function FindingCard({
         </div>
       )}
 
+      {/* From the code the finding cites, by the app's own tables. The model
+          did not say where this is and was not asked. */}
+      {finding.location && (
+        <div style={{ marginTop: 10 }}>
+          <WhereItIs placed={finding.location} what={finding.title} />
+        </div>
+      )}
+
       {finding.estimated_cost && (
         <div style={{ marginTop: 8 }}>
           <span className="faint">Rough cost: </span>
@@ -636,7 +909,7 @@ function FindingCard({
             {finding.estimated_cost.currency} {Math.round(finding.estimated_cost.low)}–
             {Math.round(finding.estimated_cost.high)}
           </span>
-          <div className="faint" style={{ fontSize: 12 }}>{finding.estimated_cost.basis}</div>
+          <div className="faint pc-small" style={{ fontSize: 12 }}>{finding.estimated_cost.basis}</div>
         </div>
       )}
 
@@ -675,7 +948,7 @@ export function TraceList({
     // the flight recorder holds the same record in full, and since 0.3.8 so
     // does the log file. Evidence nobody can find is not evidence; evidence
     // between somebody and their answer is not either.
-    <details style={{ marginTop: 8 }}>
+    <details style={{ marginTop: 8 }} className="pc-trace pc-fold">
       <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
         every read the assistant made ({reads})
       </summary>
@@ -688,11 +961,13 @@ export function TraceList({
             </div>
           );
         }
+        // Shown with the answer it fed, under "What each mechanic said".
+        if (e.type === "council_opinion") return null;
         if (e.type === "tool") {
           return (
             <div key={i} style={{ padding: "2px 0" }}>
               <span className="kind">{e.name}</span>{" "}
-              <span className="faint">{JSON.stringify(e.arguments)}</span>
+              <span className="faint pc-json">{JSON.stringify(e.arguments)}</span>
             </div>
           );
         }

@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Ask the agent anything, and let it read the vehicle to answer.
 //
 // Only prose is sent back to the server. The tool traffic from previous turns
@@ -7,11 +8,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
-import type { AgentQuestion, AgentStatus, ProposedChange, TraceEntry } from "../api/types";
+import type { AgentQuestion, AgentStatus, CouncilReport, ProposedChange, TraceEntry } from "../api/types";
 import { ChangeFlow } from "./ChangeFlow";
 import { ErrorBanner, Spinner } from "./primitives";
 import { PaneIntro } from "../explain";
 import { TraceList } from "./InspectPane";
+import { ActionMenu, Disclosure, Hint } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 interface Turn {
   role: "user" | "assistant";
@@ -24,6 +27,8 @@ interface Turn {
   answered?: string;
   /** A change the assistant previewed, offered to the person to make. */
   proposal?: ProposedChange | null;
+  /** What each council member said, when the council answered. */
+  council?: CouncilReport | null;
 }
 
 /**
@@ -65,6 +70,7 @@ export function AskPane({
   onEvidence,
   onOpenSettings,
   onFinished,
+  seed,
 }: {
   agent: AgentStatus | null;
   connected: boolean;
@@ -72,25 +78,56 @@ export function AskPane({
   onOpenSettings: () => void;
   /** A chat turn can scan the vehicle too, so the sidebar may be stale. */
   onFinished?: () => void;
+  /** A conversation to start, from "Ask your mechanic" on the Codes screen.
+   *  Sent once per id, as a new chat: it is about those codes, and what was
+   *  said before about something else would only muddy the answer. */
+  seed?: { id: number; text: string } | null;
 }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const phone = useIsPhone();
 
+  // Scroll the conversation itself to its end. `scrollIntoView` scrolls every
+  // scrollable ancestor too, and on a phone that dragged the whole app shell -
+  // app bar and all - up under the status bar.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = listRef.current;
+    if (!el) return;
+    if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else el.scrollTop = el.scrollHeight;
   }, [turns.length, busy]);
 
-  async function send(text: string, answering?: number) {
+  // The phone's box grows with what is typed, up to a few lines, and then
+  // scrolls inside itself.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [input, phone]);
+
+  // Start the seeded conversation once the pane is free. If a reply is still
+  // being written, it waits for that rather than being dropped.
+  const seeded = useRef<number | null>(null);
+  useEffect(() => {
+    if (!seed || seed.id === seeded.current || busy || !agent?.ready) return;
+    seeded.current = seed.id;
+    void send(seed.text, undefined, true);
+    // `send` is recreated every render; the seed id is what decides.
+  }, [seed?.id, busy, agent?.ready]);
+
+  async function send(text: string, answering?: number, fresh = false) {
     const question = text.trim();
     if (!question || busy) return;
 
     // Mark the turn whose question this answers, so the buttons stay on screen
     // showing what was asked and what was chosen. Removing them would leave the
     // person's bare answer above with nothing saying what it answered.
-    const history = turns.map((t, i) =>
+    const history = (fresh ? [] : turns).map((t, i) =>
       i === answering ? { ...t, answered: question } : t,
     );
 
@@ -110,6 +147,7 @@ export function AskPane({
           trace: res.trace,
           question: res.question,
           proposal: res.proposed_change ?? null,
+          council: res.council ?? null,
         },
       ]);
       onFinished?.();
@@ -127,19 +165,59 @@ export function AskPane({
     return (
       <div className="pane">
         <div className="card">
+          {!phone&&<div className="desk-icon purple"><Glyph name="spark"/></div>}
           <strong>No model is set up yet.</strong>
           <p className="muted">{agent?.reason ?? "Add a provider to ask questions."}</p>
           <button className="primary" onClick={onOpenSettings}>Set one up</button>
+          {/* Said, so "Ask your mechanic" does not look like it did nothing. */}
+          {seed && seeded.current !== seed.id && (
+            <p className="faint" style={{ marginTop: 10 }}>
+              Your question about these codes is waiting and will be sent as soon as a model is set up.
+            </p>
+          )}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="pane" style={{ display: "flex", flexDirection: "column", padding: 0 }}>
-      <div style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
+    <div className={`pane${phone ? " ask-pane" : ""}`} style={{ display: "flex", flexDirection: "column", padding: 0 }}>
+      {phone && (turns.length > 0 || !!agent.council?.length) && (
+        <div className="ask-toolbar">
+          {agent.council?.length ? (
+            <span className="faint ask-council">
+              Mechanic council
+              <Hint label="Who is answering">
+                {agent.provider?.label}, {agent.council.map((m) => m.label).join(", ")}
+              </Hint>
+            </span>
+          ) : <span />}
+          {turns.length > 0 && (
+            <ActionMenu
+              items={[
+                {
+                  label: "New conversation",
+                  detail: "Clear this conversation and start again. Nothing on the vehicle changes.",
+                  onSelect: () => { setTurns([]); setError(null); },
+                  disabled: busy,
+                },
+              ]}
+            />
+          )}
+        </div>
+      )}
+      <div ref={listRef} className="ask-list" style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
         <PaneIntro kind="concept" id="ask" />
-        {!turns.length && (
+        {!turns.length && phone && (
+          <div className="ask-empty">
+            <strong>Ask about this vehicle</strong>
+            <p className="muted">
+              It reads whatever it needs to answer, and says so when it is going on general
+              knowledge instead of a measurement.
+            </p>
+          </div>
+        )}
+        {!turns.length && !phone && (
           <div className="card">
             <strong>Ask about this vehicle</strong>
             <p className="muted">
@@ -148,7 +226,7 @@ export function AskPane({
             </p>
             <div className="row">
               {SUGGESTIONS.map((s) => (
-                <button key={s} onClick={() => void send(s)} disabled={!connected}>{s}</button>
+                <button key={s} onClick={() => void send(s)} disabled={!connected}><Glyph name="spark" size={19}/>{s}</button>
               ))}
             </div>
             {!connected && (
@@ -159,11 +237,15 @@ export function AskPane({
           </div>
         )}
 
-        {turns.map((t, i) => (
-          <div key={i} className="card" style={{
+        {turns.map((t, i) => phone && t.role === "user" ? (
+          // A question is a bubble on the right, the way every messaging app
+          // draws the person's own side.
+          <div key={i} className="ask-bubble-user">{renderInline(t.content)}</div>
+        ) : (
+          <div key={i} className={`card${phone ? " ask-card" : ""}`} style={phone ? undefined : {
             borderLeft: t.role === "user" ? "3px solid var(--accent)" : "3px solid var(--line)",
           }}>
-            <div className="faint" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>
+            <div className="faint ask-who" style={phone ? undefined : { fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>
               {t.role === "user" ? "you" : "ai mechanic"}
             </div>
             <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(t.content)}</div>
@@ -190,7 +272,13 @@ export function AskPane({
                 onAnswer={(choice) => void send(choice, i)}
               />
             )}
-            {!!t.trace?.length && (
+            {t.council && <CouncilOpinions council={t.council} phone={phone} />}
+            {/* On a phone, one disclosure rather than one inside another: the
+                trace list already folds itself away behind its own count. */}
+            {!!t.trace?.length && phone && (
+              <div className="ask-trace"><TraceList trace={t.trace} onEvidence={onEvidence} /></div>
+            )}
+            {!!t.trace?.length && !phone && (
               <details style={{ marginTop: 8 }}>
                 <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
                   what it read to answer this ({t.trace.filter((e) => e.type === "tool").length} reads)
@@ -202,19 +290,33 @@ export function AskPane({
         ))}
 
         {busy && (
-          <div className="card">
-            <Spinner label="Reading the vehicle and thinking" />
+          <div className={`card${phone ? " ask-card" : ""}`}>
+            <Spinner
+              label={agent.council?.length ? "Reading the vehicle and asking the council" : "Reading the vehicle and thinking"}
+            />
           </div>
         )}
 
         {/* Under the conversation rather than beside the box: these are things
             to ask next, and they belong where the last answer ended. */}
-        {!busy && <Suggestions turns={turns} connected={connected} busy={busy} onPick={send} />}
+        {!busy && !phone && <Suggestions turns={turns} connected={connected} busy={busy} onPick={send} />}
 
         <ErrorBanner error={error} />
-        <div ref={endRef} />
       </div>
 
+      {phone && (
+        <PhoneComposer
+          turns={turns}
+          connected={connected}
+          busy={busy}
+          input={input}
+          boxRef={boxRef}
+          onInput={setInput}
+          onSend={() => void send(input)}
+        />
+      )}
+
+      {!phone && (
       <div style={{ borderTop: "1px solid var(--line)", padding: 12, flex: "0 0 auto" }}>
         <div className="row">
           <input
@@ -244,6 +346,92 @@ export function AskPane({
             </button>
           )}
         </div>
+        {!!agent.council?.length && (
+          <div className="faint" style={{ marginTop: 6, fontSize: 12 }}>
+            Mechanic council: {agent.provider?.label}, {agent.council.map((m) => m.label).join(", ")}
+          </div>
+        )}
+      </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The phone's composer: pinned under the conversation, above the bottom
+ * navigation, with the follow-ups as a row of chips just above it.
+ *
+ * A chip puts its whole question in the box rather than sending it. The
+ * desktop shows the full prompt in a tooltip; a finger cannot hover, so the
+ * question is shown where it can be read - and changed - before it goes.
+ */
+function PhoneComposer({
+  turns,
+  connected,
+  busy,
+  input,
+  boxRef,
+  onInput,
+  onSend,
+}: {
+  turns: Turn[];
+  connected: boolean;
+  busy: boolean;
+  input: string;
+  boxRef: React.RefObject<HTMLTextAreaElement>;
+  onInput: (text: string) => void;
+  onSend: () => void;
+}) {
+  const chips: Suggestion[] = !connected || busy
+    ? []
+    : turns.length
+      ? suggest(turns, connected)
+      : SUGGESTIONS.map((q) => ({ label: q, prompt: q }));
+  return (
+    <div className="ask-composer">
+      {chips.length > 0 && (
+        <div className="ask-chips" role="list" aria-label="Suggested questions">
+          {chips.map((c) => (
+            <button
+              key={c.label}
+              role="listitem"
+              className="ask-chip"
+              onClick={() => {
+                onInput(c.prompt);
+                boxRef.current?.focus();
+              }}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="ask-compose-row">
+        <textarea
+          ref={boxRef}
+          rows={1}
+          className="ask-box"
+          value={input}
+          enterKeyHint="send"
+          placeholder={connected ? "Ask about this vehicle…" : "Connect to a vehicle first"}
+          aria-label="Your question"
+          disabled={busy || !connected}
+          onChange={(e) => onInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              onSend();
+            }
+          }}
+        />
+        <button
+          className="primary ask-send"
+          aria-label="Send"
+          onClick={onSend}
+          disabled={busy || !connected || !input.trim()}
+        >
+          {busy ? <span className="spin" /> : <span aria-hidden="true">↑</span>}
+        </button>
       </div>
     </div>
   );
@@ -301,7 +489,7 @@ function AskedBack({
           to put it — the box below has always been that somewhere, and saying
           so is cheaper than a sixth button reading "something else". */}
       {!answered && (
-        <div className="faint" style={{ marginTop: 6, fontSize: 11 }}>
+        <div className="faint asked-back-hint">
           Or just type an answer — these are only shortcuts.
         </div>
       )}
@@ -407,5 +595,49 @@ function Suggestions({
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * Each council member's opinion, folded away under the answer it fed. The
+ * answer above is already the merged one; this is for anyone who wants to see
+ * where the mechanics agreed or did not.
+ */
+function CouncilOpinions({ council, phone = false }: { council: CouncilReport; phone?: boolean }) {
+  if (!council.opinions.length) return null;
+  const answered = council.opinions.filter((o) => o.text).length;
+  const summary = (
+    <>
+      What each mechanic said ({answered} of {council.opinions.length} answered
+      {council.merged ? "" : ", answer is " + council.lead + "'s alone"})
+    </>
+  );
+  const opinions = council.opinions.map((o, i) => (
+    <div key={i} style={{ marginTop: i ? 8 : 0 }}>
+      <strong style={{ fontSize: phone ? 13 : 12 }}>{o.member}</strong>
+      {o.text ? (
+        <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(o.text)}</div>
+      ) : (
+        <div className="faint">No opinion: {o.error ?? "it did not answer"}</div>
+      )}
+    </div>
+  ));
+  if (phone) return <Disclosure summary={summary}>{opinions}</Disclosure>;
+  return (
+    <details style={{ marginTop: 8 }}>
+      <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
+        {summary}
+      </summary>
+      {council.opinions.map((o, i) => (
+        <div key={i} style={{ marginTop: 8 }}>
+          <strong style={{ fontSize: 12 }}>{o.member}</strong>
+          {o.text ? (
+            <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(o.text)}</div>
+          ) : (
+            <div className="faint">No opinion: {o.error ?? "it did not answer"}</div>
+          )}
+        </div>
+      ))}
+    </details>
   );
 }

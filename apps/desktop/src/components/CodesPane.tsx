@@ -1,3 +1,5 @@
+import {PageHeading} from "./shell/DesktopShell";
+import {Metrics} from "./DesktopInspection";
 // Trouble codes for the selected module.
 //
 // Two contract rules shape this pane:
@@ -10,18 +12,31 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { ClearResult, Dtc, DtcData, FreezeFrameData, ToolResult } from "../api/types";
-import { VehicleMap } from "./VehicleMap";
+import { WhereItIs, isPlaced } from "./WhereItIs";
 import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitives";
 import { PaneIntro, useExplain } from "../explain";
 import { saveFile, scanFilename, toCsv, whereSaved } from "./exportFile";
+import { Glyph } from "./Instruments";
 import { ClearCodesDialog } from "./ClearCodesDialog";
+import { mechanicPrompt } from "./mechanicPrompt";
+import { ActionMenu, PhoneActions } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
+  fromCar,onCount,
   moduleKey,
   onEvidence,
+  onAskMechanic,
+  vehicle,
 }: {
+  onCount:(n:number)=>void;
+  fromCar?: boolean;
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
+  /** Open Ask and send this as the person's first message. */
+  onAskMechanic?: (prompt: string) => void;
+  /** How the car is named on screen, for the message. */
+  vehicle?: string | null;
 }) {
   const [result, setResult] = useState<ToolResult<DtcData> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,47 +80,86 @@ export function CodesPane({
   }
 
   const { easy } = useExplain();
-  const [clearing, setClearing] = useState(false);
+  const [clearing, setClearing] = useState(!!fromCar);
   const [cleared, setCleared] = useState<ToolResult<ClearResult> | null>(null);
+  const phone = useIsPhone();
+  const [index,setIndex]=useState(0);
+  useEffect(()=>{
+    setIndex(0);
+    if(result?.success&&result.data)onCount(new Set(result.data.dtcs.map(d=>d.code)).size);
+  },[result,onCount]);
   if (!moduleKey) return <div className="empty">Select a module.</div>;
 
   const dtcs = result?.data?.dtcs ?? [];
+  const frameValues=frame?.values??[];
+  const common=frameValues.filter(v=>["engine_rpm","vehicle_speed","coolant_temp","engine_load"].includes(v.signal_id));
+  const selected=dtcs[index]??dtcs[0];
+  const ask = onAskMechanic
+    ? (codes: Dtc[]) => onAskMechanic(mechanicPrompt(codes, { vehicle, frame }))
+    : undefined;
+
+  function exportCodes() {
+    void saveFile(
+      scanFilename("codes", null, "csv"),
+      toCsv(
+        ["code", "status", "module", "description", "source", "structural"],
+        dtcs.map((d) => [
+          d.code,
+          d.status,
+          d.module,
+          d.description ?? "",
+          d.verification ?? "",
+          d.structural_summary ?? "",
+        ]),
+      ),
+    ).then((r) => setSavedTo(whereSaved(r))).catch(() => setSavedTo("could not save"));
+  }
 
   return (
     <div className="pane">
-      <PaneIntro kind="concept" id="dtc" />
+      {phone&&<PaneIntro kind="concept" id="dtc" />}
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <div className="row">
+        {!phone?<PageHeading tab="codes" detail={moduleKey+"  /  "+new Set(dtcs.map(d=>d.code)).size+" distinct codes · "+dtcs.length+" records"}/>:<div className="row">
           <strong>Trouble codes</strong>
           {!easy && <span className="faint mono">{moduleKey}</span>}
-        </div>
+        </div>}
+        {/* On a phone the one main action, Re-read, is pinned at the bottom
+            and the rest go in a menu, with Clear last and marked. */}
+        {phone ? (
+          <ActionMenu
+            items={[
+              {
+                label: frameBusy ? "Reading freeze frame…" : "Read freeze frame",
+                detail: "The snapshot the engine saved when a fault was recorded.",
+                onSelect: () => void readFreezeFrame(),
+                disabled: frameBusy || !result?.success,
+              },
+              {
+                label: "Export",
+                detail: "The codes as a spreadsheet file.",
+                onSelect: exportCodes,
+                disabled: !dtcs.length,
+              },
+              {
+                label: "Clear codes",
+                detail: "Erase stored codes, freeze frames and self-test results. Cannot be undone.",
+                onSelect: () => setClearing(true),
+                disabled: busy || !result?.success,
+                danger: true,
+              },
+            ]}
+          />
+        ) : (
         <div className="row">
-          <button onClick={() => void readFreezeFrame()} disabled={frameBusy || !result?.success}>
-            {frameBusy ? <Spinner label="Reading" /> : "Read freeze frame"}
-          </button>
-          <button onClick={() => void read()} disabled={busy}>
+          {!dtcs.length&&<button onClick={readFreezeFrame} disabled={frameBusy||!result?.success}>Read freeze frame</button>}
+          <button className="primary" onClick={() => void read()} disabled={busy}>
             {busy ? <Spinner label="Reading" /> : "Re-read"}
           </button>
           <button
             disabled={!dtcs.length}
-            onClick={() =>
-              void saveFile(
-                scanFilename("codes", null, "csv"),
-                toCsv(
-                  ["code", "status", "module", "description", "source", "structural"],
-                  dtcs.map((d) => [
-                    d.code,
-                    d.status,
-                    d.module,
-                    d.description ?? "",
-                    d.verification ?? "",
-                    d.structural_summary ?? "",
-                  ]),
-                ),
-              ).then((r) => setSavedTo(whereSaved(r))).catch(() => setSavedTo("could not save"))
-            }
+            onClick={exportCodes}
           >
-            Export
+            <Glyph name="download" size={16}/> Export
           </button>
           {/* Deliberately last and styled as destructive. It is the one thing
               on this screen that changes the vehicle. */}
@@ -115,9 +169,10 @@ export function CodesPane({
             disabled={busy || !result?.success}
             title="Erase stored codes, freeze frames and self-test results. Cannot be undone."
           >
-            Clear codes
+            <Glyph name="trash" size={16}/> Clear codes
           </button>
         </div>
+        )}
       </div>
 
       {cleared && (() => {
@@ -150,7 +205,12 @@ export function CodesPane({
         );
       })()}
 
-      {clearing && (
+      {phone && result?.success && dtcs.length>0 && (
+        <button className="danger phone-clear" disabled={busy} onClick={()=>setClearing(true)}>
+          <Glyph name="trash" size={19}/> Clear codes
+        </button>
+      )}
+      {clearing && result?.success && !busy && (!fromCar || dtcs.length>0) && (
         <ClearCodesDialog
           moduleKey={moduleKey}
           codes={dtcs}
@@ -183,21 +243,66 @@ export function CodesPane({
               <div className="card muted">
                 {easy ? "This computer has no fault codes stored. Nothing has gone wrong that it thought was worth writing down." : "No stored, pending or permanent codes on this module."}
               </div>
+            ) : phone ? (
+              // A card per code: a table of four columns does not fit a phone,
+              // and the code is what somebody reads out to a mechanic.
+              <div className="pc-dtc-list">
+                {dtcs.map((d) => <DtcCard key={`${d.code}-${d.status}`} dtc={d} onAsk={ask && (() => ask([d]))} />)}
+              </div>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Code</th>
-                    <th>Status</th>
-                    <th>Description</th>
-                    <th>Source</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dtcs.map((d) => <DtcRow key={`${d.code}-${d.status}`} dtc={d} />)}
-                </tbody>
-              </table>
+              <div className="desk-split code-browser">
+                <div className="card">
+                  {dtcs.map((d,i)=><button key={d.code+d.status} className={"code-choice "+d.status}
+                    aria-pressed={d===selected} onClick={()=>setIndex(i)}>
+                    <span className="row"><Glyph name="engine"/><strong>{d.code}</strong>
+                    <span className={"tag "+d.status}>{d.status}</span></span>
+                    <small>{d.description??d.structural_summary??"No catalog entry"}</small>
+                  </button>)}
+                </div>
+                <div className="card code-detail">
+                  <div className="row"><span className="desk-icon amber"><Glyph name="engine"/></span>
+                    <h2>{selected.code}</h2><span className={"tag "+selected.status}>{selected.status}</span>
+                    <span className="tag">{selected.is_generic?"SAE generic":"Manufacturer-specific"}</span>
+                    {selected.verification!=="verified"&&<span className="tag unverified">unverified</span>}
+                  </div>
+                  <h3>{selected.description??"No catalog description"}</h3>
+                  <p className="muted">{selected.structural_summary}</p>
+                  <hr/><div className="desk-between"><h2>Freeze frame</h2>
+                    <button disabled={frameBusy} onClick={readFreezeFrame}><Glyph name="clock" size={16}/>{frameBusy?"Reading…":"Read frame"}</button></div>
+                  {frame?.success&&frame.data?.stored&&frame.data.dtc===selected.code
+                   ?<Metrics values={common.length===4?common:frameValues.slice(0,4)}/>
+                   :<p className="muted">{!frame?"Read the saved conditions at the time of a fault.":frame.data?.dtc?"The saved frame belongs to "+frame.data.dtc+".":"No matching freeze frame available."}</p>}
+                  <hr/>
+                  {placesOf(dtcs).filter(p=>p.codes.includes(selected.code)&&p.codes.length>1).map(p=>
+                    <div className="desk-between" key={p.key}>Same part or area
+                      {p.codes.filter(code=>code!==selected.code).map(code=><button key={code} onClick={()=>setIndex(dtcs.findIndex(d=>d.code===code))}>{code}<Glyph name="next" size={14}/></button>)}
+                    </div>)}
+                  {ask&&<button className="desk-ask" onClick={()=>ask([selected])}><Glyph name="spark"/>Ask your mechanic about {selected.code}</button>}
+                  {result.raw_evidence_ref!=null&&<button onClick={()=>onEvidence(result.raw_evidence_ref!)}>Raw evidence</button>}
+                </div>
+              </div>
             )}
+            {/* "So what do I do?" follows "what is it?". One button for the
+                whole list, because several codes are often one problem. */}
+            {ask && dtcs.length > 1 && (
+              <button className="primary ask-mechanic-all" onClick={() => ask(dtcs)}>
+                Ask your mechanic about these {dtcs.length} codes
+              </button>
+            )}
+            {/* "What is that, and where is it?" follows "what is wrong?". One
+                picture per kind of part, under the codes that are about it:
+                three codes about one filter are one filter. Shown without
+                being asked for. It was a button on each row once, and nobody
+                found it. */}
+            {placesOf(dtcs).map((place) => (
+              <div key={place.key} style={{ marginTop: 12 }}>
+                <div className="faint pc-small" style={{ fontSize: 12, marginBottom: 4 }}>
+                  <span className="mono">{place.codes.join(", ")}</span>
+                  {place.codes.length === 1 ? " is about this:" : " are about this:"}
+                </div>
+                <WhereItIs placed={place.first} what={place.first.description ?? place.first.code} />
+              </div>
+            ))}
             {result.raw_evidence_ref != null && (
               <div className="provenance">
                 <button className="ev" onClick={() => onEvidence(result.raw_evidence_ref!)}>
@@ -237,7 +342,7 @@ export function CodesPane({
                     </div>
                   </div>
                   <Warnings warnings={frame.warnings} />
-                  <div className="grid-2" style={{ marginTop: 10 }}>
+                  <div className="grid-2 pc-one-col" style={{ marginTop: 10 }}>
                     {frame.values.map((v) => (
                       <Value key={v.signal_id} value={v} onEvidence={onEvidence} />
                     ))}
@@ -249,54 +354,54 @@ export function CodesPane({
           )}
         </>
       )}
+
+      <PhoneActions>
+        <button className="primary" onClick={() => void read()} disabled={busy}>
+          {busy ? <Spinner label="Reading codes" /> : "Re-read codes"}
+        </button>
+      </PhoneActions>
     </div>
   );
 }
 
-function DtcRow({ dtc }: { dtc: Dtc }) {
-  // "Where is it?" is the question that follows "what is wrong?", and the app
-  // used to answer it with a part name and nothing else. Behind a toggle
-  // because it is a zone rather than a location, and a diagram that opened
-  // itself would be claiming more than it can support.
-  const [showWhere, setShowWhere] = useState(false);
-  const placeable = dtc.region !== "unknown";
+/**
+ * The distinct things a list of codes is about: one entry per kind of part,
+ * or per area of the vehicle where the standard names no one part, with the
+ * codes that point at it. Codes the standard does not place are left out.
+ */
+function placesOf(dtcs: Dtc[]): { key: string; first: Dtc; codes: string[] }[] {
+  const places = new Map<string, { key: string; first: Dtc; codes: string[] }>();
+  for (const dtc of dtcs) {
+    if (!isPlaced(dtc)) continue;
+    const key = dtc.part?.id ?? `zone:${dtc.region}`;
+    const place = places.get(key) ?? { key, first: dtc, codes: [] };
+    if (!place.codes.includes(dtc.code)) place.codes.push(dtc.code);
+    places.set(key, place);
+  }
+  return [...places.values()];
+}
 
+function DtcCard({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
   return (
-    <>
-      <tr>
-        <td className="mono" style={{ fontWeight: 600 }}>{dtc.code}</td>
-        <td><span className={`tag ${dtc.status}`}>{dtc.status}</span></td>
-        <td>
-          {dtc.description ?? (
-            <span className="faint">
-              Not in the catalog. It decoded structurally as: {dtc.structural_summary ?? "unknown"}
-            </span>
-          )}
-          {/* Offered only where the standard actually places the subsystem.
-              Most manufacturer-specific codes get no button, because nobody
-              published what they are about. */}
-          {placeable && (
-            <button
-              className="mini"
-              style={{ marginLeft: 8 }}
-              onClick={() => setShowWhere((s) => !s)}
-            >
-              {showWhere ? "Hide" : "Where is it?"}
-            </button>
-          )}
-        </td>
-        <td className="faint">
-          {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
-          {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
-        </td>
-      </tr>
-      {showWhere && placeable && (
-        <tr>
-          <td colSpan={4} style={{ paddingTop: 0 }}>
-            <VehicleMap region={dtc.region} what={dtc.description ?? dtc.code} />
-          </td>
-        </tr>
+    <div className="card pc-dtc">
+      <div className="pc-dtc-head">
+        <span className="mono pc-dtc-code"><Glyph name={dtc.status==="pending"?"alert":"engine"}/> {dtc.code}</span>
+        <span className={`tag ${dtc.status}`}>{dtc.status}</span>
+      </div>
+      <div className="pc-dtc-desc">
+        {dtc.description ?? (
+          <span className="faint">
+            Not in the catalog. It decoded structurally as: {dtc.structural_summary ?? "unknown"}
+          </span>
+        )}
+      </div>
+      <div className="faint pc-small">
+        {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
+        {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
+      </div>
+      {onAsk && (
+        <button className="primary ask-mechanic" onClick={onAsk}>Ask your mechanic</button>
       )}
-    </>
+    </div>
   );
 }

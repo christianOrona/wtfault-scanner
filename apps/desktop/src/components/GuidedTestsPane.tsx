@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Guided tests: put the car in a state, and measure it while it is there.
 //
 // Some readings only mean something in a particular state - under load at a
@@ -18,9 +19,18 @@ import type {
 } from "../api/types";
 import { ErrorBanner, FailedResult, Spinner, Value, Warnings } from "./primitives";
 import { PaneIntro, useExplain } from "../explain";
+import { PhoneActions } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 /** How often to re-read the car while somebody works towards the state. */
 const WATCH_MS = 2000;
+
+/**
+ * The note that a reading came from the PID this engine carries it on. Not
+ * shown as a banner here: the row it belongs to already names what was read.
+ */
+const READ_ELSEWHERE = "signal_read_from_another_pid";
 
 export function GuidedTestsPane({
   connected,
@@ -37,6 +47,7 @@ export function GuidedTestsPane({
   const [watching, setWatching] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const { easy } = useExplain();
+  const phone = useIsPhone();
   const inFlight = useRef(false);
   // The test a reply is wanted for. A reply for another one, from a check
   // that was still out when the person switched, is dropped rather than shown
@@ -88,6 +99,18 @@ export function GuidedTestsPane({
     if (connected) void runCheck(id);
   };
 
+  // Phone: a chosen test is its own screen, and Back returns to the list. The
+  // watch stops with it, so nothing keeps reading the car for a screen that is
+  // no longer on display.
+  const back = () => {
+    current.current = null;
+    setChosen(null);
+    setCheck(null);
+    setMeasured(null);
+    setWatching(false);
+  };
+  useBackHandler(phone && !!chosen, back);
+
   const measure = async () => {
     if (!chosen) return;
     setWatching(false);
@@ -105,6 +128,189 @@ export function GuidedTestsPane({
   const info = procedures.find((p) => p.id === chosen) ?? null;
   const data = check?.success ? check.data : null;
   const holding = data?.state === "holding";
+
+  // Why Measure is greyed out, said on the button itself on a phone, where the
+  // desktop's tooltip would never be seen.
+  const measureWhy = !connected
+    ? "connect to a vehicle first"
+    : data?.state === "does_not_apply"
+      ? "this test does not apply here"
+      : !holding
+        ? "waits until the car is in the state"
+        : null;
+
+  if (phone) {
+    return (
+      <div className="pane guided-pane">
+        {!info && <PaneIntro kind="concept" id="guided_tests" />}
+
+        {info ? (
+          <button className="guided-back" onClick={back}>‹ All tests</button>
+        ) : (
+          <div className="guided-head">
+            <strong>{easy ? "Tests that need the car in a certain state" : "Guided tests"}</strong>
+            <div className="faint">
+              Pick a test, do the one thing it asks, and it measures once the car says it is
+              ready.
+            </div>
+          </div>
+        )}
+
+        {!connected && (
+          <div className="banner caution">
+            <span className="b-code">not connected</span>
+            <span>Connect to a vehicle first.</span>
+          </div>
+        )}
+        <ErrorBanner error={error} />
+
+        {!info && (
+          <div className="menu-list guided-list">
+            {procedures.map((p) => (
+              <button
+                key={p.id}
+                className="menu-row guided-card"
+                onClick={() => choose(p.id)}
+                disabled={!p.can_run_alone}
+              >
+                <span className="menu-label">{p.name}</span>
+                <span className="menu-detail">{p.purpose}</span>
+                {/* The reason a test cannot be chosen, in words on the card. */}
+                {!p.can_run_alone && p.why_not_alone && (
+                  <span className="menu-detail guided-why-not">{p.why_not_alone}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {info && (
+          <>
+            <h2 className="guided-title">{info.name}</h2>
+            <div className="muted guided-purpose">{info.purpose}</div>
+            {info.safety_notes.length > 0 && data?.state !== "does_not_apply" && (
+              <div className="banner caution">
+                <span className="b-code">before you start</span>
+                <div>
+                  {info.safety_notes.map((n) => (
+                    <div key={n}>{n}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {check && !check.success && <FailedResult result={check} />}
+            {check && (
+              <Warnings
+                warnings={check.warnings.filter(
+                  (w) => w.code !== "procedure_does_not_apply" && w.code !== READ_ELSEWHERE,
+                )}
+              />
+            )}
+
+            {data?.state === "does_not_apply" && (
+              <div className="banner info">
+                <span className="b-code">not for this engine</span>
+                <span>{data.does_not_apply_because}</span>
+              </div>
+            )}
+
+            {data?.next_step && (
+              <div className={`banner ${holding ? "info" : "caution"} guided-next`}>
+                <span className="b-code">{holding ? "ready" : "next"}</span>
+                <span>{data.next_step}</span>
+              </div>
+            )}
+
+            {data?.conditions && (
+              <ul className="guided-conds">
+                {data.conditions.map((c, i) => (
+                  <li key={i} className={c.met ? "met" : "unmet"}>
+                    <span className="guided-mark" aria-label={c.met ? "holding" : "not yet"}>
+                      {c.met ? "✓" : "…"}
+                    </span>
+                    <span className="guided-cond-text">
+                      <span>{c.instruction}</span>
+                      <span className="faint guided-cond-value">
+                        {c.value != null
+                          ? `${c.signal ?? "reading"}: ${Math.round(c.value * 10) / 10}`
+                          : c.unmeasurable ?? "not read yet"}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data?.not_on_this_engine && data.not_on_this_engine.length > 0 && (
+              <div className="faint guided-small">
+                Not measured on this engine, and not needed: {data.not_on_this_engine.join(", ")}
+              </div>
+            )}
+
+            <label className={`guided-watch${!connected || data?.state === "does_not_apply" ? " disabled" : ""}`}>
+              <span className="guided-watch-text">
+                <span>Keep checking</span>
+                <span className="faint">reads the car every {WATCH_MS / 1000} s</span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="switch"
+                checked={watching}
+                disabled={!connected || data?.state === "does_not_apply"}
+                onChange={(e) => setWatching(e.target.checked)}
+              />
+            </label>
+            {/* Not while watching: a line that came and went every two seconds
+                would shake the whole screen. The ✓ marks above are the news. */}
+            {busy === "check" && !watching && (
+              <div className="guided-small"><Spinner label="Reading the car" /></div>
+            )}
+
+            {measured && (
+              <div className="guided-results">
+                <h2 className="guided-title">Results</h2>
+                {!measured.success && <FailedResult result={measured} />}
+                <Warnings warnings={measured.warnings.filter((w) => w.code !== READ_ELSEWHERE)} />
+                {measured.data?.held_throughout === false && (
+                  <div className="banner caution">
+                    <span className="b-code">state lost</span>
+                    <span>The car left the state while these were read. Treat them as ordinary readings.</span>
+                  </div>
+                )}
+                {measured.data?.complete && (
+                  <div className="banner info">
+                    <span className="b-code">measured</span>
+                    <span>Everything this test exists to measure was read while the state held.</span>
+                  </div>
+                )}
+                {/* Each card carries its own name, so no table around them. */}
+                {measured.values.map((v) => (
+                  <Value key={v.signal_id} value={v} onEvidence={onEvidence} compact />
+                ))}
+              </div>
+            )}
+
+            <PhoneActions>
+              <button onClick={() => chosen && void runCheck(chosen)} disabled={!connected || !!busy}>
+                Check again
+              </button>
+              <button
+                className="primary guided-measure"
+                onClick={() => void measure()}
+                disabled={!connected || !holding || !!busy}
+              >
+                {busy === "run" ? <Spinner label="Measuring" /> : "Measure"}
+                {measureWhy && busy !== "run" && <span className="guided-measure-why">{measureWhy}</span>}
+              </button>
+            </PhoneActions>
+          </>
+        )}
+
+        {procedures.length === 0 && !error && <div className="empty">Loading the tests…</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="pane">
@@ -126,8 +332,8 @@ export function GuidedTestsPane({
       )}
       <ErrorBanner error={error} />
 
-      <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-        {procedures.map((p) => (
+      <div className="desk-tests">
+        {procedures.map((p,i) => (
           <button
             key={p.id}
             className={p.id === chosen ? "primary" : undefined}
@@ -135,7 +341,8 @@ export function GuidedTestsPane({
             disabled={!p.can_run_alone}
             title={p.why_not_alone ?? p.purpose}
           >
-            {p.name}
+            <span className="desk-icon"><Glyph name={["rpm","temp","bolt"][i%3]}/></span>
+            <strong>{p.name}</strong><small>{p.purpose}</small>
           </button>
         ))}
       </div>
@@ -155,10 +362,13 @@ export function GuidedTestsPane({
           )}
 
           {check && !check.success && <FailedResult result={check} />}
-          {/* "Does not apply" has its own banner below, with the reason. */}
+          {/* "Does not apply" has its own banner below, with the reason. A
+              reading taken from another PID is named on its own row. */}
           {check && (
             <Warnings
-              warnings={check.warnings.filter((w) => w.code !== "procedure_does_not_apply")}
+              warnings={check.warnings.filter(
+                (w) => w.code !== "procedure_does_not_apply" && w.code !== READ_ELSEWHERE,
+              )}
             />
           )}
 
@@ -234,7 +444,8 @@ export function GuidedTestsPane({
       {measured && (
         <div className="card">
           {!measured.success && <FailedResult result={measured} />}
-          <Warnings warnings={measured.warnings} />
+          {/* Each reading below carries its own name and how far it is checked. */}
+          <Warnings warnings={measured.warnings.filter((w) => w.code !== READ_ELSEWHERE)} />
           {measured.data?.held_throughout === false && (
             <div className="banner caution">
               <span className="b-code">state lost</span>

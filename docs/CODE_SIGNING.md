@@ -1,12 +1,13 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Written for free code signing by [SignPath.io](https://signpath.io), with a
+certificate from [SignPath Foundation](https://signpath.org). See the status below.
 
-> **Status: applied for, not yet approved.** Until it is, releases are built by
-> the same workflow described below but are **not signed**, and each release
-> says so. Windows SmartScreen warns before an unsigned installer runs. This
-> notice is removed once signed releases ship.
+> **Status: not signed.** The SignPath Foundation route described below did not
+> go ahead, and how releases will be signed is not decided yet. Releases are
+> built by the same workflow but are **not signed**, and each release says so.
+> Windows SmartScreen warns before an unsigned installer runs. This notice is
+> removed once signed releases ship.
 
 ---
 

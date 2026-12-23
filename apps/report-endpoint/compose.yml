@@ -1,0 +1,31 @@
+# The problem-report endpoint (#50) under Docker Compose.
+#
+# As it stands this is the local endpoint: it answers on 127.0.0.1:8790 only,
+# which is how Send is tried without hosting anything.
+#
+#   docker compose -f apps/report-endpoint/compose.yml up --build
+#   $env:AIM_REPORT_ENDPOINT = "http://127.0.0.1:8790"   # then start the app
+#
+# To serve it publicly, add one of the override files beside this one:
+# compose.tunnel.yml (Cloudflare Tunnel, no open port) or compose.traefik.yml
+# (an existing Traefik with a forwarded port). See docs/REPORTS.md.
+
+services:
+  report-endpoint:
+    build:
+      context: ../..
+      dockerfile: apps/report-endpoint/Dockerfile
+    image: wtfault-report-endpoint
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - reports:/data
+    # Nothing it receives is run, and it writes only to /data; the container
+    # is held to that.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  reports:

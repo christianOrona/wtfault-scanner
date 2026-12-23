@@ -312,7 +312,7 @@ pub fn makes_match(catalog: &str, reported: &str) -> bool {
 /// Reported models carry trim and body noise the catalogue does not — "F-150
 /// SuperCrew", "F150", "Odyssey EX-L". Comparison is therefore done on letters
 /// and digits only, with containment either way.
-fn models_match(catalog: &str, reported: &str) -> bool {
+pub(crate) fn models_match(catalog: &str, reported: &str) -> bool {
     let a = squash(catalog);
     let b = squash(reported);
     !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))

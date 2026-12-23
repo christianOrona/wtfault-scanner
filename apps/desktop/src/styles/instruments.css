@@ -1,0 +1,460 @@
+@media (max-width: 760px) {
+  :root {
+    --accent: #50d6ff;
+    --accent-bright: #79e1ff;
+    --bg-raised: #101923;
+    --line: #233141;
+    --text-dim: #a0b5c9;
+  }
+  .app {
+    --screen: #50d6ff;
+    background: radial-gradient(ellipse at 65% 0%, #0f2233, transparent 44%), #080d14;
+  }
+  .app:is([data-screen="codes"], [data-screen="fullscan"], [data-screen="features"]) {
+    --screen: #ffb453;
+  }
+  .app:is([data-screen="adapter"], [data-screen="tests"], [data-screen="garage"]) {
+    --screen: #48e4bb;
+  }
+  .app:is([data-screen="ask"], [data-screen="sessions"]) {
+    --screen: #b29aff;
+  }
+  .app[data-screen="recorder"] {
+    --screen: #ff7773;
+  }
+  .app .appbar,
+  .app .bottomnav {
+    background: #0d1621;
+    border-color: var(--line);
+  }
+  .app .appbar-title {
+    letter-spacing: -0.5px;
+    color: var(--screen);
+  }
+  .app .bottomnav-item[aria-current="page"] svg {
+    background: color-mix(in srgb, var(--screen) 15%, transparent);
+    color: var(--screen);
+  }
+  .app .bottomnav-item[aria-current="page"] {
+    color: var(--screen);
+  }
+  .app .phone-seg button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .app .phone-seg button[aria-selected="true"] {
+    background: #15354a;
+    color: var(--accent-bright);
+  }
+  .app .pane :is(.card, .live-tile, .pc-dtc, .conn-section),
+  .sheet .conn-section {
+    background: linear-gradient(135deg, #12202e, #0e1621 76%);
+    border-radius: 16px;
+    border-color: var(--line);
+  }
+  .app .pane h2 {
+    letter-spacing: -0.3px;
+  }
+  .app .pane .live-tile.dash-warn {
+    border-color: #ff7773;
+    background: linear-gradient(145deg, #321b26, #101722);
+  }
+  .app .menu-list,
+  .sheet .menu-list {
+    display: grid;
+    gap: 9px;
+    background: none;
+    border: 0;
+  }
+  .app .menu-list .menu-row,
+  .sheet .menu-list .menu-row {
+    background: #101923;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 14px;
+  }
+  .app .menu-list .more-row {
+    display: grid;
+    grid-template-columns: 44px 1fr;
+    gap: 4px 13px;
+    align-items: center;
+    padding-right: 32px;
+  }
+  .menu-symbol {
+    grid-row: 1/3;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    background: #192b3b;
+    border-radius: 14px;
+    color: var(--accent);
+  }
+  .icon-features {
+    color: #ffb453;
+  }
+  .icon-sessions {
+    color: #b29aff;
+  }
+  .icon-recorder {
+    color: #ff7773;
+  }
+  .icon-adapter {
+    color: #48e4bb;
+  }
+  .app .more-row .menu-label {
+    font-weight: 650;
+    font-size: 17px;
+  }
+  .app .more-row .menu-detail {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .sheet {
+    background: #0c141e;
+    border-radius: 24px 24px 0 0;
+  }
+  .sheet .sheet-head {
+    background: #101c29;
+  }
+  .sheet .sheet-title {
+    color: var(--accent-bright);
+  }
+  .app .pane button.primary,
+  .sheet button.primary {
+    background: #50d6ff;
+    color: #042233;
+    border: 0;
+    border-radius: 13px;
+    font-weight: 700;
+  }
+  .app button.open-studio {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    gap: 14px;
+    padding: 14px;
+    margin-bottom: 10px;
+    background: linear-gradient(115deg, #16364c, #0e1925);
+    border: 1px solid #28516e;
+    border-radius: 16px;
+    color: var(--accent-bright);
+  }
+  .open-studio span {
+    flex: 1;
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font-size: 17px;
+  }
+  .open-studio small,
+  .studio small {
+    display: block;
+    color: var(--text-dim);
+    font-weight: 400;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .instrument {
+    display: block;
+    width: min(110px, 100%);
+    margin: auto;
+  }
+  .instrument .arc {
+    filter: drop-shadow(0 0 3px currentColor);
+  }
+}
+
+/* Shared dashboard layout editor. */
+  .studio,
+  .studio-fields {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .studio :is(select, input:not([type="checkbox"])) {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid #344658;
+    background: #0b131d;
+    color: var(--text);
+    padding: 10px;
+    border-radius: 11px;
+    font-size: 16px;
+  }
+  .studio label {
+    font-size: 14px;
+    color: var(--text-dim);
+    min-width: 0;
+  }
+  .studio label :is(input:not([type="checkbox"]), select) {
+    margin-top: 6px;
+  }
+  .studio-line,
+  .studio-preview {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .studio-preview {
+    display: grid;
+    align-items: stretch;
+  }
+  .studio-preview button {
+    display: block;
+    min-width: 0;
+    padding: 6px 1px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .studio-preview small {
+    font-size: 11px;
+  }
+  .studio button {
+    min-height: 44px;
+    border-radius: 12px;
+  }
+  .studio-line button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 1;
+    font-size: 14px;
+    padding: 6px;
+    min-width: 0;
+  }
+  .studio-line button[aria-pressed="true"] {
+    background: #15354a;
+    color: #73deff;
+    border-color: #50d6ff;
+  }
+  .studio-line i {
+    width: 25px;
+    height: 25px;
+    border-radius: 50%;
+  }
+  .studio-tile {
+    background: #101923;
+    padding: 7px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+  .studio-tile > .studio-line button {
+    flex: 0 0 42px;
+    border: 0;
+    background: none;
+  }
+  .studio-tile > .studio-line button:first-child {
+    flex: 1;
+    justify-content: flex-start;
+    gap: 9px;
+    text-align: left;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+  }
+  .studio-fields {
+    padding: 8px;
+  }
+  .studio-rename input {
+    flex: 1;
+  }
+  .studio-rename button {
+    flex: 0 0 84px;
+  }
+  .sheet-tall:has(.studio) .sheet-body {
+    padding-bottom: 0;
+    scroll-padding-bottom: 76px;
+  }
+  .studio-save {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding: 10px 0 14px;
+    background: #0c141e;
+    border-top: 1px solid var(--line);
+  }
+  .studio-save button {
+    width: 100%;
+  }
+@media (max-width:760px){
+  .screen-symbol {
+    color: var(--screen);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .app .appbar-title {
+    flex: none;
+  }
+  .app .pc-dtc-code svg {
+    vertical-align: middle;
+    color: #ffb453;
+    margin-right: 5px;
+  }
+  .app .pc-dtc button.primary {
+    background: #133249;
+    color: #79e1ff;
+    border: 1px solid #28516e;
+  }
+  .app .phone-clear.danger {
+    background: #351d26;
+    color: #ff9390;
+    border-color: #6f3741;
+  }
+  .app .pane-intro {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    background: linear-gradient(110deg, #102133, #0d1621);
+    border-radius: 14px;
+  }
+  .app .pane-intro-mark {
+    background: var(--screen);
+  }
+  .app .live-tile:has(.instrument) {
+    text-align: center;
+    align-items: center;
+  }
+  .app .live-tile:has(.instrument) .live-tile-value {
+    justify-content: center;
+  }
+  .app .live-tile:has(.instrument) .live-tile-name {
+    order: 2;
+    white-space: normal;
+  }
+  .app .live-tile:has(.instrument) .live-tile-tags {
+    order: 3;
+  }
+  .app .pc-dtc-head {
+    align-items: center;
+  }
+  .studio [role="alert"] {
+    color: #ff8783;
+  }
+  .phone-clear {
+    width: 100%;
+    margin: 8px 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .instrument .arc {
+      transition: stroke-dasharray 0.24s ease-out;
+    }
+    .app .more-row,
+    .studio-fields {
+      animation: panel-rise 0.18s ease-out;
+    }
+    @keyframes panel-rise {
+      from {
+        opacity: 0.4;
+        transform: translateY(4px);
+      }
+    }
+  }
+}
+
+@media (max-width: 390px) {
+  .app .appbar {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .app .appbar .appbar-title {
+    font-size: 16px;
+    flex-shrink: 1;
+  }
+  .app .appbar .appbar-chip {
+    padding-inline: 7px;
+  }
+  .app .appbar .appbar-module {
+    max-width: 25vw;
+  }
+  .studio-fields {
+    padding: 4px;
+  }
+  .studio-line button {
+    font-size: 13px;
+    padding: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  .app .live-tile .live-tile-value {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .app .live-tile .live-tile-num {
+    font-size: clamp(21px, 6.2vw, 29px);
+  }
+  .app .live-tile .dash-bar span {
+    background: var(--instrument-color);
+  }
+  .app .live-tile .live-tile-name {
+    color: var(--instrument-color);
+  }
+  .app .live-phone-title strong {
+    overflow-wrap: anywhere;
+  }
+  .app .pane .card .tag {
+    border-radius: 7px;
+  }
+  .pc-clear-overlay .pc-clear {
+    border-radius: 20px;
+    background: #0f1823;
+  }
+}
+
+@media (max-width: 760px) {
+  .studio-preview .instrument {
+    max-width: 68px;
+  }
+  .app .live-phone-title {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .overlay .connect-dialog {
+    background: radial-gradient(ellipse at 15% 0, #102c43, transparent 55%), #080e16;
+    color: var(--text);
+  }
+  .connect-dialog h1, .connect-dialog .field > label, .sheet .menu-row .menu-label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .connect-dialog h1 img { border-radius: 14px; }
+  .connect-dialog .field > label, .connect-dialog .field .faint { color: var(--text-dim); }
+  .connect-dialog .seg { gap: 10px; background: transparent; border: none; }
+  .connect-dialog .seg button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 7px;
+    padding: 14px 5px;
+    border: 1px solid var(--line);
+    border-radius: 15px;
+    background: #101923;
+  }
+  .connect-dialog .seg button[aria-pressed=true] {
+    background: linear-gradient(145deg,#183d54,#102132);
+    border-color: var(--accent);
+    color: var(--accent-bright);
+  }
+  .connect-dialog .field > label svg, .sheet .menu-label svg { color: var(--accent-bright); }
+  .sheet .danger .menu-label svg { color: var(--serious); }
+  .connect-dialog .field :is(select,input) { border-radius: 12px; border-color: #2c4056; }
+  .connect-dialog .connect-actions > button.primary {
+    background: var(--accent);
+    color: #052338;
+    border-radius: 14px;
+  }
+}

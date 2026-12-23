@@ -28,6 +28,6 @@ pub use compare::{compare_sessions, FaultChange, FaultDelta, SessionComparison, 
 pub use import::{ImportSummary, SkippedSession};
 pub use schema::{latest_version, Migration, MIGRATIONS};
 pub use store::{
-    measurement_from, Finding, FindingOutcome, PriorContact, SessionStore, SessionSummary,
-    StoredAsBuilt, StoredCapture, StoredVpicReply,
+    measurement_from, Finding, FindingOutcome, GarageEntry, PriorContact, SessionStore,
+    SessionSummary, StoredAsBuilt, StoredCapture, StoredVpicReply,
 };

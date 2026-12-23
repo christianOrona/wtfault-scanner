@@ -344,6 +344,26 @@ CREATE TABLE vpic_replies (
 );
 "#,
     },
+    Migration {
+        version: 7,
+        name: "a name for each car, and a dashboard layout per car",
+        sql: r#"
+-- What the owner calls the car ("the work truck"). Kept apart from what the
+-- vehicle reports about itself, which this column never overrides.
+ALTER TABLE vehicles ADD COLUMN nickname TEXT;
+
+-- ------------------------------------------------------- dashboard_layouts
+-- The Live dashboard as the owner arranged it, one row per car. Keyed on the
+-- upper-case VIN, or `default` for cars that gave none. Read by the phone's
+-- Live screen and by the Android Auto screen, which is why it lives here and
+-- not in the browser's storage. `tiles` is a JSON array, validated by the API.
+CREATE TABLE dashboard_layouts (
+    vehicle_key TEXT PRIMARY KEY,
+    tiles       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+"#,
+    },
 ];
 
 /// Bring `conn` up to the latest schema version, returning that version.

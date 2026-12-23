@@ -38,7 +38,13 @@ static UI: include_dir::Dir<'_> = include_dir::include_dir!("$CARGO_MANIFEST_DIR
 
 /// Preferred port. Documented in `docs/API.md`, so try it first and only fall
 /// back when something already holds it.
-const PREFERRED_PORT: u16 = 8787;
+const PREFERRED_PORT: u16 = if cfg!(all(target_os = "android", debug_assertions))
+    && option_env!("WTFAULT_PREVIEW").is_some()
+{
+    8789
+} else {
+    8787
+};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -63,7 +69,13 @@ fn data_dir(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     #[cfg(desktop)]
     let dir = {
         let _ = app;
-        directories::ProjectDirs::from("", "", "ai-mechanic")?.data_dir().to_path_buf()
+        let root = directories::ProjectDirs::from("", "", "ai-mechanic")?.data_dir().to_path_buf();
+        // Keep demonstration sessions, profiles and provider settings out of the normal garage.
+        if std::env::args_os().any(|arg| arg == "--demo") {
+            root.join("demo")
+        } else {
+            root
+        }
     };
     #[cfg(mobile)]
     let dir = {

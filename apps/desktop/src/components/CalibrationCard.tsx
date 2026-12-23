@@ -36,6 +36,9 @@ import {
 } from "../api/client";
 import type { ToolResult } from "../api/types";
 import { ErrorBanner, Spinner, Warnings } from "./primitives";
+import { Hint } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { CheckCard } from "./stats";
 
 /** Field names as a person reads them. The core's names, said plainly. */
 const LABELS: Record<string, string> = {
@@ -182,6 +185,10 @@ export function CalibrationCard({
   const [busy, setBusy] = useState<"reading" | "finding" | "adding" | null>(null);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  // Looking for and adding calibration files works on this computer's folders.
+  // A phone has neither a service tool's folder nor a place to put one, so on
+  // a phone the card reads the module's identity and stops there.
+  const phone = useIsPhone();
 
   // What is shown belongs to the module it was asked of.
   const current = useRef(moduleKey);
@@ -253,16 +260,33 @@ export function CalibrationCard({
     ["calibration_id", "program_id", "software_number", "rom_id", "strategy_id"].includes(f),
   );
 
+  const softwareId = aboutModule.find(([f]) =>
+    ["calibration_id", "software_number", "program_id", "strategy_id", "rom_id"].includes(f),
+  );
+  const line = busy === "reading"
+    ? { text: "Reading…" }
+    : error || (result && !result.success)
+      ? { text: "Could not be read", tone: "var(--caution)" }
+      : identity
+        ? softwareId?.[1]?.[0]
+          ? { text: `${label(softwareId[0])} ${softwareId[1][0].value}` }
+          : { text: `${aboutModule.length} identifier${aboutModule.length === 1 ? "" : "s"} read` }
+        : { text: "Not read yet" };
+
   return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div>
-          <strong>Software on this module</strong>
-          <div className="faint">
+    <CheckCard
+      title="Software on this module"
+      intro={
+        phone ? (
+          <>Which calibration it says it runs. Reads only: this app never writes software to a vehicle.</>
+        ) : (
+          <>
             Which calibration it says it runs, and whether a file on this computer is that
             calibration. Reads only: this app never writes software to a vehicle.
-          </div>
-        </div>
+          </>
+        )
+      }
+      action={
         <button onClick={() => void read(moduleKey)} disabled={busy !== null}>
           {busy === "reading" ? (
             <Spinner label="Reading" />
@@ -272,8 +296,10 @@ export function CalibrationCard({
             "Read software identity"
           )}
         </button>
-      </div>
-
+      }
+      summary={line.text}
+      tone={line.tone}
+    >
       <ErrorBanner error={error} />
 
       {result && !result.success && (
@@ -302,18 +328,18 @@ export function CalibrationCard({
               <summary className="faint" style={{ cursor: "pointer" }}>
                 {identity.unanswered.length} requests that gave nothing, each with what happened
               </summary>
-              <table style={{ marginTop: 6 }}>
+              <table style={{ marginTop: 6 }} className="pc-stack">
                 <thead>
                   <tr><th>Asked for</th><th>How</th><th>Result</th><th>What happened</th><th>Reply</th></tr>
                 </thead>
                 <tbody>
                   {identity.unanswered.map((u, i) => (
                     <tr key={i}>
-                      <td>{u.field ? label(u.field) : <span className="faint">-</span>}</td>
-                      <td className="faint">{how(u.source)}</td>
-                      <td style={{ whiteSpace: "nowrap" }}>{NOT_GIVEN_WORDS[u.state] ?? u.state}</td>
-                      <td>{u.reason}</td>
-                      <td className="mono faint">
+                      <td data-label="Asked for">{u.field ? label(u.field) : <span className="faint">-</span>}</td>
+                      <td className="faint" data-label="How">{how(u.source)}</td>
+                      <td style={{ whiteSpace: "nowrap" }} data-label="Result">{NOT_GIVEN_WORDS[u.state] ?? u.state}</td>
+                      <td data-label="What happened">{u.reason}</td>
+                      <td className="mono faint pc-break" data-label="Reply">
                         {u.raw_hex ?? ""}
                         {u.evidence_ref != null && (
                           <button
@@ -332,7 +358,7 @@ export function CalibrationCard({
             </details>
           )}
 
-          <div className="row" style={{ gap: 10, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
+          {!phone && <div className="row" style={{ gap: 10, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
             <button onClick={() => void find(identity)} disabled={busy !== null}>
               {busy === "finding" ? <Spinner label="Looking" /> : "Find calibration file"}
             </button>
@@ -356,13 +382,13 @@ export function CalibrationCard({
                 ? "Looks on this computer only. Nothing is downloaded."
                 : "This module named no software, so no file can be matched exactly."}
             </span>
-          </div>
+          </div>}
           {added && <div className="faint" style={{ marginTop: 6 }}>{added}</div>}
         </div>
       )}
 
       {found && <Found found={found} />}
-    </div>
+    </CheckCard>
   );
 }
 
@@ -399,6 +425,7 @@ function IdentityTable({
   onEvidence: (ref: number) => void;
   empty?: string;
 }) {
+  const phone = useIsPhone();
   if (!rows.length && !empty) return null;
   return (
     <div style={{ marginTop: 8 }}>
@@ -406,7 +433,7 @@ function IdentityTable({
       {!rows.length ? (
         <div className="faint">{empty}</div>
       ) : (
-        <table>
+        <table className="pc-stack pc-identity">
           <thead>
             <tr><th>What</th><th>Value</th><th>Where it came from</th></tr>
           </thead>
@@ -414,9 +441,9 @@ function IdentityTable({
             {rows.flatMap(([field, values]) =>
               values.map((v, i) => (
                 <tr key={`${field}-${i}`}>
-                  <td>{label(field)}</td>
-                  <td className="mono" style={{ fontWeight: 600 }}>{v.value}</td>
-                  <td className="faint">
+                  <td className="pc-identity-what">{label(field)}</td>
+                  <td className="mono pc-break" style={{ fontWeight: 600 }}>{v.value}</td>
+                  <td className="faint pc-small">
                     {how(v.source)}
                     {v.evidence_ref != null && (
                       <button
@@ -427,6 +454,10 @@ function IdentityTable({
                       >
                         evidence #{v.evidence_ref}
                       </button>
+                    )}
+                    {/* The raw bytes were a tooltip on the link. */}
+                    {phone && v.raw_hex && (
+                      <div className="mono pc-break">raw {v.raw_hex}</div>
                     )}
                   </td>
                 </tr>
@@ -478,7 +509,7 @@ function Found({ found }: { found: CalibrationFound }) {
         </div>
       )}
 
-      <table>
+      <table className="pc-stack">
         <thead>
           <tr><th>Looked in</th><th>What happened</th></tr>
         </thead>
@@ -558,7 +589,7 @@ function Artifact({ e }: { e: Evaluated }) {
       <div style={{ marginTop: 6 }}>{e.matching.reason}</div>
 
       {/* Three answers, never one: the match, whose word it is, who made it. */}
-      <table style={{ marginTop: 8 }}>
+      <table style={{ marginTop: 8 }} className="pc-stack pc-plain">
         <tbody>
           <tr>
             <td className="faint">This match rests on</td>
@@ -591,16 +622,16 @@ function Artifact({ e }: { e: Evaluated }) {
         </div>
       ))}
 
-      <table style={{ marginTop: 8 }}>
+      <table style={{ marginTop: 8 }} className="pc-stack">
         <thead>
           <tr><th>Evidence</th><th>Module reports</th><th>Said of the file, and by whom</th><th></th></tr>
         </thead>
         <tbody>
           {e.matching.checks.map((c) => (
             <tr key={c.field}>
-              <td>{label(c.field)}</td>
-              <td className="mono">{c.reported.join(", ") || <span className="faint">not reported</span>}</td>
-              <td>
+              <td data-label="Evidence">{label(c.field)}</td>
+              <td className="mono" data-label="Module reports">{c.reported.join(", ") || <span className="faint">not reported</span>}</td>
+              <td data-label="Said of the file">
                 {c.claimed.length
                   ? c.claimed.map(([value, basis], i) => (
                       <div key={`${value}-${basis}-${i}`}>
@@ -610,8 +641,10 @@ function Artifact({ e }: { e: Evaluated }) {
                     ))
                   : <span className="faint">not stated</span>}
               </td>
-              <td title={c.note} style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+              <td title={c.note} style={{ fontWeight: 600, whiteSpace: "nowrap" }} data-label="Verdict">
                 {VERDICT_WORDS[c.verdict] ?? c.verdict}
+                {/* The note was a tooltip, which a touch screen never shows. */}
+                {c.note && <span className="phone-only"><Hint>{c.note}</Hint></span>}
               </td>
             </tr>
           ))}

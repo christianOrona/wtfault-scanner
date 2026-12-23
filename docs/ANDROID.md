@@ -9,8 +9,9 @@ contract and the React interface are shared. Android only owns two things:
 - **How it reaches the adapter.** A phone has no serial ports. A Kotlin plugin
   owns the Bluetooth socket and the shell installs it as the core's *platform
   link* provider, so paired adapters are listed and opened like ports.
-- **Its layout.** Below 760 px wide the interface stacks, and anything wider
-  than the screen scrolls inside its own box.
+- **Its layout.** Below 760 px wide the interface switches to a phone
+  layout: a bottom bar, one main action per screen, sheets instead of side
+  panels. [PHONE-UI.md](PHONE-UI.md) explains it.
 
 If a bug ever has to be fixed twice, once per platform, the split is in the
 wrong place.
@@ -154,6 +155,28 @@ whole core, the simulator included, on Android.
 Pass `-s emulator-5554` to every `adb` command: other Android devices on the
 network, such as a TV, can show up in `adb devices` too.
 
+### The emulator checks
+
+`scripts/android-device-tests.sh` checks what a drive needs from the phone,
+minus the adapter, on a running emulator (Linux, macOS or Git Bash). CI runs it
+in the `android-emulator` job on an x86_64 build:
+
+```bash
+cd apps/desktop && npx tauri android build --debug --apk --target x86_64 && cd ../..
+scripts/android-device-tests.sh
+```
+
+- The device tests in `gen/android/app/src/androidTest`: the share sheet can
+  hand over the export folder and nothing else (not the database), and
+  `KeepScreenOn` keeps the screen on past a 10 second timeout and lets it
+  sleep once cleared. The screen test uses an empty debug-only window, because
+  closing the main window ends Tauri's process and the test runner closes it
+  after every test.
+- The installed app, over adb: a database export and a CSV export through the
+  core are staged in the cache, the share sheet opens, and the app is still
+  running once Back closes it. Screenshots of the sheet go to
+  `gen/android/app/build/reports/share-sheet/`.
+
 ## Release signing
 
 Android refuses an update signed by a different key than the installed app. So
@@ -177,8 +200,10 @@ losing it means everyone has to uninstall and reinstall.
 |---|---|
 | `apps/desktop/src-tauri/gen/android/` | The Gradle project. Generated once by `tauri android init`, then edited and committed |
 | `…/java/com/wtfault/scanner/BluetoothClassicPlugin.kt` | The Bluetooth socket: list, open, write, read, close. Keeps the screen on while one is open |
+| `…/java/com/wtfault/scanner/KeepScreenOn.kt` | The window flag that stops the screen locking |
 | `apps/desktop/src-tauri/src/android.rs` | The core's `Transport` over that plugin, and the link provider |
-| `…/java/com/wtfault/scanner/SharePlugin.kt` | Opens the share sheet for one file in the app's cache |
+| `…/java/com/wtfault/scanner/SharePlugin.kt` | Opens the share sheet for one file in the app's export folder |
+| `…/res/xml/file_paths.xml` | The one folder another app may be granted a read of: `cache/exports` |
 | `apps/desktop/src-tauri/src/android_share.rs` | The core's file handoff over that plugin |
 | `apps/api/src/handoff.rs` | The seam: how a shell with no Downloads folder hands a file over |
 | `core/transport/src/platform.rs` | The seam: how a shell offers links the OS does not expose as ports |
@@ -194,3 +219,86 @@ losing it means everyone has to uninstall and reinstall.
   Bluetooth LE or Wi-Fi adapter, a Mac to build on and an Apple developer
   account.
 - **Google Play.** Releases are APKs on GitHub for now.
+
+## The app icon
+
+`apps/desktop/src-tauri/icons/source.svg` is the one drawing every icon comes
+from. Render it to `source.png` at 1024 px (any SVG renderer; resvg was used),
+then from `apps/desktop` run `npx tauri icon src-tauri/icons/source.png -o src-tauri/icons`.
+That writes the desktop, iOS and Android sizes, including the Android project's
+`mipmap-*` folders. Android draws it as an adaptive icon: the art is the
+foreground layer and `ic_launcher_background` (`#0a1629`) is behind it. Keep
+anything that matters inside a circle of radius 300 around the centre, because
+launchers crop to as little as the middle 66%.
+
+## Android Auto
+
+On the phone open **Live → Edit dashboard** with streaming stopped. Pick or
+name a preset, tap a reading to change its style, color, units or limits,
+then save. The first save includes starter layouts using the signals the
+vehicle offers. Presets are separate for each VIN. Up to six marked readings
+appear on the car display. Reopen Live dashboard there after editing.
+**Layouts** switches between saved views for this visit. The separate
+Warnings screen checks the saved phone dashboard.
+
+The host controls the grid. Gauge images change with each sample, about
+every 1.5 seconds. Missing samples display a dash. In Fault codes, the
+parked-only **Clear codes** action asks the running phone app to read that
+module again and open its review dialog. Only the phone can submit a typed
+confirmation. The existing stationary and engine-off checks still apply.
+If the app isn't open, use **Codes → Clear codes** on the phone.
+
+For a side-by-side development install run
+`scripts/build-android.ps1 -Preview`. This debug variant uses the package
+`com.wtfault.scanner.preview`, its own data and port 8789. The APK is
+`target/WTFault-Preview.apk`.
+
+It is **sideloaded only**. Android Auto accepts a short list of kinds of app on
+Google Play (navigation, places, smart-home devices, weather, media, messaging,
+calling) and a scanner is none of them. The app declares itself as a
+smart-home (IoT) app so Android Auto will load it from an APK.
+
+Turn it on once, on the phone:
+
+1. Open Android Auto's settings (*Settings → Connected devices → Connection
+   preferences → Android Auto*), scroll to *Version*, and tap it ten times to
+   turn on developer mode.
+2. In the three-dot menu, open *Developer settings* and tick *Unknown sources*.
+3. **Install the APK as if from Google Play.** *Unknown sources* does not cover
+   apps built on the Car App Library, which this is: a plain `adb install`
+   works on the Desktop Head Unit but is missing from a real car's app list
+   (found 2026-12-16 on a Pixel 9). Android Auto admits a Car App Library app
+   only when Play owns it, or when Android recorded Play as its installer
+   *and* the phone's own package installer started the install.
+   `adb install -i com.android.vending` does **not** work: the shell is
+   recorded as the initiator, and Android Auto ignores the `-i` name (tried
+   2026-12-17 in the F-250). Install with this instead, and tap Install (or
+   Update) when the phone asks:
+
+   ```powershell
+   scripts\install-for-android-auto.ps1 -Serial <phone>
+   ```
+
+   It opens the phone's own package installer on the APK with Play named as
+   the installer, then checks the record Android Auto reads:
+   `installerPackageName=com.android.vending` and
+   `initiatingPackageName=com.google.android.packageinstaller`. App data is
+   kept. Every update must go through the script, or the record is replaced
+   and the app drops out of the car's list. Verified 2026-12-17 on a Pixel 9
+   (Android 17, Android Auto 18.1): the app appeared in *Customize launcher*
+   straight away. Google's documented route is a Play internal test track,
+   and a future Android Auto may tighten this check.
+4. Connect to the car (or the Desktop Head Unit). WTFault is in the app list.
+
+**The phone app has to be connected first.** The car screen is a client of the
+diagnostic core the phone app runs on `127.0.0.1:8787`; it never opens the
+adapter itself, because two owners of one Bluetooth socket is how a link ends
+up half-closed. If the core is not running or no adapter is connected, the
+car screen says so and offers *Try again*. Starting everything from the car
+screen alone would mean moving the core into a foreground service; that is
+not done yet.
+
+The code is in `gen/android/app/src/main/java/com/wtfault/scanner/car/`: one
+HTTP client of the same `/api/v1` the interface uses, and three template
+screens.
+

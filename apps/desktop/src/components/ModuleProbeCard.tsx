@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { ModuleProbeData, ToolResult } from "../api/types";
 import { ErrorBanner, Spinner, Warnings } from "./primitives";
+import { Hint } from "./phone";
+import { CheckCard } from "./stats";
 
 export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
   const [result, setResult] = useState<ToolResult<ModuleProbeData> | null>(null);
@@ -48,21 +50,38 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
 
   const data = result?.success ? result.data : null;
 
+  const granted = data?.sessions.filter((x) => x.granted).length ?? 0;
+  const line = busy
+    ? { text: "Probing…" }
+    : error || (result && !result.success)
+      ? { text: "Could not be probed", tone: "var(--caution)" }
+      : data
+        ? {
+            text: `${granted} of ${data.sessions.length} sessions granted${
+              data.security
+                ? ` · security ${data.security.implements_security_access ? "offered" : "not offered"}`
+                : ""
+            }`,
+          }
+        : { text: "Not probed yet" };
+
   return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <div>
-          <strong>What this module answers</strong>
-          <div className="faint">
-            Which diagnostic sessions it grants, whether it has security access, and which
-            standard identifiers it holds. Reads only: nothing is written.
-          </div>
-        </div>
+    <CheckCard
+      title="What this module answers"
+      intro={
+        <>
+          Which diagnostic sessions it grants, whether it has security access, and which
+          standard identifiers it holds. Reads only: nothing is written.
+        </>
+      }
+      action={
         <button onClick={() => void probe(moduleKey)} disabled={busy}>
           {busy ? <Spinner label="Probing" /> : result ? "Probe again" : "Probe"}
         </button>
-      </div>
-
+      }
+      summary={line.text}
+      tone={line.tone}
+    >
       <ErrorBanner error={error} />
 
       {result && !result.success && (
@@ -83,6 +102,8 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
                 style={{ color: s.granted ? "var(--ok)" : "var(--text-faint)" }}
               >
                 {s.session} session {s.granted ? "granted" : "not granted"}
+                {/* Was a tooltip only, which a touch screen never shows. */}
+                {s.detail && <span className="phone-only"><Hint>{s.detail}</Hint></span>}
               </span>
             ))}
             {data.security && (
@@ -91,11 +112,16 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
                 title={[data.security.detail, data.security.note].filter(Boolean).join(" ")}
               >
                 security access {data.security.implements_security_access ? "offered" : "not offered"}
+                {(data.security.detail || data.security.note) && (
+                  <span className="phone-only">
+                    <Hint>{[data.security.detail, data.security.note].filter(Boolean).join(" ")}</Hint>
+                  </span>
+                )}
               </span>
             )}
           </div>
 
-          <table style={{ marginTop: 10 }}>
+          <table style={{ marginTop: 10 }} className="pc-stack">
             <thead>
               <tr>
                 <th>Range</th>
@@ -106,11 +132,11 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
             <tbody>
               {data.ranges_probed.map((r) => (
                 <tr key={r.from}>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }} data-label="Range">
                     {r.from}–{r.to}
                   </td>
-                  <td>{r.purpose}</td>
-                  <td>
+                  <td data-label="For">{r.purpose}</td>
+                  <td data-label="Found">
                     {r.skipped_because ? (
                       <span className="faint">not asked: {r.skipped_because}</span>
                     ) : r.stopped_early_at ? (
@@ -128,7 +154,7 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
           </table>
 
           {data.identifiers.length > 0 && (
-            <table style={{ marginTop: 10 }}>
+            <table style={{ marginTop: 10 }} className="pc-stack">
               <thead>
                 <tr>
                   <th>Identifier</th>
@@ -138,8 +164,8 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
               <tbody>
                 {data.identifiers.map((i) => (
                   <tr key={i.did}>
-                    <td className="mono">{i.did}</td>
-                    <td className="mono" style={{ wordBreak: "break-all" }}>
+                    <td className="mono" data-label="Identifier">{i.did}</td>
+                    <td className="mono" style={{ wordBreak: "break-all" }} data-label="Value">
                       {i.text ?? i.bytes}
                     </td>
                   </tr>
@@ -151,6 +177,6 @@ export function ModuleProbeCard({ moduleKey }: { moduleKey: string | null }) {
           <Warnings warnings={result!.warnings} />
         </div>
       )}
-    </div>
+    </CheckCard>
   );
 }

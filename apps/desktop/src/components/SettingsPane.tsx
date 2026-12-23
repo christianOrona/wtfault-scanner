@@ -1,3 +1,4 @@
+import { Glyph } from "./Instruments";
 // Model providers: add one, test it, choose which the agent uses.
 //
 // The key field is the sensitive part of this whole application, so two things
@@ -5,13 +6,16 @@
 // sends a hint like `sk-…mnop`), and how it is stored is stated on screen
 // rather than buried in a README.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError, type ProviderInput } from "../api/client";
-import type { ProbeResult, ProfilesResponse, ProviderKindId, ProviderView, ProvidersResponse, ReportSettings, ScanPurpose, Tone, Health } from "../api/types";
+import type { DetectedAgent, LocalAgentKind, LocalAgentsResponse, ProbeResult, ProfilesResponse, ProviderKindId, ProviderView, ProvidersResponse, ReportSettings, ScanPurpose, Tone, Health } from "../api/types";
 import { LINKS, PRODUCT_NAME, TAGLINE } from "../branding";
 import appIcon from "../assets/icon.png";
 import { ProblemReportSection } from "./ProblemReport";
 import { ErrorBanner, Spinner } from "./primitives";
+import { ActionMenu, Disclosure, Hint, PhoneActions, Sheet } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 /** Where a key lives, in three words. The full sentence is on the title. */
 const KEY_SOURCE_LABEL: Record<ProviderView["key_source"], string> = {
@@ -45,6 +49,9 @@ export function SettingsPane({
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProviderInput>(BLANK);
   const [probes, setProbes] = useState<Record<string, ProbeResult | "running">>({});
+  const phone = useIsPhone();
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -62,6 +69,7 @@ export function SettingsPane({
   // The server decides which endpoints can honour a speed setting, so the
   // control is never offered where it would quietly do nothing.
   const speedSupported = draft.kind === "ollama" || draft.kind === "anthropic";
+  const isLocalAgent = draft.kind === "local_agent";
 
   function startAdd(kind: ProviderKindId) {
     const info = kinds.find((k) => k.id === kind);
@@ -75,7 +83,23 @@ export function SettingsPane({
       speed: "quality",
       max_steps: null,
       context_tokens: null,
+      local_agent: kind === "local_agent" ? "claude_code" : null,
     });
+  }
+
+  /** One tap from the list of agents found on this computer. */
+  async function addLocalAgent(agent: DetectedAgent) {
+    await act(() =>
+      api.addProvider({
+        kind: "local_agent",
+        label: agent.label,
+        model: "",
+        local_agent: agent.kind,
+        // Selected only when nothing else is set up, so adding a second
+        // opinion never quietly swaps out the model already in use.
+        select: !data?.providers.length,
+      }),
+    );
   }
 
   function startEdit(p: ProviderView) {
@@ -90,6 +114,8 @@ export function SettingsPane({
       speed: p.speed,
       max_steps: p.max_steps,
       context_tokens: p.context_tokens,
+      local_agent: p.local_agent ?? null,
+      executable: p.executable ?? "",
     });
   }
 
@@ -100,6 +126,7 @@ export function SettingsPane({
       const body: ProviderInput = {
         ...draft,
         base_url: draft.base_url?.trim() ? draft.base_url.trim() : null,
+        executable: draft.executable?.trim() ? draft.executable.trim() : null,
       };
       if (editing === "new") await api.addProvider({ ...body, select: true });
       else if (editing) await api.updateProvider(editing, body);
@@ -142,29 +169,373 @@ export function SettingsPane({
   const canSave =
     !busy &&
     draft.label.trim() !== "" &&
-    draft.model.trim() !== "" &&
+    // A local agent with no model uses its CLI's own default.
+    (isLocalAgent ? !!draft.local_agent : draft.model.trim() !== "") &&
     (draft.kind !== "openai_compatible" || !!draft.base_url?.trim()) &&
     // A kind that requires a key needs one, unless one is already stored.
     (!kinds.find((k) => k.id === draft.kind)?.requires_key ||
       !!draft.api_key?.trim() ||
       (editing !== "new" && !!data?.providers.find((p) => p.id === editing)?.has_key));
 
+  const cancelEdit = useCallback(() => { setEditing(null); setDraft(BLANK); }, []);
+  // On a phone the form is a screen of its own, so Back leaves it unsaved,
+  // the same as Cancel.
+  useBackHandler(phone && !!editing, cancelEdit);
+  // ... and it opens at its top, wherever in the list Edit was pressed.
+  useLayoutEffect(() => {
+    if (phone && editing && paneRef.current) paneRef.current.scrollTop = 0;
+  }, [phone, editing]);
+
+  // The longer explanations under the form's fields. On a desktop they sit
+  // under each field as they always have; on a phone they are one tap away
+  // beside the label, so the form is a column of fields rather than of prose.
+  const help = (text: ReactNode) =>
+    phone ? null : <span className="faint">{text}</span>;
+  const hint = (text: ReactNode) =>
+    phone ? <Hint label="More about this">{text}</Hint> : null;
+
+  const programHelp = (
+    <>
+      Only if it was not found: the full path to the program, such as{" "}
+      <code>C:\Users\you\AppData\Roaming\npm\claude.cmd</code>.
+    </>
+  );
+  const endpointHelp = (
+    <>
+      Use the machine&apos;s address, not <code>127.0.0.1</code>, when the model runs on
+      another box.
+    </>
+  );
+  const openRouterHelp = (
+    <>
+      <code>auto:free</code> is Automatic: the newest free model that can use the
+      app&apos;s tools, moving to the next when one is busy. Press Test after saving to
+      see the free models, then pick one here to always use that model instead.
+    </>
+  );
+  const thinkingHelp = !speedSupported
+    ? "Not available for this endpoint: there is no portable field for it, and guessing a vendor extension would fail differently on every server."
+    : draft.kind === "ollama"
+      ? "Fast turns off the model's reasoning phase (Qwen3 and similar). Much quicker, and it will miss things."
+      : "Fast lowers the effort level. It does not disable thinking, which Anthropic warns can make a model describe a tool call instead of making one.";
+  const stepsHelp =
+    "How many turns the agent may take before it must report. Roughly 40 s per step on a local 8B model, well under a second on a hosted one. Fewer steps is faster and reads less of the vehicle; the last step is always reserved for writing the report.";
+  const contextHelp = (
+    <>
+      How much of the conversation the model can see. This is the setting that
+      decides whether it works at all — Ollama&apos;s own default of 4096 silently
+      throws away most of an inspection, and the model then cannot finish. Bigger is
+      safer but costs VRAM: too big and the model spills onto the CPU and every step
+      gets slower than the last. Raise it if a scan stops early; lower it if each
+      step is slow.
+    </>
+  );
+
+  const form = editing && (
+    <div className="card provider-form" style={{ borderColor: "var(--accent-dim)" }}>
+      {phone && (
+        <button className="pm-back" onClick={cancelEdit} disabled={busy}>‹ App settings</button>
+      )}
+      <h2 style={{ marginTop: 0, fontSize: 14 }}>
+        {editing === "new" ? "New provider" : "Edit provider"}
+      </h2>
+
+      {phone && <ErrorBanner error={error} />}
+
+      <div className="field">
+        <label>Type</label>
+        <select
+          value={draft.kind}
+          onChange={(e) => {
+            const kind = e.target.value as ProviderKindId;
+            const info = kinds.find((k) => k.id === kind);
+            setDraft((d) => ({
+              ...d,
+              kind,
+              base_url: info?.default_base_url ?? "",
+              model: info?.default_model ?? d.model,
+            }));
+          }}
+        >
+          {/* A phone has no agent programs installed to run, so that kind is
+              not offered there (unless it is the one being edited). */}
+          {kinds
+            .filter((k) => !phone || k.id !== "local_agent" || draft.kind === "local_agent")
+            .map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+        </select>
+        {kindInfo && <span className="faint">{kindInfo.help}</span>}
+      </div>
+
+      <div className="field">
+        <label>Name</label>
+        <input
+          type="text"
+          value={draft.label}
+          placeholder="e.g. Jarvis (GPU box)"
+          onChange={(e) => setDraft((d) => ({ ...d, label: e.target.value }))}
+        />
+      </div>
+
+      {isLocalAgent && (
+        <>
+          <div className="field">
+            <label>Agent</label>
+            <select
+              value={draft.local_agent ?? "claude_code"}
+              onChange={(e) =>
+                setDraft((d) => ({ ...d, local_agent: e.target.value as LocalAgentKind }))
+              }
+            >
+              <option value="claude_code">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="gemini">Gemini CLI</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Program (optional){hint(programHelp)}</label>
+            <input
+              type="text"
+              value={draft.executable ?? ""}
+              placeholder="found automatically"
+              onChange={(e) => setDraft((d) => ({ ...d, executable: e.target.value }))}
+            />
+            {help(programHelp)}
+          </div>
+        </>
+      )}
+
+      {/* Endpoints with no reason to be overridden. */}
+      {draft.kind !== "anthropic" && draft.kind !== "openrouter" && !isLocalAgent && (
+        <div className="field">
+          <label>Endpoint{draft.kind === "openai_compatible" ? "" : " (optional)"}{hint(endpointHelp)}</label>
+          <input
+            type="text"
+            value={draft.base_url ?? ""}
+            placeholder="http://192.168.1.207:11434"
+            onChange={(e) => setDraft((d) => ({ ...d, base_url: e.target.value }))}
+          />
+          {help(endpointHelp)}
+        </div>
+      )}
+
+      <div className="field">
+        <label>Model{isLocalAgent ? " (optional)" : ""}{draft.kind === "openrouter" && hint(openRouterHelp)}</label>
+        <input
+          type="text"
+          value={draft.model}
+          list={draft.kind === "openrouter" ? "openrouter-models" : undefined}
+          placeholder={
+            isLocalAgent
+              ? "blank uses the agent's default"
+              : draft.kind === "anthropic"
+                ? "claude-opus-5"
+                : "qwen2.5:7b"
+          }
+          onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}
+        />
+        {draft.kind === "openrouter" && (
+          <>
+            {/* The free models the last Test found, offered as choices. */}
+            <datalist id="openrouter-models">
+              {openRouterModels(editing ? probes[editing] : undefined).map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+            {help(openRouterHelp)}
+          </>
+        )}
+      </div>
+
+      {(kindInfo?.requires_key || draft.kind === "openai_compatible") && !isLocalAgent && (
+        <div className="field">
+          <label>
+            API key
+            {kindInfo?.requires_key ? "" : " (leave blank if not needed)"}
+          </label>
+          <input
+            type="password"
+            value={draft.api_key ?? ""}
+            placeholder={
+              editing !== "new" && data?.providers.find((p) => p.id === editing)?.has_key
+                ? "leave blank to keep the stored key"
+                : draft.kind === "openrouter"
+                  ? "sk-or-…"
+                  : "sk-ant-…"
+            }
+            onChange={(e) => setDraft((d) => ({ ...d, api_key: e.target.value }))}
+          />
+          {kindInfo?.key_url && (
+            <span className="faint">
+              <ExternalLink href={kindInfo.key_url} label="Get a key" /> An OpenRouter key
+              is free and needs no card.
+            </span>
+          )}
+          {/* How the key is stored stays in plain sight on every screen
+              size: it is the one sentence on this form somebody should not
+              have to ask for. */}
+          {data && (
+            <span className="faint">
+              {data.storage_note} The file itself is at <code className="settings-path">{data.settings_path}</code>.
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* The two speed levers. Both matter far more than they look: over
+          99% of a local inspection is the model deliberating, not the
+          adapter reading, so these are what decide whether a scan takes two
+          minutes or ten. */}
+      {!isLocalAgent && (
+      <div className="field">
+        <label>Thinking{hint(thinkingHelp)}</label>
+        <div className="seg">
+          <button
+            aria-pressed={(draft.speed ?? "quality") === "quality"}
+            onClick={() => setDraft((d) => ({ ...d, speed: "quality" }))}
+            disabled={!speedSupported}
+          >
+            Full
+          </button>
+          <button
+            aria-pressed={draft.speed === "fast"}
+            onClick={() => setDraft((d) => ({ ...d, speed: "fast" }))}
+            disabled={!speedSupported}
+          >
+            Fast
+          </button>
+        </div>
+        {/* Why it is greyed out is said in words on a phone too, not only
+            behind the ⓘ: a disabled control with no reason is a dead end. */}
+        {phone && !speedSupported ? <span className="faint">Not available for this endpoint.</span> : help(thinkingHelp)}
+      </div>
+      )}
+
+      <div className="field">
+        <label>Step budget{hint(stepsHelp)}</label>
+        <input
+          type="number"
+          className="fixed-width"
+          min={2}
+          max={40}
+          value={draft.max_steps ?? ""}
+          placeholder="14 (default)"
+          style={{ width: 140 }}
+          onChange={(e) =>
+            setDraft((d) => ({
+              ...d,
+              max_steps: e.target.value === "" ? null : Number(e.target.value),
+            }))
+          }
+        />
+        {help(stepsHelp)}
+      </div>
+
+      {draft.kind === "ollama" && (
+        <div className="field">
+          <label>Context window{hint(contextHelp)}</label>
+          <input
+            type="number"
+            className="fixed-width"
+            min={2048}
+            max={131072}
+            step={2048}
+            value={draft.context_tokens ?? ""}
+            placeholder="16384 (default)"
+            style={{ width: 160 }}
+            onChange={(e) =>
+              setDraft((d) => ({
+                ...d,
+                context_tokens: e.target.value === "" ? null : Number(e.target.value),
+              }))
+            }
+          />
+          {help(contextHelp)}
+        </div>
+      )}
+
+      {!phone && (
+        <div className="row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
+          <button onClick={cancelEdit} disabled={busy}>
+            Cancel
+          </button>
+          <button className="primary" onClick={() => void save()} disabled={!canSave}>
+            {busy ? <Spinner label="Saving" /> : "Save"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  // The form as a screen of its own on a phone. Below the list it opened
+  // off-screen, under every provider card, and the Save button with it.
+  if (phone && editing) {
+    return (
+      <div className="pane settings-pane" ref={paneRef}>
+        {form}
+        <PhoneActions>
+          <button onClick={cancelEdit} disabled={busy}>Cancel</button>
+          <button className="primary" onClick={() => void save()} disabled={!canSave}>
+            {busy ? <Spinner label="Saving" /> : "Save"}
+          </button>
+        </PhoneActions>
+      </div>
+    );
+  }
+
+  const addable = kinds.filter((k) => k.id !== "local_agent");
+
   return (
-    <div className="pane">
+    <div className="pane settings-pane" ref={paneRef}>
+      {phone ? (
+        <div className="row settings-group-head" style={{ justifyContent: "space-between" }}>
+          <h2 className="settings-group-title">AI model</h2>
+          {!!addable.length && (
+            <button onClick={() => setAdding(true)} disabled={busy}>Add a model</button>
+          )}
+        </div>
+      ) : (
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
-        <strong>Model providers</strong>
+        <strong className="desk-caption"><Glyph name="spark" size={19}/> Model providers</strong>
         {!editing && (
           <div className="row">
-            {kinds.map((k) => (
+            {addable.map((k) => (
               <button key={k.id} onClick={() => startAdd(k.id)} disabled={busy}>
-                Add {k.label}
+                <Glyph name="link" size={19}/> Add {k.label}
               </button>
             ))}
           </div>
         )}
       </div>
+      )}
+
+      {/* One button on a phone, and the choice of kind in a sheet: three
+          "Add …" buttons side by side wrapped into a block of their own. */}
+      <Sheet open={adding} onClose={() => setAdding(false)} title="Add a model">
+        <div className="menu-list">
+          {addable.map((k) => (
+            <button
+              key={k.id}
+              className="menu-row"
+              onClick={() => { setAdding(false); startAdd(k.id); }}
+            >
+              <span className="menu-label">{k.label}</span>
+              {k.help && <span className="menu-detail">{k.help}</span>}
+            </button>
+          ))}
+        </div>
+      </Sheet>
 
       <ErrorBanner error={error} />
+
+      {/* Agents installed on this computer. A phone has none to find. */}
+      {data?.local_agents_supported && !editing && !phone && (
+        <LocalAgents
+          providers={data.providers}
+          busy={busy}
+          onAdd={(a) => void addLocalAgent(a)}
+          onAddByPath={() => startAdd("local_agent")}
+        />
+      )}
 
       {!data?.providers.length && !editing && (
         <div className="card">
@@ -180,6 +551,103 @@ export function SettingsPane({
 
       {data?.providers.map((p) => {
         const probe = probes[p.id];
+        const keyLine = (
+          <>
+            {p.kind === "local_agent" ? (
+              <span title="Runs the agent installed on this computer with its own sign-in. No API key is used.">
+                your own sign-in
+              </span>
+            ) : (
+              <span>{p.has_key ? `key ${p.key_hint}` : "no key"}</span>
+            )}
+            {/* Where the key actually is, next to the key itself. The only
+                one worth colouring is the plaintext file: everything else is
+                "stored properly", and that one is "anything running as you
+                can read this". */}
+            {p.has_key && (
+              <span
+                title={p.key_source_explanation}
+                style={{ color: p.key_source === "plain_file" ? "var(--caution)" : undefined }}
+              >
+                {KEY_SOURCE_LABEL[p.key_source]}
+                {phone && p.key_source_explanation && <Hint label="Where the key is">{p.key_source_explanation}</Hint>}
+              </span>
+            )}
+          </>
+        );
+        const probeBanner = probe && probe !== "running" && (
+          <div
+            className={`banner ${probe.reachable ? "info" : "serious"}`}
+            style={{ marginTop: 8, marginBottom: 0 }}
+          >
+            <span className="b-code">{probe.reachable ? "reachable" : "unreachable"}</span>
+            <div>
+              {probe.reachable ? (
+                <>
+                  <div>
+                    Answered in {probe.elapsed_ms} ms
+                    {probe.models?.length ? ` — ${probe.models.length} models available` : ""}
+                  </div>
+                  {/* The server flags a model the endpoint does not have, which
+                      is the most common misconfiguration and otherwise only
+                      shows up on the first real question. */}
+                  {probe.detail && <div style={{ marginTop: 4 }}>{probe.detail}</div>}
+                </>
+              ) : (
+                <div>{probe.error?.message ?? "no response"}</div>
+              )}
+            </div>
+          </div>
+        );
+
+        if (phone) {
+          return (
+            <div className="card provider-row" key={p.id}>
+              <div className="row" style={{ gap: 8 }}>
+                <strong>{p.label}</strong>
+                {p.selected && <span className="pill"><span className="dot ready" />in use</span>}
+              </div>
+              <div className="faint provider-model mono">{p.model || "default model"}</div>
+              <div className="provenance provider-key">{keyLine}</div>
+              <div className="row provider-actions">
+                <button onClick={() => void test(p.id)} disabled={busy || probe === "running"}>
+                  {probe === "running" ? <Spinner label="Testing" /> : "Test"}
+                </button>
+                {!p.selected && (
+                  <button onClick={() => void act(() => api.selectProvider(p.id))} disabled={busy}>
+                    Use this
+                  </button>
+                )}
+                <ActionMenu
+                  title={p.label}
+                  items={[
+                    { label: "Edit", detail: "Name, model, endpoint, key and speed.", disabled: busy, onSelect: () => startEdit(p) },
+                    {
+                      label: "Remove",
+                      detail: p.selected
+                        ? "This is the model in use. Removing it leaves the assistant without one until another is chosen."
+                        : "Takes it off this list, with its stored key.",
+                      danger: true,
+                      disabled: busy,
+                      onSelect: () => void act(() => api.deleteProvider(p.id)),
+                    },
+                  ]}
+                />
+              </div>
+              {probeBanner}
+              <Disclosure summary="Details" className="provider-details">
+                <div className="provenance">
+                  <span>{p.kind}</span>
+                  {p.base_url && <span>{p.base_url}</span>}
+                  {p.speed_supported && <span>thinking {p.speed === "fast" ? "fast" : "full"}</span>}
+                  <span>{p.max_steps ?? 14} steps</span>
+                  {p.context_supported && <span>{(p.context_tokens ?? 16384).toLocaleString()} ctx</span>}
+                </div>
+              </Disclosure>
+            </div>
+          );
+        }
+
         return (
           <div className="card" key={p.id}>
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -209,268 +677,49 @@ export function SettingsPane({
             </div>
 
             <div className="provenance" style={{ marginTop: 8 }}>
-              <span>model {p.model}</span>
+              <span>model {p.model || "default"}</span>
               {p.base_url && <span>{p.base_url}</span>}
-              <span>{p.has_key ? `key ${p.key_hint}` : "no key"}</span>
-              {/* Where the key actually is, next to the key itself. The only
-                  one worth colouring is the plaintext file: everything else is
-                  "stored properly", and that one is "anything running as you
-                  can read this". */}
-              {p.has_key && (
-                <span
-                  title={p.key_source_explanation}
-                  style={{ color: p.key_source === "plain_file" ? "var(--caution)" : undefined }}
-                >
-                  {KEY_SOURCE_LABEL[p.key_source]}
-                </span>
-              )}
+              {keyLine}
               {p.speed_supported && <span>thinking {p.speed === "fast" ? "fast" : "full"}</span>}
               <span>{p.max_steps ?? 14} steps</span>
               {p.context_supported && <span>{(p.context_tokens ?? 16384).toLocaleString()} ctx</span>}
             </div>
 
-            {probe && probe !== "running" && (
-              <div
-                className={`banner ${probe.reachable ? "info" : "serious"}`}
-                style={{ marginTop: 8, marginBottom: 0 }}
-              >
-                <span className="b-code">{probe.reachable ? "reachable" : "unreachable"}</span>
-                <div>
-                  {probe.reachable ? (
-                    <>
-                      <div>
-                        Answered in {probe.elapsed_ms} ms
-                        {probe.models?.length ? ` — ${probe.models.length} models available` : ""}
-                      </div>
-                      {/* The server flags a model the endpoint does not have, which
-                          is the most common misconfiguration and otherwise only
-                          shows up on the first real question. */}
-                      {probe.detail && <div style={{ marginTop: 4 }}>{probe.detail}</div>}
-                    </>
-                  ) : (
-                    <div>{probe.error?.message ?? "no response"}</div>
-                  )}
-                </div>
-              </div>
-            )}
+            {probeBanner}
           </div>
         );
       })}
 
-      {editing && (
-        <div className="card" style={{ borderColor: "var(--accent-dim)" }}>
-          <h2 style={{ marginTop: 0, fontSize: 14 }}>
-            {editing === "new" ? "New provider" : "Edit provider"}
-          </h2>
+      {!phone && form}
 
-          <div className="field">
-            <label>Type</label>
-            <select
-              value={draft.kind}
-              onChange={(e) => {
-                const kind = e.target.value as ProviderKindId;
-                const info = kinds.find((k) => k.id === kind);
-                setDraft((d) => ({
-                  ...d,
-                  kind,
-                  base_url: info?.default_base_url ?? "",
-                  model: info?.default_model ?? d.model,
-                }));
-              }}
-            >
-              {kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
-            </select>
-            {kindInfo && <span className="faint">{kindInfo.help}</span>}
-          </div>
-
-          <div className="field">
-            <label>Name</label>
-            <input
-              type="text"
-              value={draft.label}
-              placeholder="e.g. Jarvis (GPU box)"
-              onChange={(e) => setDraft((d) => ({ ...d, label: e.target.value }))}
-            />
-          </div>
-
-          {/* Endpoints with no reason to be overridden. */}
-          {draft.kind !== "anthropic" && draft.kind !== "openrouter" && (
-            <div className="field">
-              <label>Endpoint{draft.kind === "openai_compatible" ? "" : " (optional)"}</label>
-              <input
-                type="text"
-                value={draft.base_url ?? ""}
-                placeholder="http://192.168.1.207:11434"
-                onChange={(e) => setDraft((d) => ({ ...d, base_url: e.target.value }))}
-              />
-              <span className="faint">
-                Use the machine&apos;s address, not <code>127.0.0.1</code>, when the model runs on
-                another box.
-              </span>
-            </div>
-          )}
-
-          <div className="field">
-            <label>Model</label>
-            <input
-              type="text"
-              value={draft.model}
-              list={draft.kind === "openrouter" ? "openrouter-models" : undefined}
-              placeholder={draft.kind === "anthropic" ? "claude-opus-5" : "qwen2.5:7b"}
-              onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}
-            />
-            {draft.kind === "openrouter" && (
-              <>
-                {/* The free models the last Test found, offered as choices. */}
-                <datalist id="openrouter-models">
-                  {openRouterModels(editing ? probes[editing] : undefined).map((m) => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-                <span className="faint">
-                  <code>auto:free</code> is Automatic: the newest free model that can use the
-                  app&apos;s tools, moving to the next when one is busy. Press Test after saving to
-                  see the free models, then pick one here to always use that model instead.
-                </span>
-              </>
-            )}
-          </div>
-
-          {(kindInfo?.requires_key || draft.kind === "openai_compatible") && (
-            <div className="field">
-              <label>
-                API key
-                {kindInfo?.requires_key ? "" : " (leave blank if not needed)"}
-              </label>
-              <input
-                type="password"
-                value={draft.api_key ?? ""}
-                placeholder={
-                  editing !== "new" && data?.providers.find((p) => p.id === editing)?.has_key
-                    ? "leave blank to keep the stored key"
-                    : draft.kind === "openrouter"
-                      ? "sk-or-…"
-                      : "sk-ant-…"
-                }
-                onChange={(e) => setDraft((d) => ({ ...d, api_key: e.target.value }))}
-              />
-              {kindInfo?.key_url && (
-                <span className="faint">
-                  <ExternalLink href={kindInfo.key_url} label="Get a key" /> An OpenRouter key
-                  is free and needs no card.
-                </span>
-              )}
-              {data && (
-                <span className="faint">
-                  {data.storage_note} The file itself is at <code>{data.settings_path}</code>.
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* The two speed levers. Both matter far more than they look: over
-              99% of a local inspection is the model deliberating, not the
-              adapter reading, so these are what decide whether a scan takes two
-              minutes or ten. */}
-          <div className="field">
-            <label>Thinking</label>
-            <div className="seg">
-              <button
-                aria-pressed={(draft.speed ?? "quality") === "quality"}
-                onClick={() => setDraft((d) => ({ ...d, speed: "quality" }))}
-                disabled={!speedSupported}
-              >
-                Full
-              </button>
-              <button
-                aria-pressed={draft.speed === "fast"}
-                onClick={() => setDraft((d) => ({ ...d, speed: "fast" }))}
-                disabled={!speedSupported}
-              >
-                Fast
-              </button>
-            </div>
-            <span className="faint">
-              {!speedSupported
-                ? "Not available for this endpoint: there is no portable field for it, and guessing a vendor extension would fail differently on every server."
-                : draft.kind === "ollama"
-                  ? "Fast turns off the model's reasoning phase (Qwen3 and similar). Much quicker, and it will miss things."
-                  : "Fast lowers the effort level. It does not disable thinking, which Anthropic warns can make a model describe a tool call instead of making one."}
-            </span>
-          </div>
-
-          <div className="field">
-            <label>Step budget</label>
-            <input
-              type="number"
-              min={2}
-              max={40}
-              value={draft.max_steps ?? ""}
-              placeholder="14 (default)"
-              style={{ width: 140 }}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  max_steps: e.target.value === "" ? null : Number(e.target.value),
-                }))
-              }
-            />
-            <span className="faint">
-              How many turns the agent may take before it must report. Roughly 40 s per step on a
-              local 8B model, well under a second on a hosted one. Fewer steps is faster and
-              reads less of the vehicle; the last step is always reserved for writing the report.
-            </span>
-          </div>
-
-          {draft.kind === "ollama" && (
-            <div className="field">
-              <label>Context window</label>
-              <input
-                type="number"
-                min={2048}
-                max={131072}
-                step={2048}
-                value={draft.context_tokens ?? ""}
-                placeholder="16384 (default)"
-                style={{ width: 160 }}
-                onChange={(e) =>
-                  setDraft((d) => ({
-                    ...d,
-                    context_tokens: e.target.value === "" ? null : Number(e.target.value),
-                  }))
-                }
-              />
-              <span className="faint">
-                How much of the conversation the model can see. This is the setting that
-                decides whether it works at all — Ollama&apos;s own default of 4096 silently
-                throws away most of an inspection, and the model then cannot finish. Bigger is
-                safer but costs VRAM: too big and the model spills onto the CPU and every step
-                gets slower than the last. Raise it if a scan stops early; lower it if each
-                step is slow.
-              </span>
-            </div>
-          )}
-
-          <div className="row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
-            <button onClick={() => { setEditing(null); setDraft(BLANK); }} disabled={busy}>
-              Cancel
-            </button>
-            <button className="primary" onClick={() => void save()} disabled={!canSave}>
-              {busy ? <Spinner label="Saving" /> : "Save"}
-            </button>
-          </div>
-        </div>
+      {data && data.providers.length > 1 && !editing && (
+        <CouncilCard data={data} busy={busy} onSave={(c) => void act(() => api.setCouncil(c))} />
       )}
 
       <AgentVoice
         purpose={data?.purpose ?? "owner"}
         tone={data?.tone ?? "practical"}
         onChanged={() => void load()}
+        phone={phone}
       />
 
-      <VehicleProfiles />
+      {phone ? (
+        <>
+          <h2 className="settings-group-title">More</h2>
+          <Disclosure summary="Vehicle profiles" className="settings-disclosure">
+            <VehicleProfiles phone />
+          </Disclosure>
+          <Disclosure summary="Report a problem" className="settings-disclosure">
+            <ReportingAProblem />
+          </Disclosure>
+        </>
+      ) : (
+        <>
+          <VehicleProfiles />
 
-      <ReportingAProblem />
+          <ReportingAProblem />
+        </>
+      )}
 
       <About health={health ?? null} />
     </div>
@@ -495,7 +744,7 @@ function ReportingAProblem() {
         <ReportAddress onChanged={() => setChanges((n) => n + 1)} />
       </div>
       <div className="section" style={{ marginTop: 26 }}>
-        <h2>Reporting a problem</h2>
+        <h2><span className="desktop-only"><Glyph name="alert" size={19}/></span>Reporting a problem</h2>
         <ProblemReportSection key={changes} />
       </div>
     </>
@@ -582,9 +831,9 @@ function ReportAddress({ onChanged }: { onChanged: () => void }) {
     <div className="card">
       <div style={{ fontWeight: 500 }}>Where it is sent</div>
       <div className="explain">
-        Optional. With no address there are no Send buttons, and nothing leaves this app
-        except as a file you save. With one, three things can be sent to it, each only
-        when you press its Send button: a problem report, what a vehicle taught, and a
+        A saved address overrides the app’s runtime or build default. Removing it restores
+        that default. If neither is set, Send buttons stay hidden. You choose what to send
+        by pressing the corresponding button: a problem report, what a vehicle taught, and a
         session's transcript (a scan or a recorded drive, with the VIN replaced).
       </div>
       <div className="field" style={{ marginTop: 10 }}>
@@ -671,7 +920,7 @@ function ReportAddress({ onChanged }: { onChanged: () => void }) {
  * here is what it added" or "could not read it, here is why" — anything else
  * and they are debugging by guesswork.
  */
-function VehicleProfiles() {
+function VehicleProfiles({ phone = false }: { phone?: boolean } = {}) {
   const [data, setData] = useState<ProfilesResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -691,23 +940,76 @@ function VehicleProfiles() {
   const files = data?.report.files ?? [];
   const failures = files.filter((f) => f.error);
 
+  const about = (
+    <>
+      Extra vehicle knowledge you can give the app without reinstalling it. Drop a YAML
+      file in the folder below and restart — it can add readings this build cannot decode,
+      plain-language explanations, or the location of a configuration setting you have
+      verified on your own vehicle. Everything loaded this way is labelled on screen with
+      the file it came from. The folder contains a README with the format and the method
+      for working a mapping out safely.
+    </>
+  );
+
+  // On a phone there is no folder a person can drop a file into, so the
+  // section leads with the way that does work there (Settings on the car,
+  // "Add a profile file") and lists what was loaded as rows.
+  if (phone) {
+    return (
+      <div className="vehicle-profiles-phone">
+        <div className="explain">
+          Profile files add readings, explanations or verified setting locations. Add one from
+          Settings on the car.
+          <Hint>{about}</Hint>
+        </div>
+        {failures.length > 0 && (
+          <div className="banner serious" style={{ marginTop: 10 }}>
+            <span className="b-code">not loaded</span>
+            <div>
+              {failures.length} file{failures.length === 1 ? "" : "s"} could not be read. The app
+              started anyway; these simply contributed nothing.
+            </div>
+          </div>
+        )}
+        {files.length > 0 ? (
+          <div className="record-list" style={{ marginTop: 10 }}>
+            {files.map((f) => (
+              <div className="record-item" key={f.path}>
+                <div className="mono record-name">{f.source.replace(/^user:/, "")}</div>
+                <div className="faint">
+                  {f.kind} ·{" "}
+                  {f.error ? (
+                    <span style={{ color: "var(--serious)" }}>{f.error}</span>
+                  ) : (
+                    `${f.loaded} definition${f.loaded === 1 ? "" : "s"}`
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="faint" style={{ marginTop: 10 }}>
+            No profile files yet. The app is running on what it shipped with:{" "}
+            {data?.feature_count ?? 0} catalogued vehicle settings.
+          </div>
+        )}
+        <button className="mini" style={{ marginTop: 10 }} onClick={() => void load()} disabled={busy}>
+          {busy ? <Spinner /> : "Re-read"}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="section" style={{ marginTop: 26 }}>
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-        <h2 style={{ margin: 0 }}>Vehicle profiles</h2>
+        <h2 style={{ margin: 0 }}><span className="desktop-only"><Glyph name="car" size={19}/></span>Vehicle profiles</h2>
         <button className="mini" onClick={() => void load()} disabled={busy}>
           {busy ? <Spinner /> : "Re-read"}
         </button>
       </div>
 
-      <div className="explain">
-        Extra vehicle knowledge you can give the app without reinstalling it. Drop a YAML
-        file in the folder below and restart — it can add readings this build cannot decode,
-        plain-language explanations, or the location of a configuration setting you have
-        verified on your own vehicle. Everything loaded this way is labelled on screen with
-        the file it came from. The folder contains a README with the format and the method
-        for working a mapping out safely.
-      </div>
+      <div className="explain">{about}</div>
 
       {data?.report.directory && (
         <div className="card" style={{ marginTop: 10 }}>
@@ -761,6 +1063,11 @@ function VehicleProfiles() {
   );
 }
 
+const PURPOSE_HELP =
+  "This changes what the assistant thinks you need. As the owner it talks about what is wrong, how urgent it is, and what you can fix yourself. As a buyer it talks about cost, negotiating position, and what a scan cannot tell you.";
+const TONE_HELP =
+  "Only how much is said around a finding. What gets read from the vehicle, and how honest the assistant is about uncertainty, do not change.";
+
 /**
  * Who the agent thinks it is talking to, and how blunt to be.
  *
@@ -775,10 +1082,13 @@ function AgentVoice({
   purpose,
   tone,
   onChanged,
+  phone = false,
 }: {
   purpose: ScanPurpose;
   tone: Tone;
   onChanged: () => void;
+  /** Lead with the question and keep the explanation a tap away. */
+  phone?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
 
@@ -795,16 +1105,19 @@ function AgentVoice({
   }
 
   return (
-    <div className="section" style={{ marginTop: 26 }}>
-      <h2>How the assistant talks to you</h2>
+    <div className="section agent-voice" style={{ marginTop: 26 }}>
+      {phone ? (
+        <h2 className="settings-group-title">Who the report is for</h2>
+      ) : (
+        <h2><span className="desktop-only"><Glyph name="ask" size={19}/></span>How the assistant talks to you</h2>
+      )}
 
       <div className="card">
-        <div style={{ fontWeight: 500 }}>Is this your vehicle?</div>
-        <div className="explain">
-          This changes what the assistant thinks you need. As the owner it talks about what
-          is wrong, how urgent it is, and what you can fix yourself. As a buyer it talks
-          about cost, negotiating position, and what a scan cannot tell you.
+        <div style={{ fontWeight: 500 }}>
+          Is this your vehicle?
+          {phone && <Hint>{PURPOSE_HELP}</Hint>}
         </div>
+        {!phone && <div className="explain">{PURPOSE_HELP}</div>}
         <div className="seg" style={{ marginTop: 10 }}>
           <button
             aria-pressed={purpose === "owner"}
@@ -824,11 +1137,11 @@ function AgentVoice({
       </div>
 
       <div className="card">
-        <div style={{ fontWeight: 500 }}>How much explanation?</div>
-        <div className="explain">
-          Only how much is said around a finding. What gets read from the vehicle, and how
-          honest the assistant is about uncertainty, do not change.
+        <div style={{ fontWeight: 500 }}>
+          How much explanation?
+          {phone && <Hint>{TONE_HELP}</Hint>}
         </div>
+        {!phone && <div className="explain">{TONE_HELP}</div>}
         <div className="seg" style={{ marginTop: 10 }}>
           {(["practical", "neutral", "blunt"] as Tone[]).map((t) => (
             <button
@@ -856,15 +1169,18 @@ function AgentVoice({
  */
 function About({ health }: { health: Health | null }) {
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  // Android's Back closes the box rather than the app.
+  useBackHandler(open, close);
   return (
-    <div className="section" style={{ marginTop: 26 }}>
+    <div className="section settings-about" style={{ marginTop: 26 }}>
       <div className="row" style={{ gap: 10, alignItems: "center" }}>
         <button onClick={() => setOpen(true)}>About {PRODUCT_NAME}</button>
         <span className="faint" style={{ fontSize: 12 }}>
           version {health?.build_version ?? "?"}
         </span>
       </div>
-      {open && <AboutDialog health={health} onClose={() => setOpen(false)} />}
+      {open && <AboutDialog health={health} onClose={close} />}
     </div>
   );
 }
@@ -980,5 +1296,137 @@ function ExternalLink({ href, label }: { href: string | null; label: string }) {
       {state === "failed" ? `${label}: ${href}` : null}
       {state === "idle" ? `${label} ↗` : null}
     </a>
+  );
+}
+
+/**
+ * Agent CLIs already installed on this computer, each one tap from being a
+ * provider. They run with the person's own sign-in, so nothing here asks for
+ * a key. Finding them runs `--version` and a sign-in check; no prompt is sent.
+ */
+function LocalAgents({
+  providers,
+  busy,
+  onAdd,
+  onAddByPath,
+}: {
+  providers: ProviderView[];
+  busy: boolean;
+  onAdd: (agent: DetectedAgent) => void;
+  onAddByPath: () => void;
+}) {
+  const [found, setFound] = useState<LocalAgentsResponse | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api.localAgents().then(
+      (r) => live && setFound(r),
+      () => live && setFailed(true),
+    );
+    return () => { live = false; };
+  }, []);
+
+  const added = new Set(providers.filter((p) => p.kind === "local_agent").map((p) => p.local_agent));
+
+  return (
+    <div className="card">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <strong><span className="desktop-only"><Glyph name="chip" size={19}/></span>Local agents on this computer</strong>
+        <button onClick={onAddByPath} disabled={busy}>Add by path</button>
+      </div>
+      {!found && !failed && <div className="faint" style={{ marginTop: 6 }}><Spinner label="Looking" /></div>}
+      {failed && <div className="faint" style={{ marginTop: 6 }}>Could not look for installed agents.</div>}
+      {found && found.agents.length === 0 && (
+        <div className="faint" style={{ marginTop: 6 }}>
+          None found. Looked for {found.looked_for.map((k) => k.label).join(", ")}.
+        </div>
+      )}
+      {found?.agents.map((a) => (
+        <div className="row" key={a.kind} style={{ justifyContent: "space-between", marginTop: 8 }}>
+          <div className="row">
+            <span>{a.label}</span>
+            {a.version && <span className="faint">{a.version}</span>}
+            {a.signed_in === false && (
+              <span className="faint" style={{ color: "var(--caution)" }}>
+                not signed in
+              </span>
+            )}
+          </div>
+          {added.has(a.kind) ? (
+            <span className="faint">added</span>
+          ) : (
+            <button onClick={() => onAdd(a)} disabled={busy}>Add</button>
+          )}
+        </div>
+      ))}
+      {found && found.agents.length > 0 && (
+        <div className="faint" style={{ marginTop: 8 }}>
+          Uses your own sign-in, not an API key. Prompts go to the agent&apos;s company.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The Mechanic council: other providers that read the same evidence and give
+ * a second opinion on every answer in Ask. The provider in use leads and
+ * writes the final answer.
+ */
+function CouncilCard({
+  data,
+  busy,
+  onSave,
+}: {
+  data: ProvidersResponse;
+  busy: boolean;
+  onSave: (c: { enabled: boolean; members: string[] }) => void;
+}) {
+  const council = data.council ?? { enabled: false, members: [] };
+  const max = data.council_max_members ?? 4;
+  const lead = data.providers.find((p) => p.selected);
+  const others = data.providers.filter((p) => !p.selected);
+  const ticked = council.members.filter((id) => others.some((p) => p.id === id));
+
+  function toggle(id: string) {
+    const members = ticked.includes(id) ? ticked.filter((m) => m !== id) : [...ticked, id];
+    onSave({ enabled: council.enabled, members });
+  }
+
+  return (
+    <div className="card council-card">
+      <label className="row council-option" style={{ gap: 8, cursor: "pointer" }}>
+        <input
+          type="checkbox"
+          checked={council.enabled}
+          disabled={busy}
+          onChange={(e) => onSave({ enabled: e.target.checked, members: ticked })}
+        />
+        <strong><span className="desktop-only"><Glyph name="spark" size={19}/></span>Mechanic council</strong>
+      </label>
+      <div className="faint" style={{ marginTop: 4 }}>
+        Ask gets a second opinion from the ones ticked here. {lead ? lead.label : "The provider in use"}{" "}
+        reads the vehicle and writes the answer. Slower, and each one uses its own allowance.
+      </div>
+      {council.enabled && (
+        <div style={{ marginTop: 8 }}>
+          {others.map((p) => {
+            const on = ticked.includes(p.id);
+            return (
+              <label key={p.id} className="row council-option" style={{ gap: 8, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  disabled={busy || (!on && ticked.length >= max)}
+                  onChange={() => toggle(p.id)}
+                />
+                <span>{p.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

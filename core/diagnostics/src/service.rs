@@ -20,13 +20,17 @@
 
 use crate::identity::VehicleIdentity;
 use crate::recorder::SessionRecorder;
+use crate::wire::Wire;
 use aim_adapter::{DiagnosticAdapter, EcuMessage, RequestTarget, VehicleBus};
 use aim_decoders::{Authority, DecoderSet, KnowledgeProvider};
 use aim_protocols::{
     decode_dtc_list, decode_monitor_response, decode_supported_pids, strip_dtc_count, ObdRequest,
     ObdResponse, Service,
 };
-use aim_safety::{OperationRequest, SafetyGate, VehicleConditions};
+use aim_safety::{
+    AuditRecord, Authorization, HumanApproval, InitiatorKind, OperationRequest, SafetyGate,
+    VehicleConditions,
+};
 use aim_session::{measurement_from, SessionStore};
 use aim_types::{
     now, AdapterCapabilities, AdapterHealth, AimError, AimResult, ConnectionId, ConnectionState,
@@ -340,6 +344,29 @@ fn in_legislated_range(request_addr: &str) -> serde_json::Value {
     }
 }
 
+/// Whether the address sweep read a module's emissions codes: `false` where it
+/// may keep some, `null` where it keeps none.
+///
+/// The sweep asks every module one question, UDS `0x19`. A module in the
+/// legislated block also keeps the codes a code reader shows (stored, pending
+/// and permanent: services 03, 07 and 0A) and the sweep does not ask for
+/// those. A module on the legislated bus whose address does not rule it out of
+/// that block is treated as one that may.
+///
+/// Reproduced on the simulated F-250 on 2026-10-05: the engine module held
+/// P2463, P242F and P2002 and an empty UDS fault memory. The scan listed it
+/// with no faults, and the assistant, having read only the scan, told an owner
+/// there was nothing in the engine module. An empty list has to say which
+/// question it is the answer to.
+fn emissions_codes_read_by_sweep(bus: VehicleBus, request_addr: &str) -> serde_json::Value {
+    let may_keep_them =
+        bus.answers_obd2() && in_legislated_range(request_addr) != serde_json::json!(false);
+    match may_keep_them {
+        true => serde_json::json!(false),
+        false => serde_json::Value::Null,
+    }
+}
+
 /// The wire a pre-CAN protocol runs on, by its connector pins.
 ///
 /// `None` for CAN, and for a protocol not yet known: the label for those is the
@@ -359,6 +386,76 @@ const FREEZE_FRAME_PIDS: [u8; 14] =
 
 /// What one UDS exchange produced, kept as three distinct outcomes.
 ///
+/// How many times the record is read after a write before its state is
+/// called unknown.
+const READ_BACK_ATTEMPTS: usize = 3;
+
+/// How long a module is given between those reads, and before the first of
+/// them when it has not said the write was done.
+const READ_BACK_PAUSE: Duration = Duration::from_millis(250);
+
+/// What came back to a configuration write.
+///
+/// This is what the module *said*, which is one fact. What the record holds
+/// afterwards is another, and only the second decides what is reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteReply {
+    /// A positive response naming the identifier that was written.
+    Accepted,
+    /// A negative response that is the module's last word.
+    Refused(aim_protocols::NegativeResponseCode),
+    /// "Still working on it", and then nothing before the adapter stopped
+    /// listening.
+    Pending,
+    /// Nothing that can be read as an answer to the write.
+    NoAnswer,
+}
+
+impl WriteReply {
+    /// Read the replies to a write of `did`, from `from` when that is known.
+    fn of(replies: &[EcuMessage], did: u16, from: Option<&str>) -> WriteReply {
+        let accepted = aim_protocols::UdsService::WriteDataByIdentifier.response_id();
+        let mut pending = false;
+        let mut refused = None;
+        for m in replies {
+            if from.is_some_and(|a| !m.address.eq_ignore_ascii_case(a)) {
+                continue;
+            }
+            // 0x6E, then the identifier echoed. A positive response to some
+            // other identifier is not an answer to this write.
+            if m.payload.first() == Some(&accepted)
+                && m.payload.get(1..3) == Some(&did.to_be_bytes()[..])
+            {
+                return WriteReply::Accepted;
+            }
+            if let Ok(aim_protocols::UdsResponse::Negative { nrc, .. }) =
+                aim_protocols::UdsResponse::parse(&m.payload)
+            {
+                if nrc.is_response_pending() {
+                    pending = true;
+                } else {
+                    refused = Some(nrc);
+                }
+            }
+        }
+        match (refused, pending) {
+            (Some(nrc), _) => WriteReply::Refused(nrc),
+            (None, true) => WriteReply::Pending,
+            (None, false) => WriteReply::NoAnswer,
+        }
+    }
+
+    /// Stable name for results and the flight recorder.
+    fn code(&self) -> &'static str {
+        match self {
+            WriteReply::Accepted => "accepted",
+            WriteReply::Refused(_) => "refused",
+            WriteReply::Pending => "pending",
+            WriteReply::NoAnswer => "no_answer",
+        }
+    }
+}
+
 /// "Refused" and "no answer" are different facts and must not collapse into
 /// each other: a refusal means the module is there and said no, and carries a
 /// reason worth showing.
@@ -539,11 +636,17 @@ pub struct DtcReport {
     /// is that a catalyst fault is in the exhaust, which is true of every
     /// vehicle ever built because that is where a catalyst has to be.
     pub region: aim_decoders::Region,
+    /// The kind of part this is about, when the standard gives the code to
+    /// one: what it looks like and where to look. A description of that kind
+    /// of part, never of the one on this vehicle.
+    #[serde(default)]
+    pub part: Option<aim_decoders::Part>,
 }
 
 /// The service.
 pub struct DiagnosticService {
-    adapter: Box<dyn DiagnosticAdapter>,
+    /// The adapter, behind the one type that decides what may be sent to it.
+    adapter: Wire,
     store: SessionStore,
     decoders: Arc<DecoderSet>,
     gate: SafetyGate,
@@ -553,6 +656,9 @@ pub struct DiagnosticService {
     conditions: VehicleConditions,
     /// Per-module service 01 support, cached after the first enumeration.
     supported_pids: BTreeMap<String, Vec<u8>>,
+    /// Modules asked for that list on a read's behalf, answered or not. One
+    /// that did not answer is not asked again before every sample.
+    pid_list_asked: BTreeSet<String>,
     /// Per-module service 06 monitor support, cached the same way. Without
     /// this a repeated visit to the Inspect screen re-walks the whole mask
     /// chain and puts dozens of extra requests on the bus.
@@ -609,7 +715,7 @@ impl DiagnosticService {
         adapter.set_observer(recorder.clone());
 
         Ok(DiagnosticService {
-            adapter,
+            adapter: Wire::new(adapter),
             store,
             decoders,
             gate,
@@ -618,6 +724,7 @@ impl DiagnosticService {
             connection_id: None,
             conditions: VehicleConditions::unknown(),
             supported_pids: BTreeMap::new(),
+            pid_list_asked: BTreeSet::new(),
             supported_mids: BTreeMap::new(),
             identification: BTreeMap::new(),
             vehicle: None,
@@ -725,7 +832,32 @@ impl DiagnosticService {
     /// Needs a settled VIN: knowledge is keyed on the vehicle it is about, and
     /// a finding filed against an unidentified truck would be a finding nobody
     /// could ever attribute or trust.
+    ///
+    /// `authority` says whose word this is, and it cannot be one of the
+    /// authorities this application gives its own measurements. Those are
+    /// written only by code that took the measurement. A finding that arrived
+    /// from outside under one of them would be a sentence somebody typed,
+    /// filed as something read off the vehicle, and at least one safety check
+    /// reads those.
     pub fn record_finding(
+        &mut self,
+        subject: &str,
+        outcome: aim_session::FindingOutcome,
+        claim: &str,
+        evidence: &str,
+        authority: &str,
+    ) -> AimResult<()> {
+        if crate::knowledge::is_measurement_authority(authority) {
+            return Err(AimError::bad_request(format!(
+                "{authority:?} is how this application marks what it measured itself, and \
+                 cannot be claimed for a finding recorded from outside. Record it as {:?}.",
+                crate::knowledge::USER_STATEMENT
+            )));
+        }
+        self.record_finding_as(subject, outcome, claim, evidence, authority)
+    }
+
+    fn record_finding_as(
         &mut self,
         subject: &str,
         outcome: aim_session::FindingOutcome,
@@ -771,9 +903,13 @@ impl DiagnosticService {
         evidence: impl Into<String>,
     ) {
         let claim = claim.into();
-        if let Err(e) =
-            self.record_finding(subject, outcome, &claim, &evidence.into(), "measured_this_session")
-        {
+        if let Err(e) = self.record_finding_as(
+            subject,
+            outcome,
+            &claim,
+            &evidence.into(),
+            crate::knowledge::MEASURED_THIS_SESSION,
+        ) {
             tracing::debug!(error = %e, subject, "nothing recorded about this vehicle");
         }
     }
@@ -829,7 +965,10 @@ impl DiagnosticService {
     /// one shape a log must never have.
     ///
     /// Written as an invocation followed by a rejected decision, so it reads
-    /// identically to a gate refusal to anything consuming the log.
+    /// identically to a gate refusal to anything consuming the log. The record
+    /// is the gate's own, so its level is the capability's: this used to write
+    /// `L2` whatever was refused, and a refused `clear_dtcs`, which is L1, went
+    /// into the trail as something it was not.
     pub fn record_refusal(
         &self,
         tool: &str,
@@ -839,46 +978,60 @@ impl DiagnosticService {
         arguments: serde_json::Value,
     ) {
         self.record_invocation(tool, initiator, arguments);
+        self.record_decision(&self.gate.refusal(capability, initiator, reason));
+    }
+
+    /// Write one safety decision to the flight recorder. The only place that
+    /// does, so every decision in the trail has the same source.
+    fn record_decision(&self, audit: &AuditRecord) {
         let _ = self.store.append_event(
             &self.session.id,
             EventKind::SafetyDecision {
-                operation: capability.to_string(),
-                level: aim_types::PermissionLevel::L2,
-                allowed: false,
-                initiator: initiator.to_string(),
-                confirmed: false,
-                reason: Some(reason.to_string()),
+                operation: audit.operation.clone(),
+                level: audit.level,
+                allowed: audit.allowed,
+                initiator: audit.initiator.clone(),
+                confirmed: audit.confirmed,
+                approval: audit.approval.clone(),
+                reason: audit.reason.clone(),
             },
         );
     }
 
-    /// Ask the gate. The decision is recorded whichever way it goes, because
-    /// handoff §10 requires an audit trail for refusals as much as approvals.
-    fn authorize(
+    /// Ask the gate about something that only reads.
+    fn authorize(&mut self, capability: &str, initiator: &str) -> AimResult<Authorization> {
+        self.decide(OperationRequest::new(capability, initiator))
+    }
+
+    /// Ask the gate about something that changes the vehicle.
+    ///
+    /// `subject` is what this call would actually act on, built from its own
+    /// arguments, and the gate holds the approval to it: an approval for one
+    /// setting is not one for another.
+    fn authorize_change(
         &mut self,
         capability: &str,
         initiator: &str,
-        confirmation: Option<&str>,
-    ) -> AimResult<()> {
-        let mut request = OperationRequest::new(capability, initiator);
-        if let Some(user) = confirmation {
-            request = request.confirmed_by(user);
+        subject: &str,
+        approval: Option<HumanApproval>,
+    ) -> AimResult<Authorization> {
+        let mut request = OperationRequest::new(capability, initiator).about(subject);
+        if let Some(approval) = approval {
+            request = request.approved(approval);
         }
+        self.decide(request)
+    }
+
+    /// Ask the gate. The decision is recorded whichever way it goes, because
+    /// handoff §10 requires an audit trail for refusals as much as approvals.
+    ///
+    /// What comes back on a yes is the gate's [`Authorization`], and it is what
+    /// the adapter asks to see before a request that changes anything is sent.
+    fn decide(&mut self, request: OperationRequest) -> AimResult<Authorization> {
         let caps = self.adapter.capabilities();
         let decision = self.gate.authorize(&request, Some(&caps), &self.conditions);
-
-        let _ = self.store.append_event(
-            &self.session.id,
-            EventKind::SafetyDecision {
-                operation: decision.audit.operation.clone(),
-                level: decision.audit.level.unwrap_or(aim_types::PermissionLevel::L0),
-                allowed: decision.audit.allowed,
-                initiator: decision.audit.initiator.clone(),
-                confirmed: decision.audit.confirmed,
-                reason: decision.audit.reason.clone(),
-            },
-        );
-        decision.into_result().map(|_| ())
+        self.record_decision(&decision.audit);
+        decision.into_result()
     }
 
     /// Wrap a completed operation in the §7 envelope and record its completion.
@@ -1076,7 +1229,19 @@ impl DiagnosticService {
         // F187, F18A and F191 (requestOutOfRange), and 32 of 35 answered F188
         // (the standard ECU software number) and F113 and F111, which sit in
         // the manufacturer-specific range and carry Ford part numbers.
-        let standard_ids = [0xF197, 0xF187, 0xF18A, 0xF191, 0xF195, 0xF188, 0xF113, 0xF111];
+        //
+        // Then any identifier the vehicle's manufacturer table says its
+        // modules report a part number at and is not already asked: F181 on
+        // a Honda, where all 13 modules on a 2023 Odyssey refused the rest.
+        let decoders = Arc::clone(&self.decoders);
+        let maker_table =
+            self.vehicle_make().and_then(|make| decoders.module_names.for_make(&make));
+        let mut standard_ids = vec![0xF197, 0xF187, 0xF18A, 0xF191, 0xF195, 0xF188, 0xF113, 0xF111];
+        for &did in maker_table.map(|t| t.identifiers()).unwrap_or_default() {
+            if !standard_ids.contains(&did) {
+                standard_ids.push(did);
+            }
+        }
         let mut answered_once = false;
         let mut kept: Vec<(u16, Vec<u8>)> = Vec::new();
 
@@ -1163,25 +1328,33 @@ impl DiagnosticService {
             if placeholder {
                 module.name = name.clone();
             }
-        } else if placeholder && self.is_ford() {
-            // No system name, which is every module on a Ford. Its part number
-            // (F113, else F111) says what it is when the base is one this
-            // build knows; otherwise it keeps its address.
-            let part = [0xF113u16, 0xF111].iter().find_map(|did| {
+        } else if let (true, Some(table)) = (placeholder, maker_table) {
+            // No system name, which is every module on a Ford and a Honda. Its
+            // part number (F113 then F111 on a Ford, F181 on a Honda) says what
+            // it is when the base is one this build knows; otherwise it keeps
+            // its address.
+            let part = table.identifiers().iter().find_map(|did| {
                 kept.iter()
                     .find(|(d, _)| d == did)
                     .and_then(|(_, b)| aim_protocols::identification_text(b))
+                    .map(|text| (*did, text))
             });
-            if let Some(part) = part {
-                if let Some(kind) = self.decoders.module_names.name_for_part(&part) {
+            if let Some((did, part)) = part {
+                if let Some(kind) = table.name_for_part(&part) {
                     module.name = kind.to_string();
                     module.identity.system_name = Some(kind.to_string());
                     let module_key = module.module_key.clone();
                     self.learned(
                         &format!("module.{module_key}.identity"),
                         aim_session::FindingOutcome::Observed,
-                        format!("{module_key} reports Ford part number {part}: a {kind}."),
-                        "Read from identifier F113 or F111 and named by the part-number base                          in vehicle-profiles/ford/modules.yaml.",
+                        format!(
+                            "{module_key} reports {} part number {part}, which names it: {kind}.",
+                            table.maker()
+                        ),
+                        format!(
+                            "Read from identifier {did:04X} and named by the part-number base in {}.",
+                            table.path()
+                        ),
                     );
                     return;
                 }
@@ -1217,12 +1390,9 @@ impl DiagnosticService {
         }
     }
 
-    /// Whether the connected vehicle is a Ford, by its VIN or NHTSA's make.
-    fn is_ford(&self) -> bool {
-        self.knowledge_context()
-            .make
-            .as_deref()
-            .is_some_and(|m| aim_decoders::catalog::makes_match("Ford", m))
+    /// The connected vehicle's make, by its VIN or NHTSA's, when known.
+    fn vehicle_make(&self) -> Option<String> {
+        self.knowledge_context().make
     }
 
     /// Where to send this module something.
@@ -1309,9 +1479,8 @@ impl DiagnosticService {
     pub fn connect(&mut self, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation("connect", initiator, serde_json::json!({}));
-        let outcome = self
-            .authorize(capabilities::CONNECT, initiator, None)
-            .and_then(|_| self.connect_inner());
+        let outcome =
+            self.authorize(capabilities::CONNECT, initiator).and_then(|_| self.connect_inner());
         self.finish("connect", capabilities::CONNECT, t0, outcome)
     }
 
@@ -1407,7 +1576,7 @@ impl DiagnosticService {
     pub fn disconnect(&mut self, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation("disconnect", initiator, serde_json::json!({}));
-        let outcome = self.authorize(capabilities::DISCONNECT, initiator, None).and_then(|_| {
+        let outcome = self.authorize(capabilities::DISCONNECT, initiator).and_then(|_| {
             self.adapter.disconnect()?;
             if let Some(id) = &self.connection_id {
                 self.store.close_connection(id)?;
@@ -1434,7 +1603,7 @@ impl DiagnosticService {
         // see what the agent had done — and the recorder is meant to be the
         // complete account of a session, not most of one.
         self.record_invocation("adapter_health", initiator, serde_json::json!({}));
-        let outcome = self.authorize(capabilities::HEALTH, initiator, None).map(|_| {
+        let outcome = self.authorize(capabilities::HEALTH, initiator).map(|_| {
             let health = self.adapter.health();
             let caps = self.adapter.capabilities();
             Payload::with_data(serde_json::json!({
@@ -1458,7 +1627,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("identify_vehicle", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::IDENTIFY_VEHICLE, initiator, None)
+            .authorize(capabilities::IDENTIFY_VEHICLE, initiator)
             .and_then(|_| self.identify_vehicle_inner());
         self.finish("identify_vehicle", capabilities::IDENTIFY_VEHICLE, t0, outcome)
     }
@@ -1635,7 +1804,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("scan_modules", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::SCAN_MODULES, initiator, None)
+            .authorize(capabilities::SCAN_MODULES, initiator)
             .and_then(|_| self.scan_modules_inner());
         self.finish("scan_modules", capabilities::SCAN_MODULES, t0, outcome)
     }
@@ -2054,7 +2223,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::MODULE_IDENTITY, initiator, None)
+            .authorize(capabilities::MODULE_IDENTITY, initiator)
             .and_then(|_| self.software_identity(module_key))
             .map(|(identity, warnings)| Payload {
                 data: Some(serde_json::json!({
@@ -2088,7 +2257,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::MODULE_IDENTITY, initiator, None)
+            .authorize(capabilities::MODULE_IDENTITY, initiator)
             .and_then(|_| match self.calibration_library.clone() {
                 Some(library) => Ok(library),
                 None => Err(AimError::bad_request(
@@ -2428,7 +2597,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::MODULE_IDENTITY, initiator, None)
+            .authorize(capabilities::MODULE_IDENTITY, initiator)
             .and_then(|_| self.module_identity_inner(module_key));
         self.finish("get_module_identity", capabilities::MODULE_IDENTITY, t0, outcome)
     }
@@ -2511,7 +2680,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::READ_SUPPORTED_PIDS, initiator, None)
+            .authorize(capabilities::READ_SUPPORTED_PIDS, initiator)
             .and_then(|_| self.supported_pids_inner(module_key));
         self.finish("read_supported_pids", capabilities::READ_SUPPORTED_PIDS, t0, outcome)
     }
@@ -2543,6 +2712,10 @@ impl DiagnosticService {
                     ),
                     "verification": c.def.verification,
                     "decoder_available": true,
+                    // The older signal this carries the same reading as, so a
+                    // dashboard that opens on coolant temperature opens on it
+                    // on an engine that has it only here.
+                    "stands_in_for": c.def.stands_in_for,
                 }),
                 None => serde_json::json!({
                     "pid": pid,
@@ -2574,6 +2747,23 @@ impl DiagnosticService {
         })
     }
 
+    /// Each self-test result with roughly where its subject is and what kind
+    /// of part it tests, for the monitors the standard gives to one.
+    fn placed_monitors(&self, readings: &[aim_decoders::MonitorReading]) -> Vec<serde_json::Value> {
+        readings
+            .iter()
+            .map(|reading| {
+                let mut entry = serde_json::to_value(reading).unwrap_or_default();
+                let placed = self.decoders.parts.place_monitor(reading.mid);
+                if let Some(fields) = entry.as_object_mut() {
+                    fields.insert("region".into(), serde_json::json!(placed.region));
+                    fields.insert("part".into(), serde_json::json!(placed.part));
+                }
+                entry
+            })
+            .collect()
+    }
+
     /// Read service 06 on-board monitor test results.
     ///
     /// This is the reading a code reader cannot give you. A DTC says a monitor
@@ -2594,7 +2784,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::READ_MONITOR_TESTS, initiator, None)
+            .authorize(capabilities::READ_MONITOR_TESTS, initiator)
             .and_then(|_| self.monitor_tests_inner(module_key));
         self.finish("read_monitor_tests", capabilities::READ_MONITOR_TESTS, t0, outcome)
     }
@@ -2749,7 +2939,7 @@ impl DiagnosticService {
             data: Some(serde_json::json!({
                 "module": module_key,
                 "supported": true,
-                "monitors": readings,
+                "monitors": self.placed_monitors(&readings),
                 "failing": failing,
                 "marginal": marginal,
                 "marginal_threshold": MARGINAL,
@@ -2821,9 +3011,8 @@ impl DiagnosticService {
     pub fn list_features(&mut self, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation("list_features", initiator, serde_json::json!({}));
-        let outcome = self
-            .authorize(capabilities::LIST_FEATURES, initiator, None)
-            .map(|_| self.features_inner());
+        let outcome =
+            self.authorize(capabilities::LIST_FEATURES, initiator).map(|_| self.features_inner());
         self.finish("list_features", capabilities::LIST_FEATURES, t0, outcome)
     }
 
@@ -2865,6 +3054,23 @@ impl DiagnosticService {
                     "authority": k.authority.as_str(),
                     "authority_explanation": k.authority.explain(),
                     "measured_on_this_vehicle": k.authority.is_about_this_vehicle(),
+                    // What FORScan community notes the owner keeps say about
+                    // the same setting. Shown beside the definition and never
+                    // merged into it: a note is a claim, read-only, and not
+                    // ours to pass on (#51).
+                    "community_notes": self
+                        .decoders
+                        .forscan
+                        .about(f, &context)
+                        .into_iter()
+                        .map(|(n, authority)| serde_json::json!({
+                            "name": n.definition.name,
+                            "technical": n.definition.technical,
+                            "source": n.definition.source,
+                            "authority": authority.as_str(),
+                            "licence": aim_decoders::forscan::FORSCAN.licence.as_str(),
+                        }))
+                        .collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -2935,7 +3141,7 @@ impl DiagnosticService {
             serde_json::json!({ "procedure": procedure_id }),
         );
         let outcome = self
-            .authorize(capabilities::READ_LIVE_DATA, initiator, None)
+            .authorize(capabilities::READ_LIVE_DATA, initiator)
             .and_then(|_| self.check_procedure_inner(procedure_id));
         self.finish("check_procedure", capabilities::READ_LIVE_DATA, t0, outcome)
     }
@@ -2973,11 +3179,29 @@ impl DiagnosticService {
         let fuel = self.fuel_type(&module);
         let engine = fuel.as_deref().and_then(crate::procedure::Engine::from_fuel_type);
 
+        // Which readings this engine has decides which signal a condition is
+        // read from, so its list is asked for before the conditions are.
+        self.learn_supported_pids(&module);
+
         let mut checks = Vec::new();
+        let mut warnings = Vec::new();
         for condition in &procedure.conditions {
-            let (value, unmeasurable) = match condition.signal() {
+            // The signal this engine carries the reading on, which is not
+            // always the one the condition names.
+            let consulted = condition.signal().map(|s| self.signal_on_module(&module, s));
+            let (value, unmeasurable) = match &consulted {
                 Some(signal) => match self.sample_signal(&module, signal) {
-                    Ok(v) => (Some(v), None),
+                    Ok((v, verification)) => {
+                        if condition.signal() != Some(signal.as_str()) {
+                            warnings.push(self.stand_in_note(
+                                &module,
+                                condition.signal().unwrap_or_default(),
+                                signal,
+                                verification,
+                            ));
+                        }
+                        (Some(v), None)
+                    }
                     Err(e) => (None, Some(e.message)),
                 },
                 None => (
@@ -2991,7 +3215,7 @@ impl DiagnosticService {
             checks.push(crate::procedure::ConditionCheck {
                 condition: condition.clone(),
                 instruction: condition.instruction(),
-                signal: condition.signal().map(String::from),
+                signal: consulted,
                 value,
                 // Unreadable is not satisfied. A condition nobody could check
                 // must not count as met, or the window would close on a state
@@ -3032,7 +3256,7 @@ impl DiagnosticService {
                 "engine": engine,
                 "not_on_this_engine": engine.map(|e| procedure.not_on(e)).unwrap_or_default(),
             })),
-            warnings: Vec::new(),
+            warnings,
             evidence: self.recorder.last_response_event(),
             ..Default::default()
         })
@@ -3053,7 +3277,7 @@ impl DiagnosticService {
             serde_json::json!({ "procedure": procedure_id }),
         );
         let outcome = self
-            .authorize(capabilities::READ_LIVE_DATA, initiator, None)
+            .authorize(capabilities::READ_LIVE_DATA, initiator)
             .and_then(|_| self.run_procedure_inner(procedure_id));
         self.finish("run_procedure", capabilities::READ_LIVE_DATA, t0, outcome)
     }
@@ -3116,11 +3340,22 @@ impl DiagnosticService {
         let fuel = self.fuel_type(&module);
         let engine = fuel.as_deref().and_then(crate::procedure::Engine::from_fuel_type);
         let not_on_this_engine = engine.map(|e| procedure.not_on(e)).unwrap_or_default();
+        // A reading taken from the PID this engine carries it on was taken.
+        let read_instead = reading.data.as_ref().map(|d| d["read_instead"].clone());
+        let read_as = |wanted: &String| -> String {
+            read_instead
+                .as_ref()
+                .and_then(|map| map[wanted.as_str()].as_str())
+                .map_or_else(|| wanted.clone(), String::from)
+        };
         let missing: Vec<String> = procedure
             .measure
             .iter()
             .filter(|wanted| !not_on_this_engine.contains(wanted))
-            .filter(|wanted| !reading.values.iter().any(|v| &&v.signal_id == wanted))
+            .filter(|wanted| {
+                let read_as = read_as(wanted);
+                !reading.values.iter().any(|v| v.signal_id == read_as)
+            })
             .cloned()
             .collect();
 
@@ -3313,8 +3548,13 @@ impl DiagnosticService {
         })
     }
 
-    /// One signal's current value, as a number.
-    fn sample_signal(&mut self, module_key: &str, signal: &str) -> AimResult<f64> {
+    /// One signal's current value, as a number, and how far its decoding has
+    /// been checked.
+    fn sample_signal(
+        &mut self,
+        module_key: &str,
+        signal: &str,
+    ) -> AimResult<(f64, aim_types::VerificationStatus)> {
         let result = self.read_pid(module_key, signal, "user:procedure");
         if !result.success {
             return Err(result
@@ -3322,25 +3562,115 @@ impl DiagnosticService {
                 .clone()
                 .unwrap_or_else(|| AimError::new(ErrorCode::NoData, "no reading")));
         }
-        result
-            .values
-            .first()
+        // By id where the reply names it, not by position: a reply can carry
+        // a second sensor, and can carry that one alone.
+        let by_id = result.values.iter().find(|v| v.signal_id == signal);
+        let named = self.decoders.pids.address_of(signal).is_some();
+        by_id
+            .or_else(|| result.values.first().filter(|_| !named))
             .and_then(|v| match &v.value {
-                aim_types::Value::Number(n) => Some(*n),
-                aim_types::Value::Integer(n) => Some(*n as f64),
+                aim_types::Value::Number(n) => Some((*n, v.provenance.verification)),
+                aim_types::Value::Integer(n) => Some((*n as f64, v.provenance.verification)),
                 _ => None,
             })
             .ok_or_else(|| {
                 AimError::new(ErrorCode::NoData, format!("{signal} did not decode to a number"))
             })
     }
+
+    /// Ask a module which PIDs it has, if that is not known yet.
+    ///
+    /// Kept for the session, so this costs its handful of requests once. A
+    /// module that does not answer is left unknown, is asked for each signal
+    /// by the name it was asked for, and is not asked for its list again
+    /// here: this runs ahead of every live sample.
+    fn learn_supported_pids(&mut self, module_key: &str) {
+        if self.supported_pids.contains_key(module_key)
+            || !self.pid_list_asked.insert(module_key.to_string())
+        {
+            return;
+        }
+        if let Ok(module) = self.module_by_key(module_key) {
+            let _ = self.enumerate_supported(&module);
+        }
+    }
+
+    /// The signal to ask `module_key` for when `signal` is wanted.
+    ///
+    /// Usually `signal` itself. A module that lists its PIDs, does not list
+    /// this one, and does list a PID carrying the same reading is asked for
+    /// that instead: a 2023 Honda Odyssey has no PID 05, and its coolant
+    /// temperature is on 67 alone. Asked for by its older name, that engine
+    /// had no coolant temperature at all, and a procedure waiting on a warm
+    /// engine waited for ever.
+    ///
+    /// Decided from what the module says it has, never by trying one and then
+    /// the other. A module whose list is not known is asked for `signal`.
+    fn signal_on_module(&self, module_key: &str, signal: &str) -> String {
+        let Some((0x01, pid)) = self.decoders.pids.address_of(signal) else {
+            return signal.to_string();
+        };
+        let Some(supported) = self.supported_pids.get(module_key) else {
+            return signal.to_string();
+        };
+        if supported.contains(&pid) {
+            return signal.to_string();
+        }
+        self.decoders
+            .pids
+            .stand_ins_for(signal)
+            .into_iter()
+            .find(|c| supported.contains(&c.def.pid))
+            .map_or_else(|| signal.to_string(), |c| c.def.signal_id.clone())
+    }
+
+    /// What to say when a reading came from the PID a module carries it on
+    /// rather than the one it was asked for by.
+    fn stand_in_note(
+        &self,
+        module_key: &str,
+        wanted: &str,
+        read: &str,
+        verification: aim_types::VerificationStatus,
+    ) -> Warning {
+        let pid = |signal: &str| {
+            self.decoders
+                .pids
+                .address_of(signal)
+                .map_or_else(String::new, |(_, pid)| format!(" (PID {pid:02X})"))
+        };
+        let unchecked = if verification == aim_types::VerificationStatus::Verified {
+            ""
+        } else {
+            " This build's decoding of it has not yet been checked against a vehicle."
+        };
+        Warning::info(
+            "signal_read_from_another_pid",
+            format!(
+                "{module_key} does not list {wanted}{}. {read}{} carries the same reading and \
+                 was read instead.{unchecked}",
+                pid(wanted),
+                pid(read),
+            ),
+        )
+    }
 }
 
 // ------------------------------------------------------------- as-built
 
-/// Ford issues these configuration documents only for its own marques.
-/// Treating another manufacturer's identifiers as Ford blocks would make
-/// live values unsafe to interpret or write.
+/// The makes whose as-built files come in Ford's format.
+///
+/// Ford's own marques, and Mazda. Measured 2026-12-11 on a 2016 Mazda3
+/// (BM): its as-built file is the same XML, with lines labelled like
+/// `726-01-01` and a checksum byte closing each line, and the modules it names
+/// (720, 726, 731, 737, 7B7) all answered on the bus and gave the same
+/// Ford-style part-number reads (F111, F113, F188). Treating any other
+/// manufacturer's identifiers as Ford blocks would make live values unsafe to
+/// interpret.
+///
+/// What is *not* measured on a Mazda is the block-to-identifier
+/// correspondence (block N ↔ `0xDE00 + (N - 1)`). See
+/// [`as_built_layout_measured`].
 ///
 /// The make reaching here is whatever decoding the VIN's world manufacturer
 /// identifier produced, and that is a description of the manufacturer rather
@@ -3350,9 +3680,43 @@ impl DiagnosticService {
 /// reads a Ford as somebody else's vehicle and refuses the very file that was
 /// issued for it.
 fn make_has_as_built(make: &str) -> bool {
+    ["Ford", "Lincoln", "Mercury", "Mazda"]
+        .iter()
+        .any(|marque| aim_decoders::catalog::makes_match(marque, make))
+}
+
+/// Whether block N ↔ `0xDE00 + (N - 1)` has been measured on this make.
+///
+/// Only on Ford's marques, where a block holding the VIN matched the live read
+/// of its identifier byte for byte. On a Mazda the file is accepted as a
+/// factory record, but anything that reads it through that correspondence is
+/// unconfirmed until a live comparison shows the blocks line up.
+fn as_built_layout_measured(make: &str) -> bool {
     ["Ford", "Lincoln", "Mercury"]
         .iter()
         .any(|marque| aim_decoders::catalog::makes_match(marque, make))
+}
+
+/// Said wherever a Mazda's file is held or imported.
+const AS_BUILT_LAYOUT_UNMEASURED: &str =
+    "On this make the file's format is confirmed but its block numbering has not been checked \
+     against the modules yet. Block N is read as data identifier 0xDE00 + (N - 1), which is \
+     measured on Ford only. Run \"compare to factory\" while connected: if the blocks match the \
+     live reads, the numbering holds on this car too; if every block differs, it does not, and \
+     the differences are not changes.";
+
+/// Where the manufacturer publishes the file, when that is known.
+///
+/// Ford's, for a Ford and for a vehicle whose make is not known yet (the
+/// behaviour before makes were told apart). None for a Mazda: this project
+/// does not know of a public download page for it, and will not invent one.
+fn as_built_download_page(make: Option<&str>) -> Option<&'static str> {
+    const MOTORCRAFT: &str = "https://www.motorcraftservice.com/AsBuilt";
+    match make {
+        None => Some(MOTORCRAFT),
+        Some(m) if as_built_layout_measured(m) => Some(MOTORCRAFT),
+        Some(_) => None,
+    }
 }
 
 /// What a silent second bus means on a make whose second network is not
@@ -3379,7 +3743,7 @@ fn second_bus_note_for_make(make: &str) -> Option<&'static str> {
 fn as_built_unsupported_reason(make: Option<&str>) -> Option<String> {
     match make {
             Some(make) if !make_has_as_built(make) => Some(format!(
-                "as-built files are issued by Ford, and this vehicle is a {make}. Importing one here is not supported: its blocks are numbered for Ford's layout (block N is data identifier 0xDE00 + (N - 1)), so on another make its values would be written against identifiers that mean something else."
+                "as-built files in this format are issued for Ford and Mazda vehicles, and this vehicle is a {make}. Importing one here is not supported: its blocks are numbered for Ford's layout (block N is data identifier 0xDE00 + (N - 1)), so on another make its values would be read against identifiers that mean something else."
             )),
             _ => None,
         }
@@ -3411,7 +3775,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("as_built_status", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::IMPORT_AS_BUILT, initiator, None)
+            .authorize(capabilities::IMPORT_AS_BUILT, initiator)
             .map(|_| self.as_built_status_inner());
         self.finish("as_built_status", capabilities::IMPORT_AS_BUILT, t0, outcome)
     }
@@ -3446,7 +3810,35 @@ impl DiagnosticService {
 
         let held = self.store.as_built(&vin).ok().flatten();
         let modules_awake = self.store.modules(&self.session.id).map(|m| m.len()).unwrap_or(0);
-        let unsupported_reason = as_built_unsupported_reason(identity.settled("make"));
+        let make = identity.settled("make");
+        let unsupported_reason = as_built_unsupported_reason(make);
+        let download_page = as_built_download_page(make);
+        let how_to_get_one = match download_page {
+            Some(_) => serde_json::json!([
+                "Ford publishes it per VIN on the Motorcraft service site. The account is \
+                 free; knowing the file exists is the hard part.",
+                format!("Search for this VIN: {vin}"),
+                "Download the .ab file and import it below. It stays on this machine.",
+            ]),
+            None => serde_json::json!([
+                "The manufacturer keeps one per VIN, in the same .ab format Ford uses.",
+                format!("It is filed under this VIN: {vin}"),
+                "If you have the .ab file, import it below. It stays on this machine.",
+            ]),
+        };
+        let mut warnings = Vec::new();
+        if held.is_none() {
+            warnings.push(Warning::info(
+                "as_built_not_imported",
+                format!(
+                    "No as-built file has been imported for {vin}. Without one, this app only \
+                     knows about the {modules_awake} module(s) currently answering on the bus."
+                ),
+            ));
+        }
+        if unsupported_reason.is_none() && make.is_some_and(|m| !as_built_layout_measured(m)) {
+            warnings.push(Warning::info("as_built_layout_unmeasured", AS_BUILT_LAYOUT_UNMEASURED));
+        }
 
         Payload {
             data: Some(serde_json::json!({
@@ -3457,34 +3849,20 @@ impl DiagnosticService {
                 "modules_awake_on_the_bus": modules_awake,
                 "supported_on_this_make": unsupported_reason.is_none(),
                 "why_not_supported": unsupported_reason.as_deref(),
+                "download_page": download_page,
                 "what_it_would_add":
                     "The manufacturer's record of how this exact vehicle was configured at the \
                      factory, for every module on it - including any asleep right now, and any \
                      on a bus this adapter cannot reach. It is also the only way to see what a \
                      setting was originally, which is what tells you whether something has been \
                      changed since.",
-                "how_to_get_one": [
-                    "Ford publishes it per VIN on the Motorcraft service site. The account is \
-                     free; knowing the file exists is the hard part.",
-                    format!("Search for this VIN: {vin}"),
-                    "Download the .ab file and import it below. It stays on this machine.",
-                ],
+                "how_to_get_one": how_to_get_one,
                 "what_it_is_not":
                     "A snapshot of how the vehicle left the factory, not how it is now. Anything \
                      a dealer or a previous owner changed since is not in it - which is exactly \
                      what makes comparing it against a live read worth doing.",
             })),
-            warnings: match held {
-                Some(_) => Vec::new(),
-                None => vec![Warning::info(
-                    "as_built_not_imported",
-                    format!(
-                        "No as-built file has been imported for {vin}. Without one, this app \
-                         only knows about the {modules_awake} module(s) currently answering on \
-                         the bus."
-                    ),
-                )],
-            },
+            warnings,
             ..Default::default()
         }
     }
@@ -3520,7 +3898,7 @@ impl DiagnosticService {
             serde_json::json!({ "bytes": text.len(), "source": source }),
         );
         let outcome = self
-            .authorize(capabilities::IMPORT_AS_BUILT, initiator, None)
+            .authorize(capabilities::IMPORT_AS_BUILT, initiator)
             .and_then(|_| self.import_as_built_inner(text, source));
         self.finish("import_as_built", capabilities::IMPORT_AS_BUILT, t0, outcome)
     }
@@ -3530,7 +3908,7 @@ impl DiagnosticService {
             AimError::new(
                 ErrorCode::BadRequest,
                 format!(
-                    "this does not look like an as-built file: {e}. Ford's is XML with elements \
+                    "this does not look like an as-built file: {e}. One is XML with elements \
                      labelled like \"726-15-01\"."
                 ),
             )
@@ -3548,6 +3926,8 @@ impl DiagnosticService {
         if let Some(reason) = as_built_unsupported_reason(identity.settled("make")) {
             return Err(AimError::new(ErrorCode::PreconditionFailed, reason));
         }
+        let layout_unmeasured =
+            identity.settled("make").is_some_and(|m| !as_built_layout_measured(m));
 
         let Some(file_vin) = data.vin.as_deref() else {
             return Err(AimError::new(
@@ -3612,7 +3992,14 @@ impl DiagnosticService {
                      never uploaded, and it will never be included in a profile shared with \
                      anybody else.",
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(
+                layout_unmeasured.then(|| {
+                    Warning::info("as_built_layout_unmeasured", AS_BUILT_LAYOUT_UNMEASURED)
+                }),
+            )
+            .collect(),
             ..Default::default()
         })
     }
@@ -3625,21 +4012,20 @@ impl DiagnosticService {
     pub fn forget_as_built(&mut self, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation("forget_as_built", initiator, serde_json::json!({}));
-        let outcome =
-            self.authorize(capabilities::IMPORT_AS_BUILT, initiator, None).and_then(|_| {
-                let identity = self.identity();
-                let Some(vin) = identity.settled("vin") else {
-                    return Err(AimError::new(
-                        ErrorCode::PreconditionFailed,
-                        "no VIN has been established, so there is nothing to forget.",
-                    ));
-                };
-                let removed = self.store.forget_as_built(vin)?;
-                Ok(Payload {
-                    data: Some(serde_json::json!({ "removed": removed, "vin": vin })),
-                    ..Default::default()
-                })
-            });
+        let outcome = self.authorize(capabilities::IMPORT_AS_BUILT, initiator).and_then(|_| {
+            let identity = self.identity();
+            let Some(vin) = identity.settled("vin") else {
+                return Err(AimError::new(
+                    ErrorCode::PreconditionFailed,
+                    "no VIN has been established, so there is nothing to forget.",
+                ));
+            };
+            let removed = self.store.forget_as_built(vin)?;
+            Ok(Payload {
+                data: Some(serde_json::json!({ "removed": removed, "vin": vin })),
+                ..Default::default()
+            })
+        });
         self.finish("forget_as_built", capabilities::IMPORT_AS_BUILT, t0, outcome)
     }
 
@@ -3662,7 +4048,7 @@ impl DiagnosticService {
             serde_json::json!({ "feature_id": feature_id, "desired": desired }),
         );
         let outcome = self
-            .authorize(capabilities::PREVIEW_CHANGE, initiator, None)
+            .authorize(capabilities::PREVIEW_CHANGE, initiator)
             .and_then(|_| self.preview_inner(feature_id, desired));
         self.finish("preview_configuration_change", capabilities::PREVIEW_CHANGE, t0, outcome)
     }
@@ -3788,7 +4174,7 @@ impl DiagnosticService {
             serde_json::json!({ "feature_id": feature_id }),
         );
         let outcome = self
-            .authorize(capabilities::READ_FEATURE, initiator, None)
+            .authorize(capabilities::READ_FEATURE, initiator)
             .and_then(|_| self.read_feature_inner(feature_id));
         self.finish("read_feature", capabilities::READ_FEATURE, t0, outcome)
     }
@@ -3818,7 +4204,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("compare_to_factory", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::READ_FEATURE, initiator, None)
+            .authorize(capabilities::READ_FEATURE, initiator)
             .and_then(|_| self.compare_to_factory_inner());
         self.finish("compare_to_factory", capabilities::READ_FEATURE, t0, outcome)
     }
@@ -4128,7 +4514,7 @@ impl DiagnosticService {
         // and a person told "AutoLock is off" when the app never spoke to the
         // door module has been told something it does not know.
         let (record, from_the_file) =
-            match self.read_did(&request, &addr, Duration::from_millis(2000), target.did) {
+            match self.read_did(&request, &addr, Duration::from_millis(2000), target.did, None) {
                 Ok(record) => (record, false),
                 Err(live_error) => {
                     let fallback = self.as_built().and_then(|file| {
@@ -4288,7 +4674,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module, "identifiers": dids.len() }),
         );
         let outcome = self
-            .authorize(capabilities::READ_FEATURE, initiator, None)
+            .authorize(capabilities::READ_FEATURE, initiator)
             .and_then(|_| self.capture_inner(module, dids, label));
         self.finish("capture_configuration", capabilities::READ_FEATURE, t0, outcome)
     }
@@ -4332,7 +4718,7 @@ impl DiagnosticService {
 
         for &did in dids {
             let request = aim_protocols::UdsRequest::read_data_by_identifier(did).to_bytes();
-            match self.read_did(&request, &addr, request_budget, did) {
+            match self.read_did(&request, &addr, request_budget, did, None) {
                 Ok(record) => {
                     records.insert(did, record);
                 }
@@ -4454,7 +4840,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("list_captures", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::READ_FEATURE, initiator, None)
+            .authorize(capabilities::READ_FEATURE, initiator)
             .and_then(|_| self.list_captures_inner());
         self.finish("list_captures", capabilities::READ_FEATURE, t0, outcome)
     }
@@ -4499,16 +4885,20 @@ impl DiagnosticService {
     ///   pass. A preview that passed ten minutes ago is not authority to write
     ///   now, because the engine may have been started since.
     /// * The record is **read, modified and written whole**, then **read back
-    ///   and verified**. A write this app reports as successful is one it has
-    ///   seen take effect, not one that merely returned a positive response.
-    /// * `confirmation` is mandatory and must name a human. The agent is
-    ///   registered with read-only tools and cannot reach this function at all.
+    ///   and verified**. A write this app reports as verified is one it has
+    ///   seen take effect, not one that merely returned a positive response,
+    ///   and one it could not check is reported as unknown rather than as
+    ///   either.
+    /// * `approval` is a person's, for this feature and this value. It is not
+    ///   a string and cannot be made from one: see [`aim_safety::approval`].
+    ///   The agent is registered with read-only tools and cannot reach this
+    ///   function at all.
     pub fn apply_configuration_change(
         &mut self,
         feature_id: &str,
         desired: crate::config::DesiredValue,
         initiator: &str,
-        confirmation: &str,
+        approval: Option<HumanApproval>,
     ) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation(
@@ -4535,9 +4925,10 @@ impl DiagnosticService {
         // not read the speed" must still block a write; it is not a reason to
         // assume the truck is parked.
         let note = self.establish_write_conditions();
+        let subject = crate::approvals::change(feature_id, desired);
         let outcome = self
-            .authorize(capabilities::WRITE_FEATURE, initiator, Some(confirmation))
-            .and_then(|_| self.apply_change_inner(feature_id, desired))
+            .authorize_change(capabilities::WRITE_FEATURE, initiator, &subject, approval)
+            .and_then(|permit| self.apply_change_inner(&permit, feature_id, desired))
             .map(|mut p| {
                 if let Some(n) = note {
                     p.warnings.push(Warning::info("write_conditions_measured", n));
@@ -4566,8 +4957,15 @@ impl DiagnosticService {
 
         let home = self.reach_module(&target.module);
         let addr = RequestTarget::Physical(target.module.clone());
+        let responder = self.response_address_for(&target.module);
         let read = aim_protocols::UdsRequest::read_data_by_identifier(target.did).to_bytes();
-        let before = self.read_did(&read, &addr, Duration::from_millis(2000), target.did);
+        let before = self.read_did(
+            &read,
+            &addr,
+            Duration::from_millis(2000),
+            target.did,
+            responder.as_deref(),
+        );
         self.restore_bus(home);
 
         let before = before.ok()?;
@@ -4650,6 +5048,7 @@ impl DiagnosticService {
     /// them would break every unrelated request afterwards.
     fn apply_change_inner(
         &mut self,
+        permit: &Authorization,
         feature_id: &str,
         desired: crate::config::DesiredValue,
     ) -> AimResult<Payload> {
@@ -4664,7 +5063,7 @@ impl DiagnosticService {
             Some(address) => self.reach_module(address),
             None => None,
         };
-        let outcome = self.apply_change_on_its_bus(feature_id, desired);
+        let outcome = self.apply_change_on_its_bus(permit, feature_id, desired);
         self.restore_bus(home);
 
         // Recorded as what it is: bytes written and read back.
@@ -4676,10 +5075,14 @@ impl DiagnosticService {
         // through an ignition cycle, and the mirrors did not move. Only a
         // person looking at the vehicle can close that gap, and recording this
         // as established would have written down the opposite of what happened.
+        //
+        // Only for a write that read back as asked. A record that moved to
+        // something else has changed too, and "written and read back as asked"
+        // is not what happened to it.
         if let Ok(payload) = &outcome {
-            let changed =
-                payload.data.as_ref().and_then(|d| d["changed"].as_bool()).unwrap_or(false);
-            if changed {
+            let verified =
+                payload.data.as_ref().and_then(|d| d["verified"].as_bool()).unwrap_or(false);
+            if verified {
                 let before = payload.data.as_ref().and_then(|d| d["before"].as_str()).unwrap_or("");
                 let after = payload.data.as_ref().and_then(|d| d["after"].as_str()).unwrap_or("");
                 let module = module.clone().unwrap_or_default();
@@ -4701,6 +5104,7 @@ impl DiagnosticService {
 
     fn apply_change_on_its_bus(
         &mut self,
+        permit: &Authorization,
         feature_id: &str,
         desired: crate::config::DesiredValue,
     ) -> AimResult<Payload> {
@@ -4723,7 +5127,13 @@ impl DiagnosticService {
             .with_details(serde_json::to_value(&plan).unwrap_or(serde_json::Value::Null)));
         }
 
-        // 2. The mapping, which must be executable and verified.
+        // 2. The mapping, which must be executable.
+        //
+        // Whether it has been verified was settled by the plan: a mapping
+        // nobody has verified gets this far only as the experiment the plan
+        // describes, on a cosmetic or convenience setting whose module was
+        // measured accepting writes.
+        //
         // Copied out rather than borrowed: everything below needs `self`
         // mutably to talk to the adapter, and the catalogue entry is only
         // needed for these two facts.
@@ -4745,6 +5155,9 @@ impl DiagnosticService {
         let want_on = matches!(desired, crate::config::DesiredValue::On);
         let addr = RequestTarget::Physical(target.module.clone());
         let budget = Duration::from_millis(2000);
+        // Where this module answers from, when a scan has established it. A
+        // record that comes back from anywhere else is not this module's.
+        let responder = self.response_address_for(&target.module);
 
         // 3. An extended session. Most modules refuse writes in the default
         //    session, and a refusal here costs nothing.
@@ -4753,7 +5166,7 @@ impl DiagnosticService {
 
         // 4. Read the record as it stands.
         let read = aim_protocols::UdsRequest::read_data_by_identifier(target.did).to_bytes();
-        let before = self.read_did(&read, &addr, budget, target.did)?;
+        let before = self.read_did(&read, &addr, budget, target.did, responder.as_deref())?;
         let before_state = target.current(&before);
 
         let after_bytes = target
@@ -4779,72 +5192,178 @@ impl DiagnosticService {
             });
         }
 
-        // 5. Write the whole record back.
+        // 5. Write the whole record back. This is the one request in the
+        //    function that changes anything, and the only one the adapter asks
+        //    to see the authorization for.
         let write = aim_protocols::UdsRequest::write_data_by_identifier(target.did, &after_bytes)
             .to_bytes();
-        let write_reply = self.adapter.request_pdu(&write, &addr, budget)?;
-        let wrote_ok = write_reply.iter().any(|m| {
-            m.payload.first()
-                == Some(&aim_protocols::UdsService::WriteDataByIdentifier.response_id())
-        });
-        if !wrote_ok {
+        let reply = match self.adapter.send_changing(permit, &write, &addr, budget) {
+            Ok(replies) => WriteReply::of(&replies, target.did, responder.as_deref()),
+            // Refused before it left: not authorised for this, an adapter that
+            // cannot send a record this long, a link that is not up. Nothing
+            // reached the vehicle, and that is a definite answer.
+            Err(e)
+                if matches!(
+                    e.code,
+                    ErrorCode::OperationNotAllowed
+                        | ErrorCode::AdapterRejectedCommand
+                        | ErrorCode::NoActiveSession
+                ) =>
+            {
+                return Err(e)
+            }
+            // It may have left. Whether it arrived is not something an error
+            // from the link can say.
+            Err(_) => WriteReply::NoAnswer,
+        };
+        let details = |outcome: &str, read_back: Option<&[u8]>| {
+            serde_json::json!({
+                "module": target.module,
+                "did": format!("{:04X}", target.did),
+                "outcome": outcome,
+                "write_reply": reply.code(),
+                "before": aim_types::hex(&before),
+                "bytes_offered": aim_types::hex(&after_bytes),
+                "read_back": read_back.map(aim_types::hex),
+            })
+        };
+
+        if let WriteReply::Refused(nrc) = &reply {
+            self.record_write(feature_id, &target, &before, &after_bytes, &reply, None, "refused");
             // Why it refused is the whole point. A module that says
             // `securityAccessDenied` has told us something completely
             // different from one that says `requestOutOfRange`, and reporting
             // both as "did not accept the write" throws away the only useful
             // part of the answer - which is what this project built
             // `RefusalKind` to stop happening.
-            let refusal =
-                write_reply.iter().find_map(|m| {
-                    match aim_protocols::UdsResponse::parse(&m.payload) {
-                        Ok(aim_protocols::UdsResponse::Negative { nrc, .. }) => {
-                            Some((nrc.description(), nrc.refusal(), nrc.what_to_change()))
-                        }
-                        _ => None,
-                    }
-                });
-            let detail = match refusal {
-                // A refused write is exactly where the specific condition
-                // matters most: "put the gearbox in park" is a thing somebody
-                // can do, and "conditions not correct" is not.
-                Some((name, kind, Some(fix))) => {
-                    format!(" It refused with {name}: {} {fix}", kind.explain())
-                }
-                Some((name, kind, None)) => format!(" It refused with {name}: {}", kind.explain()),
-                None => String::from(
-                    " It did not answer the write at all, which is different from refusing it.",
-                ),
+            let kind = nrc.refusal();
+            // A refused write is exactly where the specific condition matters
+            // most: "put the gearbox in park" is a thing somebody can do, and
+            // "conditions not correct" is not.
+            let fix = nrc.what_to_change();
+            let detail = match fix {
+                Some(fix) => format!("{}: {} {fix}", nrc.description(), kind.explain()),
+                None => format!("{}: {}", nrc.description(), kind.explain()),
             };
+            let mut extra = details("refused", None);
+            extra["refused_because"] = serde_json::json!(kind.code());
+            // The instruction, separate from the classification, so an
+            // interface can put it where somebody will act on it.
+            extra["what_to_change"] = serde_json::json!(fix);
             return Err(AimError::new(
                 ErrorCode::VehicleNotResponding,
                 format!(
-                    "the module did not accept the write.{detail} Nothing about the earlier \
-                     read suggests the setting changed, but verify it before assuming so."
+                    "the module did not accept the write. It refused with {detail} Nothing about \
+                     the earlier read suggests the setting changed, but verify it before assuming \
+                     so."
                 ),
             )
-            .with_details(serde_json::json!({
-                "module": target.module,
-                "did": format!("{:04X}", target.did),
-                "refused_because": refusal.map(|(_, k, _)| k.code()),
-                // The instruction, separate from the classification, so an
-                // interface can put it where somebody will act on it.
-                "what_to_change": refusal.and_then(|(_, _, fix)| fix),
-                "bytes_offered": aim_types::hex(&after_bytes),
-            })));
+            .with_details(extra));
         }
 
-        // 6. Read it back. A write is not believed until it is seen.
-        let verify = self.read_did(&read, &addr, budget, target.did)?;
+        // 6. Read it back. A write is not believed until it is seen, and a
+        //    write whose answer never arrived is not disbelieved until it is
+        //    seen either.
+        //
+        //    A module that said "working on it" and one whose answer was lost
+        //    have both been reported here as not accepting the write, on a
+        //    record that had in fact changed. The answer to the write says
+        //    what the module said. Only the record says what happened.
+        let heard = matches!(reply, WriteReply::Accepted);
+        let mut verify: Option<Vec<u8>> = None;
+        for attempt in 0..READ_BACK_ATTEMPTS {
+            if attempt > 0 || !heard {
+                std::thread::sleep(READ_BACK_PAUSE);
+            }
+            let Ok(record) = self.read_did(&read, &addr, budget, target.did, responder.as_deref())
+            else {
+                continue;
+            };
+            let settled = record == after_bytes || heard;
+            verify = Some(record);
+            if settled {
+                break;
+            }
+        }
+
+        let outcome = match &verify {
+            Some(record) if *record == after_bytes => "verified",
+            Some(record) if *record == before => "not_applied",
+            Some(_) => "changed_unexpectedly",
+            None => "unknown",
+        };
+        self.record_write(
+            feature_id,
+            &target,
+            &before,
+            &after_bytes,
+            &reply,
+            verify.as_deref(),
+            outcome,
+        );
+
+        let Some(verify) = verify else {
+            // Nothing can be said about the setting, so nothing is. Not that
+            // it changed, and not that it did not.
+            let said = match reply {
+                WriteReply::Accepted => "The module accepted the write",
+                WriteReply::Pending => {
+                    "The module said it was still working on the write when the adapter stopped \
+                     listening"
+                }
+                _ => "The write was sent and no answer to it arrived",
+            };
+            return Err(AimError::new(
+                ErrorCode::NoData,
+                format!(
+                    "{said}, and the setting could not be read afterwards. Whether it changed is \
+                     not known. Read the setting again before doing anything else, and do not \
+                     assume either way."
+                ),
+            )
+            .with_details(details("unknown", None)));
+        };
+        if outcome == "not_applied" && !heard {
+            return Err(AimError::new(
+                ErrorCode::VehicleNotResponding,
+                format!(
+                    "the module did not accept the write. {} The setting was read afterwards and \
+                     is exactly as it was, so nothing was written.",
+                    match reply {
+                        WriteReply::Pending =>
+                            "It said it was still working on it and never said it had finished.",
+                        _ =>
+                            "It did not answer the write at all, which is different from \
+                              refusing it.",
+                    }
+                ),
+            )
+            .with_details(details("not_applied", Some(&verify))));
+        }
+
         let now_state = target.current(&verify);
-        let verified = verify == after_bytes;
+        let verified = outcome == "verified";
 
         let mut warnings = Vec::new();
-        if !verified {
-            warnings.push(Warning::caution(
+        match outcome {
+            "not_applied" => warnings.push(Warning::caution(
                 "write_not_verified",
-                "The module accepted the write but reading the setting back did not return \
-                 what was written. Treat this change as not having happened, and check the \
-                 vehicle before trying again.",
+                "The module accepted the write and the setting reads back exactly as it was \
+                 before. Nothing changed.",
+            )),
+            "changed_unexpectedly" => warnings.push(Warning::caution(
+                "write_not_verified",
+                "The record now holds something that is neither what was there before nor what \
+                 was written. The setting is not known to be either on or off: check the vehicle, \
+                 and read the setting again, before trying anything else.",
+            )),
+            _ => {}
+        }
+        if verified && !heard {
+            warnings.push(Warning::info(
+                "write_reply_not_heard",
+                "The module's own answer to the write did not arrive. The setting was read \
+                 afterwards and holds what was written, so the write took effect.",
             ));
         }
         if verification != aim_types::VerificationStatus::Verified {
@@ -4879,8 +5398,12 @@ impl DiagnosticService {
         Ok(Payload {
             data: Some(serde_json::json!({
                 "feature_id": feature_id,
-                "changed": verified,
+                // Whether the record is different now, which is not the same
+                // question as whether it is what was asked for.
+                "changed": verify != before,
                 "verified": verified,
+                "outcome": outcome,
+                "write_reply": reply.code(),
                 "module": target.module,
                 "did": format!("{:04X}", target.did),
                 "before": aim_types::hex(&before),
@@ -4896,17 +5419,75 @@ impl DiagnosticService {
         })
     }
 
+    /// Put what became of one write in the flight recorder, as one event.
+    #[allow(clippy::too_many_arguments)]
+    fn record_write(
+        &self,
+        feature_id: &str,
+        target: &aim_decoders::features::DataIdentifierTarget,
+        before: &[u8],
+        intended: &[u8],
+        reply: &WriteReply,
+        read_back: Option<&[u8]>,
+        outcome: &str,
+    ) {
+        let _ = self.store.append_event(
+            &self.session.id,
+            EventKind::ConfigWrite {
+                feature_id: feature_id.to_string(),
+                module: target.module.clone(),
+                did: format!("{:04X}", target.did),
+                before: aim_types::hex(before),
+                intended: aim_types::hex(intended),
+                reply: reply.code().to_string(),
+                read_back: read_back.map(aim_types::hex),
+                outcome: outcome.to_string(),
+            },
+        );
+    }
+
+    /// The address a module answers from, when a scan in this session has
+    /// established one for the address it is asked at. The primary bus is
+    /// preferred when a gateway exposes the module on both, as it is by
+    /// [`Self::module_key_for_feature`].
+    fn response_address_for(&self, request_address: &str) -> Option<String> {
+        let mut candidates: Vec<Module> = self
+            .store
+            .modules(&self.session.id)
+            .ok()?
+            .into_iter()
+            .filter(|m| {
+                m.request_address
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(request_address))
+            })
+            .collect();
+        candidates.sort_by_key(|m| match VehicleBus::of_module_key(&m.module_key) {
+            VehicleBus::Primary => 0,
+            VehicleBus::Secondary => 1,
+        });
+        candidates.into_iter().next().map(|m| m.address)
+    }
+
     /// Send a ReadDataByIdentifier and return the record without its header.
+    ///
+    /// `from` is where the answer has to come from, when that is known. A
+    /// record with the right identifier from a different module is a different
+    /// module's record.
     fn read_did(
         &mut self,
         request: &[u8],
         addr: &RequestTarget,
         budget: Duration,
         did: u16,
+        from: Option<&str>,
     ) -> AimResult<Vec<u8>> {
         let replies = self.adapter.request_pdu(request, addr, budget)?;
         let expected = aim_protocols::UdsService::ReadDataByIdentifier.response_id();
         for m in replies {
+            if from.is_some_and(|a| !m.address.eq_ignore_ascii_case(a)) {
+                continue;
+            }
             // Positive response: 0x62, then the echoed DID, then the record.
             if m.payload.first() == Some(&expected) && m.payload.len() >= 3 {
                 let echoed = u16::from_be_bytes([m.payload[1], m.payload[2]]);
@@ -4969,7 +5550,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("read_dtcs", initiator, serde_json::json!({ "module": module_key }));
         let outcome = self
-            .authorize(capabilities::READ_DTCS, initiator, None)
+            .authorize(capabilities::READ_DTCS, initiator)
             .and_then(|_| self.read_dtcs_inner(module_key));
         self.finish("read_dtcs", capabilities::READ_DTCS, t0, outcome)
     }
@@ -5109,7 +5690,7 @@ impl DiagnosticService {
                             Self::unknown_dtc_next_steps(&code, &module.module_key, &info),
                         ));
                     }
-                    let region = aim_decoders::region_for_dtc(&code, info.system, info.is_generic);
+                    let placed = self.decoders.parts.place_dtc(&code, info.system, info.is_generic);
                     let report = DtcReport {
                         code,
                         status,
@@ -5118,7 +5699,8 @@ impl DiagnosticService {
                         structural_summary: info.structural_summary,
                         verification: info.verification,
                         is_generic: info.is_generic,
-                        region,
+                        region: placed.region,
+                        part: placed.part,
                     };
                     self.record_dtc_read(module, &report)?;
                     reports.push(report);
@@ -5199,7 +5781,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key, "frame": frame }),
         );
         let outcome = self
-            .authorize(capabilities::READ_FREEZE_FRAME, initiator, None)
+            .authorize(capabilities::READ_FREEZE_FRAME, initiator)
             .and_then(|_| self.freeze_frame_inner(module_key, frame));
         self.finish("read_freeze_frame", capabilities::READ_FREEZE_FRAME, t0, outcome)
     }
@@ -5334,7 +5916,7 @@ impl DiagnosticService {
             initiator,
             serde_json::json!({ "module": module_key, "signal": signal }),
         );
-        let outcome = self.authorize(capabilities::READ_PID, initiator, None).and_then(|_| {
+        let outcome = self.authorize(capabilities::READ_PID, initiator).and_then(|_| {
             let module = self.module_by_key(module_key)?;
             let pid = self.resolve_signal(signal)?;
             let (values, evidence) = self.sample(&module, pid)?;
@@ -5371,7 +5953,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key, "signals": signals }),
         );
         let outcome = self
-            .authorize(capabilities::READ_LIVE_DATA, initiator, None)
+            .authorize(capabilities::READ_LIVE_DATA, initiator)
             .and_then(|_| self.live_data_inner(module_key, signals));
         self.finish("read_live_data", capabilities::READ_LIVE_DATA, t0, outcome)
     }
@@ -5399,9 +5981,19 @@ impl DiagnosticService {
 
         let mut given_up = Vec::new();
 
-        for signal in signals {
+        // A signal this module carries on another PID is read from there, and
+        // the reply says which was read for which. The module is asked for
+        // its list only when something wanted could be elsewhere.
+        if signals.iter().any(|s| !self.decoders.pids.stand_ins_for(s).is_empty()) {
+            self.learn_supported_pids(module_key);
+        }
+        let mut read_instead = serde_json::Map::new();
+
+        for wanted in signals {
+            let on_module = self.signal_on_module(module_key, wanted);
+            let signal = &on_module;
             if bus_errors >= 2 {
-                skipped.push(signal.clone());
+                skipped.push(wanted.clone());
                 continue;
             }
             // A parameter that has timed out repeatedly is not going to start
@@ -5425,6 +6017,16 @@ impl DiagnosticService {
             match self.sample(&module, pid) {
                 Ok((mut decoded, ev)) => {
                     evidence = ev.or(evidence);
+                    if signal != wanted {
+                        let verification = decoded
+                            .iter()
+                            .find(|v| &v.signal_id == signal)
+                            .map_or(aim_types::VerificationStatus::Unverified, |v| {
+                                v.provenance.verification
+                            });
+                        warnings.push(self.stand_in_note(module_key, wanted, signal, verification));
+                        read_instead.insert(wanted.clone(), serde_json::json!(signal));
+                    }
                     values.append(&mut decoded);
                     // It answered, so whatever went wrong before has passed.
                     self.signal_timeouts.remove(&key);
@@ -5486,6 +6088,7 @@ impl DiagnosticService {
             data: Some(serde_json::json!({
                 "module": module_key,
                 "requested": signals,
+                "read_instead": read_instead,
             })),
             warnings,
             evidence,
@@ -5528,40 +6131,46 @@ impl DiagnosticService {
         let reusable = self
             .last_full_scan
             .as_ref()
-            .filter(|s| initiator.starts_with("agent") && s.age() < FULL_SCAN_STAYS_FRESH)
+            .filter(|s| {
+                InitiatorKind::of(initiator) == InitiatorKind::Agent
+                    && s.age() < FULL_SCAN_STAYS_FRESH
+            })
             .cloned();
         if let Some(prior) = reusable {
             let minutes = prior.age().as_secs() / 60;
-            let who = if prior.by.starts_with("agent") { "the assistant" } else { "the person" };
-            let outcome =
-                self.authorize(capabilities::SCAN_ALL_MODULES, initiator, None).map(|_| {
-                    let mut warnings = prior.result.warnings.clone();
-                    warnings.push(Warning::info(
-                        "full_scan_reused",
-                        format!(
-                            "This is the full scan {who} ran {} in this session, not a new one: \
+            let who = if InitiatorKind::of(&prior.by) == InitiatorKind::Agent {
+                "the assistant"
+            } else {
+                "the person"
+            };
+            let outcome = self.authorize(capabilities::SCAN_ALL_MODULES, initiator).map(|_| {
+                let mut warnings = prior.result.warnings.clone();
+                warnings.push(Warning::info(
+                    "full_scan_reused",
+                    format!(
+                        "This is the full scan {who} ran {} in this session, not a new one: \
                          nothing was asked of the vehicle again. It is everything a new scan \
                          would report unless something has changed on the vehicle since.",
-                            match minutes {
-                                0 => String::from("less than a minute ago"),
-                                1 => String::from("a minute ago"),
-                                n => format!("{n} minutes ago"),
-                            }
-                        ),
-                    ));
-                    Payload {
-                        values: prior.result.values.clone(),
-                        data: prior.result.data.clone(),
-                        warnings,
-                        evidence: prior.result.raw_evidence_ref,
-                        module: None,
-                    }
-                });
+                        match minutes {
+                            0 => String::from("less than a minute ago"),
+                            1 => String::from("a minute ago"),
+                            n => format!("{n} minutes ago"),
+                        }
+                    ),
+                ));
+                Payload {
+                    values: prior.result.values.clone(),
+                    data: prior.result.data.clone(),
+                    warnings,
+                    evidence: prior.result.raw_evidence_ref,
+                    module: None,
+                }
+            });
             return self.finish("scan_all_modules", capabilities::SCAN_ALL_MODULES, t0, outcome);
         }
 
         let outcome = self
-            .authorize(capabilities::SCAN_ALL_MODULES, initiator, None)
+            .authorize(capabilities::SCAN_ALL_MODULES, initiator)
             .and_then(|_| self.scan_all_inner());
         let result = self.finish("scan_all_modules", capabilities::SCAN_ALL_MODULES, t0, outcome);
         if result.success {
@@ -5843,7 +6452,10 @@ impl DiagnosticService {
             if let Ok(stored) = self.store.upsert_module(&record) {
                 let _ = self.store.append_event(
                     &self.session.id,
-                    EventKind::ModuleDiscovered { module_key: key, address: response_addr.clone() },
+                    EventKind::ModuleDiscovered {
+                        module_key: key.clone(),
+                        address: response_addr.clone(),
+                    },
                 );
                 // This is the one read that reaches every module, which makes
                 // it the one a comparison between two visits most needs.
@@ -5858,12 +6470,16 @@ impl DiagnosticService {
             // the invention this project refuses. One that has said, through
             // service 09, keeps what it said.
             modules.push(serde_json::json!({
+                // The name every other read knows this module by.
+                "module_key": key,
                 "request_address": request_addr,
                 "address": response_addr,
                 "name": name,
                 "in_legislated_range": in_legislated_range(request_addr),
                 "faults": dtcs,
                 "fault_count": fault_count,
+                "emissions_codes_read":
+                    emissions_codes_read_by_sweep(self.adapter.current_bus(), request_addr),
                 "note": note,
                 "cut_off": cut_off,
             }));
@@ -5882,9 +6498,13 @@ impl DiagnosticService {
         }
         warnings.push(Warning::info(
             "uds_scan_scope",
-            "This reads every module that answers on the standard diagnostic addresses, not \
-             only the emissions ones. Codes outside the emissions system are reported with \
-             their raw identifier when this build has no description for them.",
+            "This reads the fault memory (UDS 0x19) of every module that answers on the \
+             standard diagnostic addresses, not only the emissions ones. It does not ask the \
+             emissions services a code reader uses (03, 07 and 0A), so the stored, pending and \
+             permanent trouble codes of the engine and the other emissions modules are not in \
+             this result: they are read separately, as trouble codes. For one of those modules \
+             an empty list here is not a clean result. Codes outside the emissions system are \
+             reported with their raw identifier when this build has no description for them.",
         ));
 
         Ok(Payload {
@@ -6111,6 +6731,8 @@ impl DiagnosticService {
                             "description": d["description"],
                             "structural_summary": d["structural_summary"],
                             "is_generic": d["is_generic"],
+                            "region": d["region"],
+                            "part": d["part"],
                             "status": 0,
                             "status_summary": format!(
                                 "{}; whether it is failing right now is not reported on this \
@@ -6125,12 +6747,15 @@ impl DiagnosticService {
                     })
                     .collect();
                 serde_json::json!({
+                    "module_key": m.module_key,
                     "request_address": null,
                     "address": m.address,
                     "name": m.name,
                     "in_legislated_range": true,
                     "fault_count": faults.len(),
                     "faults": faults,
+                    // The legislated services are how this path reads at all.
+                    "emissions_codes_read": true,
                     "note": null,
                     "cut_off": null,
                 })
@@ -6184,7 +6809,7 @@ impl DiagnosticService {
             serde_json::json!({ "module": module_key }),
         );
         let outcome = self
-            .authorize(capabilities::PROBE_MODULE_CAPABILITIES, initiator, None)
+            .authorize(capabilities::PROBE_MODULE_CAPABILITIES, initiator)
             .and_then(|_| self.probe_capabilities_inner(module_key));
         self.finish(
             "probe_module_capabilities",
@@ -6574,17 +7199,33 @@ impl DiagnosticService {
         &mut self,
         module_key: &str,
         initiator: &str,
-        confirmation: Option<&str>,
+        approval: Option<HumanApproval>,
+    ) -> ToolResult {
+        let subject = crate::approvals::probe(module_key);
+        self.probe_write_gate_about(module_key, &subject, initiator, approval)
+    }
+
+    /// The probe, under an approval for `subject`: the module itself, or the
+    /// setting whose change this is the first half of.
+    fn probe_write_gate_about(
+        &mut self,
+        module_key: &str,
+        subject: &str,
+        initiator: &str,
+        approval: Option<HumanApproval>,
     ) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation(
             "probe_write_gate",
             initiator,
-            serde_json::json!({ "module": module_key, "confirmed": confirmation.is_some() }),
+            serde_json::json!({
+                "module": module_key,
+                "approval_presented": approval.is_some(),
+            }),
         );
         let outcome = self
-            .authorize(capabilities::PROBE_WRITE_GATE, initiator, confirmation)
-            .and_then(|_| self.probe_write_gate_inner(module_key));
+            .authorize_change(capabilities::PROBE_WRITE_GATE, initiator, subject, approval)
+            .and_then(|permit| self.probe_write_gate_inner(&permit, module_key));
         self.finish("probe_write_gate", capabilities::PROBE_WRITE_GATE, t0, outcome)
     }
 
@@ -6604,10 +7245,17 @@ impl DiagnosticService {
     /// write it permits still needs a person to confirm it and still reads
     /// back. Only `Established` counts: a module that once gave no clear answer
     /// is not remembered as open.
+    ///
+    /// And only what this application measured. The same subject recorded by a
+    /// person, through the API, is a statement that the gate is open, and a
+    /// statement used to open it: a write to a setting nobody had verified went
+    /// ahead on a sentence, with no probe ever sent.
     fn write_gates_known_open(&self) -> Vec<String> {
         let mut gates: std::collections::BTreeSet<String> = self.write_gate_open.clone();
         for finding in self.knowledge() {
-            if finding.outcome != aim_session::FindingOutcome::Established {
+            if finding.outcome != aim_session::FindingOutcome::Established
+                || !crate::knowledge::is_measurement_authority(&finding.authority)
+            {
                 continue;
             }
             if let Some(address) = finding
@@ -6629,15 +7277,23 @@ impl DiagnosticService {
     /// on whichever bus reaches it". That translation already lives here, in
     /// the mapping, and a second copy of it in a screen is a second place for
     /// it to be wrong.
+    ///
+    /// Asking is the first half of changing the setting, so it runs under the
+    /// approval for that change: the same feature and the same value, which is
+    /// what the person was shown and what they confirmed.
     pub fn probe_write_gate_for_feature(
         &mut self,
         feature_id: &str,
+        desired: crate::config::DesiredValue,
         initiator: &str,
-        confirmation: Option<&str>,
+        approval: Option<HumanApproval>,
     ) -> ToolResult {
         let key = self.module_key_for_feature(feature_id);
         match key {
-            Ok(key) => self.probe_write_gate(&key, initiator, confirmation),
+            Ok(key) => {
+                let subject = crate::approvals::change(feature_id, desired);
+                self.probe_write_gate_about(&key, &subject, initiator, approval)
+            }
             Err(e) => {
                 let t0 = Instant::now();
                 self.record_invocation(
@@ -6694,7 +7350,11 @@ impl DiagnosticService {
         })
     }
 
-    fn probe_write_gate_inner(&mut self, module_key: &str) -> AimResult<Payload> {
+    fn probe_write_gate_inner(
+        &mut self,
+        permit: &Authorization,
+        module_key: &str,
+    ) -> AimResult<Payload> {
         self.require_usable()?;
         self.require_can("A write-gate probe")?;
         let module = self.module_by_key(module_key)?;
@@ -6710,13 +7370,14 @@ impl DiagnosticService {
             RequestTarget::Physical(a) => self.reach_module(a),
             RequestTarget::Functional => None,
         };
-        let outcome = self.probe_write_gate_on_its_bus(module_key, &addr, budget);
+        let outcome = self.probe_write_gate_on_its_bus(permit, module_key, &addr, budget);
         self.restore_bus(home);
         outcome
     }
 
     fn probe_write_gate_on_its_bus(
         &mut self,
+        permit: &Authorization,
         module_key: &str,
         addr: &RequestTarget,
         budget: Duration,
@@ -6759,7 +7420,7 @@ impl DiagnosticService {
         let write =
             aim_protocols::UdsRequest::write_data_by_identifier(ABSENT_DID, &[0x00]).to_bytes();
         let write_outcome =
-            Self::first_uds_outcome(&self.adapter.request_pdu(&write, &addr, budget)?);
+            Self::first_uds_outcome(&self.adapter.send_changing(permit, &write, &addr, budget)?);
 
         // A positive response would mean the module accepted a write to an
         // identifier it had just denied having. Nothing was aimed anywhere real,
@@ -6926,7 +7587,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("list_catalog_signals", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::LIST_CATALOG_SIGNALS, initiator, None)
+            .authorize(capabilities::LIST_CATALOG_SIGNALS, initiator)
             .and_then(|_| self.list_catalog_inner());
         self.finish("list_catalog_signals", capabilities::LIST_CATALOG_SIGNALS, t0, outcome)
     }
@@ -7045,7 +7706,7 @@ impl DiagnosticService {
             serde_json::json!({ "signal": signal_id }),
         );
         let outcome = self
-            .authorize(capabilities::READ_CATALOG_SIGNAL, initiator, None)
+            .authorize(capabilities::READ_CATALOG_SIGNAL, initiator)
             .and_then(|_| self.read_catalog_inner(signal_id));
         self.finish("read_catalog_signal", capabilities::READ_CATALOG_SIGNAL, t0, outcome)
     }
@@ -7306,14 +7967,15 @@ impl DiagnosticService {
     /// confirmation, the engine off, the vehicle stopped. A refusal says why,
     /// and on a vehicle listed as having a security gateway, that the gateway
     /// is the likely reason; this build does not get around one.
-    fn clear_uds_dtcs(&mut self, module: &Module) -> AimResult<Payload> {
+    fn clear_uds_dtcs(&mut self, permit: &Authorization, module: &Module) -> AimResult<Payload> {
         let addr = Self::request_target(module)?;
         let home = match &addr {
             RequestTarget::Physical(a) => self.reach_module(a),
             RequestTarget::Functional => None,
         };
         let request = aim_protocols::UdsRequest::clear_all_dtcs().to_bytes();
-        let replies = self.adapter.request_pdu(&request, &addr, Duration::from_millis(2500));
+        let replies =
+            self.adapter.send_changing(permit, &request, &addr, Duration::from_millis(2500));
         self.restore_bus(home);
         let evidence = self.recorder.last_response_event();
 
@@ -7395,6 +8057,7 @@ impl DiagnosticService {
     /// One UDS fault as the same report type service 03 produces.
     fn uds_dtc_report(&self, d: &aim_protocols::UdsDtc, module_key: &str) -> DtcReport {
         let info = self.decoders.dtcs.describe(&d.base_code).ok();
+        let placed = self.place_uds_dtc(d, info.as_ref());
         DtcReport {
             code: d.code.clone(),
             // UDS reports status as bits rather than as a service, so the
@@ -7414,10 +8077,24 @@ impl DiagnosticService {
                 .map(|i| i.verification)
                 .unwrap_or(aim_types::VerificationStatus::Unverified),
             is_generic: info.as_ref().map(|i| i.is_generic).unwrap_or(false),
-            region: info
-                .as_ref()
-                .map(|i| aim_decoders::region_for_dtc(&d.code, i.system, i.is_generic))
-                .unwrap_or(aim_decoders::Region::Unknown),
+            region: placed.region,
+            part: placed.part,
+        }
+    }
+
+    /// Roughly where a UDS fault's subject is, and what kind of part.
+    ///
+    /// From the two-byte base code, which is the J2012 code. The three-byte
+    /// form was passed here once, did not parse as a code, and no UDS fault
+    /// was ever placed.
+    fn place_uds_dtc(
+        &self,
+        d: &aim_protocols::UdsDtc,
+        info: Option<&aim_decoders::DtcInfo>,
+    ) -> aim_decoders::Placement {
+        match info {
+            Some(i) => self.decoders.parts.place_dtc(&d.base_code, i.system, i.is_generic),
+            None => aim_decoders::Placement::unknown(),
         }
     }
 
@@ -7519,6 +8196,7 @@ impl DiagnosticService {
                     // module nobody legislated is exactly the case where this
                     // build is most likely to have nothing to say.
                     let info = self.decoders.dtcs.describe(&d.base_code).ok();
+                    let placed = self.place_uds_dtc(d, info.as_ref());
                     serde_json::json!({
                         "code": d.code,
                         "base_code": d.base_code,
@@ -7534,6 +8212,10 @@ impl DiagnosticService {
                             .filter(|i| i.description.is_none())
                             .map(|i| Self::unknown_dtc_next_steps(&d.code, module_key, i)),
                         "is_generic": info.as_ref().map(|i| i.is_generic),
+                        // Roughly where, and what kind of part. Read from the
+                        // code's first two bytes, which are the J2012 code.
+                        "region": placed.region,
+                        "part": placed.part,
                         "status": d.status,
                         "status_summary": d.status_summary(),
                         "failing_now": d.test_failed(),
@@ -7565,7 +8247,7 @@ impl DiagnosticService {
         let t0 = Instant::now();
         self.record_invocation("read_readiness", initiator, serde_json::json!({}));
         let outcome = self
-            .authorize(capabilities::READ_LIVE_DATA, initiator, None)
+            .authorize(capabilities::READ_LIVE_DATA, initiator)
             .and_then(|_| self.readiness_inner());
         self.finish("read_readiness", capabilities::READ_LIVE_DATA, t0, outcome)
     }
@@ -7759,32 +8441,39 @@ impl DiagnosticService {
 
     /// Clear diagnostic trouble codes.
     ///
-    /// Implemented end to end and permanently refused: the capability is
-    /// registered at L2, which is above this build's ceiling. Handoff §10 asks
-    /// for exactly this — the operation exists, is visible, is auditable, and
-    /// cannot run. The refusal happens before any byte reaches the vehicle.
+    /// L1: a person can, with an approval for exactly this module or for every
+    /// module, the engine off and the vehicle stopped. A model cannot, by any
+    /// route. A refusal happens before any byte reaches the vehicle.
     pub fn clear_dtcs(
         &mut self,
         module_key: Option<&str>,
         initiator: &str,
-        confirmation: Option<&str>,
+        approval: Option<HumanApproval>,
     ) -> ToolResult {
         let t0 = Instant::now();
         self.record_invocation(
             "clear_dtcs",
             initiator,
-            serde_json::json!({ "module": module_key, "confirmed": confirmation.is_some() }),
+            serde_json::json!({
+                "module": module_key,
+                "approval_presented": approval.is_some(),
+            }),
         );
+        let subject = crate::approvals::clear(module_key);
         let outcome = self
-            .authorize(capabilities::CLEAR_DTCS, initiator, confirmation)
-            .and_then(|_| self.clear_dtcs_inner(module_key));
+            .authorize_change(capabilities::CLEAR_DTCS, initiator, &subject, approval)
+            .and_then(|permit| self.clear_dtcs_inner(&permit, module_key));
         // Whatever it did, a scan from before an attempt to clear is not a
         // description of the vehicle any more.
         self.last_full_scan = None;
         self.finish("clear_dtcs", capabilities::CLEAR_DTCS, t0, outcome)
     }
 
-    fn clear_dtcs_inner(&mut self, module_key: Option<&str>) -> AimResult<Payload> {
+    fn clear_dtcs_inner(
+        &mut self,
+        permit: &Authorization,
+        module_key: Option<&str>,
+    ) -> AimResult<Payload> {
         self.require_usable()?;
         let request = ObdRequest::bare(Service::ClearDtcs);
         let target = match module_key {
@@ -7795,7 +8484,7 @@ impl DiagnosticService {
                 // body module says nothing and its codes stay, which is how a
                 // clear after a repair used to fail with "no data".
                 if !VehicleBus::of_module_key(&module.module_key).answers_obd2() {
-                    return self.clear_uds_dtcs(&module);
+                    return self.clear_uds_dtcs(permit, &module);
                 }
                 // One module was confirmed, so one module is asked. Where it
                 // cannot be addressed on its own (the K-line, or an address
@@ -7822,14 +8511,14 @@ impl DiagnosticService {
             }
             None => RequestTarget::Functional,
         };
-        let messages = match self.request(&request, &target) {
+        let messages = match self.adapter.request_changing(permit, &request, &target) {
             Ok(messages) => messages,
             // A module on the primary bus that answers none of the OBD-II
             // services is a body module reached through a gateway, and is
             // cleared the way it was read.
             Err(e) if e.code == ErrorCode::NoData && module_key.is_some() => {
                 let module = self.module_by_key(module_key.unwrap_or_default())?;
-                return self.clear_uds_dtcs(&module);
+                return self.clear_uds_dtcs(permit, &module);
             }
             Err(e) => return Err(e),
         };
@@ -7846,7 +8535,7 @@ impl DiagnosticService {
         ) {
             if nrc.refusal() == aim_protocols::RefusalKind::NotPresent {
                 let module = self.module_by_key(k)?;
-                return self.clear_uds_dtcs(&module);
+                return self.clear_uds_dtcs(permit, &module);
             }
         }
 
@@ -8158,9 +8847,30 @@ mod tests {
         }
     }
 
+    /// A 2016 Mazda3's file is Ford's format, and its VIN decodes as
+    /// "Mazda (Japan)". Accepted, but its block numbering is not treated as
+    /// measured, and the Motorcraft page is not offered for it.
     #[test]
-    fn as_built_rejects_non_ford_marques() {
-        for make in ["Mazda", "Honda"] {
+    fn as_built_accepts_mazda_without_claiming_its_layout_is_measured() {
+        for make in ["Mazda", "MAZDA", "Mazda (Japan)"] {
+            assert!(make_has_as_built(make), "{make:?} issues Ford-format as-built files");
+            assert_eq!(as_built_unsupported_reason(Some(make)), None);
+            assert!(!as_built_layout_measured(make), "{make:?}: numbering not measured yet");
+            assert_eq!(as_built_download_page(Some(make)), None, "no Motorcraft page for {make:?}");
+        }
+        for make in ["Ford", "Ford Motor Company (US, truck)", "Lincoln", "Mercury"] {
+            assert!(as_built_layout_measured(make), "{make:?}");
+            assert!(as_built_download_page(Some(make)).is_some());
+        }
+        // An unidentified make keeps the behaviour from before makes were
+        // told apart.
+        assert!(as_built_download_page(None).is_some());
+        assert!(AS_BUILT_LAYOUT_UNMEASURED.contains("0xDE00"));
+    }
+
+    #[test]
+    fn as_built_rejects_other_marques() {
+        for make in ["Honda", "Toyota"] {
             assert!(!make_has_as_built(make), "{make} must not support Ford as-built files");
             assert!(as_built_unsupported_reason(Some(make)).is_some());
         }
@@ -8171,9 +8881,9 @@ mod tests {
     #[test]
     fn as_built_unknown_make_is_not_refused_and_message_names_ford_layout() {
         assert_eq!(as_built_unsupported_reason(None), None);
-        let reason = as_built_unsupported_reason(Some("Mazda"))
-            .expect("a known non-Ford make must be refused");
-        assert!(reason.contains("Mazda"));
+        let reason = as_built_unsupported_reason(Some("Honda"))
+            .expect("a known make without these files must be refused");
+        assert!(reason.contains("Honda"));
         assert!(reason.contains("0xDE00"));
     }
 

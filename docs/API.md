@@ -29,7 +29,7 @@ Simulated vehicles, chosen with `--vehicle`: `f250` (the default, a diesel on
 - [Endpoints](#endpoints)
   - [Server](#server) · [Adapter](#adapter) · [Vehicle](#vehicle) ·
     [Modules](#modules) · [Procedures](#procedures) ·
-    [Vehicle configuration](#vehicle-configuration) ·
+    [Vehicle configuration](#vehicle-configuration) · [Approvals](#approvals) ·
     [Changing a setting](#changing-a-setting) · [Sessions](#sessions) ·
     [Assistant](#assistant) · [Model and privacy settings](#model-and-privacy-settings) ·
     [Updates](#updates) · [Problem reports and exports](#problem-reports-and-exports)
@@ -46,6 +46,17 @@ Simulated vehicles, chosen with `--vehicle`: `f250` (the default, a diesel on
 **No authentication.** The server binds to loopback and can talk to a vehicle.
 It is not meant to be reachable from a network, and adding a token would imply
 otherwise. Do not proxy it.
+
+**Local callers only.** Binding to loopback keeps other machines out; it does
+not keep out a web page open in a browser on this one. So every request, the
+WebSockets included, is refused with `403 operation_not_allowed` unless its
+`Host` names this machine (`127.0.0.1`, `localhost`, `[::1]`) and its `Origin`,
+when the browser sends one, does too. `curl` and the application's own window
+satisfy both without doing anything.
+
+**Changing a vehicle takes a person's approval**, asked for and answered through
+[`POST /approvals`](#approvals). No request body has a field that stands in for
+one.
 
 **Content type** is `application/json` in both directions. Request bodies are
 optional where marked; `POST` with no body behaves as `{}`.
@@ -111,9 +122,9 @@ codes appear inside a `ToolResult` with HTTP `200`.
 |---|---|---|
 | `bad_request` | 400 | Malformed request. |
 | `decoder_input_invalid` | 400 | Payload was the wrong shape for the decoder. |
-| `operation_not_allowed` | 403 | Not in the capability allowlist, or unknown tool. Fail-closed. |
+| `operation_not_allowed` | 403 | Not in the capability allowlist, an unknown tool, a caller that is not this machine, or a change asked for by anything that is not a person. Fail-closed. |
 | `permission_level_disabled` | 403 | Exists but is not available this way — L3, or a write asked for through `/tools`. |
-| `confirmation_required` | 403 | Needs a human confirmation that was not supplied. |
+| `confirmation_required` | 403 | Needs a person's approval, and none was presented or the one presented does not count. `error.details.reason` says which: `confirmation_required`, `approval_unknown`, `approval_expired`, `approval_for_something_else`, `approval_phrase_wrong`, `approval_not_trusted`. |
 | `transport_not_found` | 404 | No such port. |
 | `decoder_not_found` | 404 | No decoder definition for that signal. |
 | `not_found` | 404 | No such session, module, capture, provider or event. |
@@ -351,7 +362,8 @@ currently believes about the vehicle.
 `enabled` is whether the capability's level is within this build's ceiling.
 Everything up to L2 is enabled: clearing codes (`obd2.clear_dtcs`, L1), asking a
 module whether it takes writes (`config.probe_write_gate`, L1) and changing a
-setting (`config.write_feature`, L2), each behind a typed human confirmation.
+setting (`config.write_feature`, L2), each behind a person's
+[approval](#approvals).
 Programming (`program.program_module`, L3) is registered and disabled so its
 refusal is explicit and auditable. Show it as unavailable rather than hiding it.
 
@@ -497,14 +509,14 @@ Generic dispatch. Equivalent to the specific endpoints, and the path the
 assistant uses.
 
 ```json
-{
-  "arguments": { "module": "ECU_7E8", "signal": "control_module_voltage" },
-  "initiator": "user:ui",
-  "confirmation": null
-}
+{ "arguments": { "module": "ECU_7E8", "signal": "control_module_voltage" } }
 ```
 
-`initiator` defaults to `user:api`. Arguments are validated against the schema
+The body is the arguments and nothing else; any other field is `422`. A call made
+here is recorded as `user:api`. It cannot name its own initiator, so nothing a
+caller sends is filed in the flight recorder as the assistant's, and it has no
+field for an approval, so nothing that needs one can be done through this route.
+Arguments are validated against the schema
 and **rejected on any mismatch** — an unknown property, a missing required
 argument or a wrong type is a `bad_request` inside the envelope, and no request
 reaches the vehicle:
@@ -1086,7 +1098,6 @@ Record a finding.
   "outcome": "ruled_out",
   "claim": "Writing the documented fold-on-lock bytes to both door modules does not fold the mirrors on this truck.",
   "evidence": "Written, read back, latched through an ignition cycle; mirrors did not move. Restored byte-for-byte.",
-  "authority": "measured_this_session",
   "vin": null
 }
 ```
@@ -1094,9 +1105,41 @@ Record a finding.
 → `{ "recorded": true }`
 
 `claim` and `evidence` are both required — a finding nobody can attribute is a
-rumour. `authority` defaults to `measured_this_session`. `vin` is optional: when
+rumour. A finding recorded here is a person's statement and is stored with
+`authority: "user_statement"`, whatever it describes. `authority` may be omitted
+or sent as `user_statement`; anything else is `400`, because
+`measured_this_session` is written only by the code that took the measurement.
+The assistant is shown these marked as not measured. `vin` is optional: when
 absent the connected vehicle is used; naming one records against a vehicle that
 is not plugged in, for seeding history at a desk. An unknown `outcome` is `400`.
+
+#### `GET /vehicles/contribution`
+
+What the connected vehicle has taught that no public source already has,
+written to be shared through the report endpoint (#51). A read: nothing is sent.
+
+```json
+{
+  "text": "WTFault Scanner contribution\nApp version : 0.7.2\nVehicle     : Ford, F-250, model year 2019\nVIN         : not included\n...",
+  "findings": 3,
+  "already_published": [
+    { "subject": "feature.autolock_doors_when_driving", "claim": "...", "source": "the feature catalogue that ships with WTFault Scanner" }
+  ],
+  "withheld": [],
+  "send_to": "https://..."
+}
+```
+
+`findings` counts what is offered. A finding is left out, and listed under
+`already_published` instead, when the catalogue that ships with the app has a
+verified mapping for the feature that applies to this vehicle (verified write
+evidence, for a finding about a write), or a FORScan note kept on this machine
+records it for this model. The owner's own profile files do not count: they
+are not published. A `ruled_out` finding is never left out; when a source
+documents what it disproved, its line in `text` carries `note: contradicts …`.
+Other subjects (module maps, supported PIDs, bus rates) are always offered,
+because no source this app reads publishes them. The VIN is never in `text`,
+and `send_to` is `null` when this build has no report endpoint.
 
 ---
 
@@ -1209,7 +1252,7 @@ Walks the full supported-PID mask chain (`0x00`, `0x20`, `0x40`, …).
   "pids": [
     { "pid": 1, "hex": "01", "signal_id": "monitor_status", "name": "Monitor status since DTCs cleared",
       "unit": null, "verification": "verified", "decoder_available": true,
-      "kind": "bitfield", "is_measurement": false },
+      "kind": "bitfield", "is_measurement": false, "stands_in_for": null },
     { "pid": 254, "hex": "FE", "decoder_available": false }
   ]
 }
@@ -1219,6 +1262,9 @@ Walks the full supported-PID mask chain (`0x00`, `0x20`, `0x40`, …).
 no definition for it — a visible gap rather than a hidden one. Build the
 live-data picker from entries with `is_measurement: true`; masks and bitfields
 are real but are not gauges.
+
+`stands_in_for` names the older signal an entry carries the same reading as:
+`coolant_temp_sensor_1` (PID 67) stands in for `coolant_temp` (PID 05).
 
 #### `GET /modules/{key}/dtcs` → `ToolResult`
 
@@ -1258,6 +1304,29 @@ places it: `engine_bay`, `exhaust`, `fuel_system`, `transmission`, `cabin`,
 `wheels`, `electrical`, or `unknown` — which is most manufacturer-specific
 codes. A zone, never a part location: a catalyst fault is in the exhaust on every
 vehicle ever built, and this project has part locations for none.
+
+`part` is the kind of part the code is about, when the standard gives the code
+to one, and `null` otherwise:
+
+```json
+{ "id": "particulate_filter", "name": "Diesel particulate filter", "zone": "exhaust",
+  "looks_like": "A large metal canister in the exhaust of a diesel, ...",
+  "find_it": "In the exhaust of a diesel, after the first catalyst ...",
+  "sketch": null }
+```
+
+It describes that kind of part on any vehicle, never the one on this vehicle.
+A code whose cause could be several parts has none: a misfire is not a spark
+plug. `sketch` names another part's drawing where two share one. The table is
+`vehicle-profiles/generic-obd/parts.yaml`.
+
+The same two fields, `region` and `part`, are on every fault in a full scan
+(read from its `base_code`) and on every self-test result in
+`GET /modules/{key}/monitor-tests`. In an inspection report each finding and watch
+item carries `location`: `{ "code", "region", "part" }` for the first trouble
+code it cites that the standard places, or `null`. The core adds it after the
+report is checked. The model is not asked where anything is, and a `location`
+it writes is not kept.
 
 A service the module did not answer, or refused, produces
 `dtc_service_unanswered` rather than being read as "no codes".
@@ -1307,6 +1376,14 @@ A signal that has timed out three times running on a module stops being asked
 for the rest of the session and is reported as such, rather than costing every
 sample another six-second wait.
 
+A signal the module does not list is read from the PID that carries the same
+reading, when the module lists that one. Asked for `coolant_temp`, an engine
+with no PID 05 and a PID 67 returns `coolant_temp_sensor_1`. `data.read_instead`
+maps each signal asked for to the one read (`{}` when none was), and each
+carries a `signal_read_from_another_pid` note. The module is asked for its PID
+list first if it has not been this session. Guided tests read their conditions
+and measurements the same way, and a condition's `signal` is the one consulted.
+
 A signal may be a signal id (`engine_rpm`) or a PID number. Number spellings are
 fixed and unambiguous:
 
@@ -1334,7 +1411,7 @@ any code sets.
   "scaling_verification": "unverified",
   "monitors": [
     {
-      "mid": 134, "tid": 128,
+      "mid": 176, "tid": 128,
       "name": "Particulate filter, bank 1", "system": "Emissions (diesel)",
       "value": 38, "min": 0, "max": 40, "unit": "kPa",
       "passed": true, "margin": 0.05,
@@ -1400,7 +1477,9 @@ implements neither, which is what the example shows.
 #### `POST /modules/{key}/write-gate` → `ToolResult`
 
 Whether this module accepts configuration writes. Body:
-`{ "confirmation": "..." }`, recorded verbatim.
+`{ "approval": { "id": "...", "typed": "PROBE" } }`, from
+[`POST /approvals`](#approvals) with `"action": "probe_write_gate"` and this
+module.
 
 ```json
 {
@@ -1442,8 +1521,10 @@ more.
   "addresses_swept_blind": 252,
   "modules": [
     {
+      "module_key": "ECU_768",
       "address": "768", "request_address": "760", "name": "Module at 768",
       "in_legislated_range": false, "fault_count": 2, "note": null,
+      "emissions_codes_read": null,
       "faults": [
         { "code": "C0035-00", "base_code": "C0035", "status": 9,
           "status_summary": "failing right now", "failing_now": true, "confirmed": true,
@@ -1467,6 +1548,24 @@ emissions diagnostics and reaches the engine and transmission controllers only;
 a vehicle with a dead airbag module and a failing body controller comes back
 clean from it. `0x19` asks every module, and it is a public standard that works
 the same on every manufacturer.
+
+**The scan does not include the emissions codes.** It asks each module for its
+UDS fault memory and nothing else, so the stored, pending and permanent codes a
+code reader shows (services 03, 07 and 0A) are not in it; they come from
+[`GET /modules/{key}/dtcs`](#get-moduleskeydtcs--toolresult) and the
+assistant's `read_dtcs`. `emissions_codes_read` says which modules that matters
+for:
+
+- `false`: the module may keep emissions codes and this scan did not ask for
+  them. An empty `faults` list here is not a clean module. Every module in the
+  legislated block, and every primary-bus module on a 29-bit vehicle, where no
+  such block is defined.
+- `null`: the module keeps none, so nothing was left unasked.
+- `true`: a pre-CAN vehicle, where the legislated services are the scan.
+
+On the simulated F-250 with a clogged exhaust filter the engine module is
+`"fault_count": 0, "emissions_codes_read": false` while holding three codes.
+`module_key` is the name every other module endpoint takes.
 
 Addresses where this vehicle has answered before are asked first and taken out
 of the blind sweep: they answer in milliseconds, while an address with nothing on
@@ -1522,10 +1621,12 @@ top level holds every module's readings together.
 Clear stored codes.
 
 ```json
-{ "confirmation": "user typed CLEAR in the desktop app", "module": null }
+{ "approval": { "id": "5f1c…", "typed": "CLEAR" }, "module": null }
 ```
 
-`confirmation` is required and recorded verbatim; an empty one is `400`.
+`approval` is the answer to a challenge from [`POST /approvals`](#approvals)
+with `"action": "clear_codes"` and the same `module`. An approval to clear one
+module does not clear them all, and the other way round.
 `module` limits it to one module; absent means every module that answers.
 Preconditions: engine off, vehicle stationary, stable connection.
 
@@ -1700,6 +1801,13 @@ best first: `measured_this_session`, `measured_earlier`,
 `community_related_model`, `generic_standard`, `model_knowledge`.
 `measured_on_this_vehicle: false` is the difference between a fact and a
 hypothesis, and the screen must say which it is showing.
+
+`community_notes` lists what FORScan community notes kept on this machine say
+about the same setting, matched by feature id or by the bits they point at:
+`name`, `technical`, `source`, `authority` (`community_this_model` or
+`community_related_model`) and `licence` (`local_only`). Shown beside the
+definition, never merged into it, and never part of anything shared. Empty
+unless the owner has put notes in `catalog/forscan/` in the profiles folder.
 
 #### `GET /features/{id}` → `ToolResult` — the current setting
 
@@ -1924,12 +2032,66 @@ values; the simulator has no module at `726`.)
 
 ---
 
+### Approvals
+
+Clearing codes, asking a module whether it accepts writes and changing a setting
+each need a person's approval. An approval is not a string in the request. It is
+asked for here, answered by what the person types, and checked by the core.
+
+#### `POST /approvals`
+
+Ask for an approval of one specific thing. Touches no vehicle.
+
+```json
+{ "action": "change_setting", "feature_id": "double_honk_on_leaving", "desired": "off" }
+{ "action": "clear_codes", "module": "ECU_7E8" }
+{ "action": "clear_codes" }
+{ "action": "probe_write_gate", "module": "ECU_72E" }
+```
+
+```json
+{
+  "approval": {
+    "id": "5f1c0c1e7a9b4d0f8a3e2b6c9d4e1f70",
+    "phrase": "CHANGE",
+    "statement": "typed CHANGE to turn double_honk_on_leaving off",
+    "expires_in_seconds": 600
+  }
+}
+```
+
+Show the person what they are approving and ask them to type `phrase`. Then send
+the operation itself with `"approval": { "id": "...", "typed": "<what they typed>" }`.
+`statement` is what the flight recorder will say was approved.
+
+What an approval is good for:
+
+- **Exactly what was named.** The operation, and the feature and value or the
+  module. Anything else is `approval_for_something_else`.
+- **Once.** A `change_setting` approval covers two steps in order, asking the
+  setting's module whether it accepts writes and then the change, each once;
+  making the change ends it.
+- **For a while.** Ten minutes to answer, five to use once answered.
+- **Only if the phrase matches**, ignoring case and surrounding space. Five wrong
+  answers withdraw it.
+
+An unknown `feature_id` is `404`. Any field not shown above is `422`.
+
+This establishes that whoever asked read the challenge and answered it for the
+thing it names. The assistant cannot: it reaches the vehicle only through
+`/tools`, which has no field for an approval. It does not establish that a human
+pressed the keys, and a program on this machine running as you can do what you
+can.
+
+---
+
 ### Changing a setting
 
-Three calls, always in this order from the interface, and all addressed by
-**feature id**. None of them has anywhere to put a module address, a data
-identifier or a byte offset: where a setting lives comes from a vehicle profile,
-never from a caller. The examples are from a 2019 F-250.
+Four calls from the interface: a preview, an approval, and then the change, with
+a question to the module in between when the preview says one is needed. All are
+addressed by **feature id**. None of them has anywhere to put a module address, a
+data identifier or a byte offset: where a setting lives comes from a vehicle
+profile, never from a caller. The examples are from a 2019 F-250.
 
 #### `POST /features/{id}/preview` → `ToolResult` — what a change would do
 
@@ -1975,11 +2137,13 @@ said `can_apply: true` and the write that followed was refused.
   be read.
 - `needs_write_gate_probe` is true only when the one thing in the way is that
   nobody has asked the owning module whether it accepts writes. The interface
-  may then ask and change under a single confirmation; for any other blocker it
+  may then ask and change under a single approval; for any other blocker it
   must not.
 - `experiment` is true when the location of the setting is unverified, so the
-  vehicle's behaviour afterwards is the measurement. The confirmation has to say
-  so.
+  vehicle's behaviour afterwards is the measurement. What the person is shown
+  before approving has to say so. This is the one case in which a mapping
+  nobody has verified is written: a cosmetic or convenience setting, on a module
+  this application has itself measured accepting writes.
 - Precondition checks appear alongside the rest with their own ids:
   `ignition_on`, `engine_off`, `vehicle_stationary`, `stable_connection`,
   `battery_voltage`.
@@ -1987,8 +2151,9 @@ said `can_apply: true` and the write that followed was refused.
 #### `POST /features/{id}/write-gate` → `ToolResult`
 
 Does the module that owns this feature accept writes? Body:
-`{ "confirmation": "..." }` (required, recorded verbatim; empty is `400`). The same
-probe and result as [`POST /modules/{key}/write-gate`](#post-moduleskeywrite-gate--toolresult),
+`{ "desired": "on" | "off", "approval": { "id": "...", "typed": "CHANGE" } }`,
+the same body as the change it is the first half of and under the same
+`change_setting` approval. The same probe and result as [`POST /modules/{key}/write-gate`](#post-moduleskeywrite-gate--toolresult),
 with the module found from the mapping so the interface never has to know a
 setting lives at `72E` and is requested at `726`.
 
@@ -1997,23 +2162,46 @@ setting lives at `72E` and is requested at `726`.
 ```
 
 The result is remembered against the vehicle, so a gate measured open stays open
-across restarts. A module that has not answered a scan in this session is
-`precondition_failed`.
+across restarts. Only this application's own measurement counts: a finding about
+a write gate recorded through `POST /vehicles/knowledge` opens nothing. A module
+that has not answered a scan in this session is `precondition_failed`.
 
 #### `POST /features/{id}/apply` → `ToolResult` — make the change
 
-Body: `{ "desired": "on" | "off", "confirmation": "..." }`; an empty confirmation
-is `400`. Re-evaluates the plan from scratch rather than trusting the preview,
-writes, and reads the record back. Never reachable by the assistant.
+Body: `{ "desired": "on" | "off", "approval": { "id": "...", "typed": "CHANGE" } }`.
+Re-evaluates the plan from scratch rather than trusting the preview, writes, and
+reads the record back. Never reachable by the assistant.
 
 ```json
 {
   "feature_id": "double_honk_on_leaving",
-  "changed": true, "verified": true, "did": "DE28", "module": "726",
+  "changed": true, "verified": true, "outcome": "verified", "write_reply": "accepted",
+  "did": "DE28", "module": "726",
   "before": "04010001030001010101", "after": "04010001030000010101",
   "state_before": true, "state_after": false, "cycle_ignition_to_apply": true
 }
 ```
+
+What the module answered to the write (`write_reply`: `accepted`, `pending`,
+`no_answer`) is one fact. What the record holds afterwards is another, and only
+the second decides `outcome`:
+
+| `outcome` | The record read back as | `verified` | `changed` |
+|---|---|---|---|
+| `verified` | what was written | true | true |
+| `not_applied` | exactly what it was before | false | false |
+| `changed_unexpectedly` | something else | false | true |
+
+A module that answered "still working on it", or whose answer never arrived, is
+settled by reading the record: `verified` with a `write_reply_not_heard` warning
+if the write took, and a `vehicle_not_responding` failure saying nothing was
+written if it did not. A refusal is a failure carrying
+`error.details.refused_because`.
+
+When the record **cannot be read back at all**, the answer is `success: false`
+with `error.details.outcome: "unknown"` and `error.details.write_reply`. The
+write may have landed. Nothing is claimed either way: read the setting again
+before doing anything else.
 
 `verified` means the module read back what was written. It does not mean the
 vehicle behaves differently — most modules act on a new value only at power-up,
@@ -2136,7 +2324,8 @@ Page with `after_seq` = the last `seq` you have.
 | `module_discovered` | `module_key`, `address` |
 | `dtc_read` | `module_key`, `code`, `status` |
 | `measurement_recorded` | `module_key`, `signal_id`, `value`, `unit`, `raw_hex` |
-| `safety_decision` | `operation`, `level`, `allowed`, `initiator`, `confirmed`, `reason` |
+| `safety_decision` | `operation`, `level` (from the capability registry; `null` only for an operation it does not hold), `allowed`, `initiator`, `confirmed` (a person's approval was checked and accepted), `approval` (what they were told they were approving, when one was), `reason` |
+| `config_write` | `feature_id`, `module`, `did`, `before`, `intended`, `reply` (`accepted`, `refused`, `pending`, `no_answer`), `read_back` (`null` when it could not be read), `outcome` (`verified`, `not_applied`, `changed_unexpectedly`, `refused`, `unknown`) |
 | `tool_invoked` | `tool`, `arguments`, `initiator` |
 | `tool_completed` | `tool`, `success`, `execution_time_ms`, `warnings[]` |
 | `test_started` / `test_finished` | `test_id`/`run_id`, `result` |
@@ -2294,6 +2483,14 @@ core's mouth. The model re-reads what it needs.
   `evidence_ref`). Build follow-up suggestions from it, not from the prose.
 - `truncated: true` means the step limit stopped the run before the model
   finished.
+- An answer that says there are no faults is checked against the reads of this
+  turn. If the trouble codes were not read in it, the answer is not returned:
+  the model is told which modules it has not read and is given one more go, and
+  that first answer shows in `trace` as a `thinking` entry. If it says the same
+  again without reading them, `text` opens with a note from the application
+  saying what was not read, ahead of the model's own words. Recognising the
+  claim is a matter of wording, so this catches the usual ways of saying it and
+  not every way.
 - `question` is set when the model asked the person something only they can
   answer — what the dash menu shows, whether a noise happens cold:
   `{ "question": "...", "options": ["...", "..."], "why": "..." }`, two to five
@@ -2453,6 +2650,35 @@ result of the test, not a failure of the request.
 { "reachable": true, "models": ["qwen2.5:14b", "llama3.1:8b"], "elapsed_ms": 84, "detail": null }
 { "reachable": false, "error": { "code": "provider_unreachable", "message": "cannot reach Workshop GPU at http://127.0.0.1:11434/api/tags: ..." } }
 ```
+
+#### `GET /settings/local-agents`
+
+Agent CLIs found on this computer. Runs each one's `--version` and, where it has
+one, a sign-in check. Sends no prompt and spends nothing. `supported` is false
+on phones, where `agents` is always empty.
+
+```json
+{ "supported": true,
+  "agents": [{ "kind": "claude_code", "label": "Claude Code", "path": "/usr/local/bin/claude",
+               "version": "2.1.0 (Claude Code)", "signed_in": true, "vendor": "Anthropic" }],
+  "looked_for": [{ "kind": "claude_code", "label": "Claude Code", "command": "claude", "vendor": "Anthropic" }] }
+```
+
+Add one with `POST /settings/providers` and `{ "kind": "local_agent", "local_agent":
+"claude_code", "label": "Claude Code", "model": "" }`. A blank model is the CLI's own
+default; `executable` overrides finding it.
+
+#### `POST /settings/council`
+
+```json
+{ "enabled": true, "members": ["prov_2", "prov_3"] }
+```
+
+Every id must be a configured provider; at most four sit besides the lead. The
+provider in use leads and is never its own member. → `{ "council": {...},
+"sitting": [{ "id", "label" }] }`. `GET /agent` lists who is sitting under
+`council`, and `POST /agent/messages` answers with a `council` object (`lead`,
+`opinions` with `member`, `model`, `text`, `error`, and `merged`) when one sat.
 
 #### `POST /settings/voice`
 
@@ -2984,6 +3210,50 @@ A `calibration_search_incomplete` warning is added when a source failed.
 
 ---
 
+### Garage and dashboard layouts
+
+Every car met so far, and the Live dashboard kept for each. Readable with
+nothing connected.
+
+`GET /api/v1/garage` lists cars with at least one session, last seen first:
+
+```json
+{
+  "current_vehicle_id": "veh_…",
+  "cars": [{
+    "id": "veh_…", "vin": "1FT7W2BT7KEF78036", "nickname": "Work truck",
+    "make": "Ford", "model": "F-250", "year": 2019, "engine": null,
+    "first_seen": "2026-09-28T…", "last_seen": "2026-12-15T…",
+    "session_count": 6, "latest_codes": ["P0420"], "finding_count": 3,
+    "connected": true
+  }]
+}
+```
+
+`model` comes from a vPIC reply already cached for that VIN; nothing is
+fetched here.
+
+`PATCH /api/v1/garage/{id}` `{ "nickname": "Work truck" }` names a car; null or
+blank clears the name. At most 60 characters.
+
+`POST /api/v1/garage/{id}/merge` `{ "into": "veh_…" }` says a car that gave no
+VIN was another car: its sessions and captures move to `into` and its row is
+deleted. `bad_request` when `{id}` has a VIN or is `into`; `not_found` when
+either is unknown.
+
+`GET /api/v1/dashboard?vin=…` returns `{ "vehicle_key", "tiles" }`, where
+`vehicle_key` is the upper-case VIN or `default` for cars without one, and
+`tiles` is `[]` when nothing was saved. `PUT /api/v1/dashboard`
+`{ "vin", "tiles" }` replaces it. Tiles are a list of at most 24 objects, each
+with a `signal`. The app also stores `style` (`dial`, `number`, `bar`, `spark`),
+`size` (`normal`, `wide`), `low`, `high` and `car` (shown on the Android Auto
+screen), `color` (hex RGB) and `us` (display conversion only). Limits stay in
+the decoder's units. Both responses and writes may include `active` and
+`presets`, a map from up to 12 names (32 characters each) to tile lists.
+The active name must exist in the map. The top-level tiles update that
+entry, so a legacy client can edit the active dashboard without deleting
+other presets.
+
 ## WebSockets
 
 Both streams send JSON **text** frames with a `type` discriminant.
@@ -3086,5 +3356,5 @@ the UI can render "not in this build" rather than inferring it from a 404.
 | `POST /modules/{key}/tests/{test_id}/run` | No active (L1) test is implemented. Active tests need confirmation and precondition UX, scheduled for the bidirectional-diagnostics phase. |
 
 Clearing codes (`POST /dtcs/clear`) and changing a setting (see
-[Changing a setting](#changing-a-setting)) are implemented, and both need a typed
-confirmation from a person. Programming (L3) is compiled out.
+[Changing a setting](#changing-a-setting)) are implemented, and both need a
+person's [approval](#approvals). Programming (L3) is compiled out.

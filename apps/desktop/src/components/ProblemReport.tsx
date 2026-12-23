@@ -21,6 +21,9 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { savedNote } from "./exportFile";
 import type { SupportReport } from "../api/types";
+import { Sheet } from "./phone";
+import { PhoneStrip } from "./shell/PhoneShell";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 /** Filename for a saved report. Dated, because the second one matters most. */
 function reportFilename(): string {
@@ -163,7 +166,7 @@ export function ProblemReportPanel({ report }: { report: SupportReport }) {
         </span>
         <span>{report.os}</span>
         {report.previous_run_ended_badly ? (
-          <span className="cls-bus_error">
+          <span className="text-danger">
             last run ({report.previous_run_ended_badly.version}) ended unexpectedly
           </span>
         ) : (
@@ -171,13 +174,13 @@ export function ProblemReportPanel({ report }: { report: SupportReport }) {
         )}
       </div>
 
-      <label className="row" style={{ gap: 6, fontSize: 12 }}>
+      <label className="row report-withhold" style={{ gap: 6 }}>
         <input type="checkbox" checked={withhold} onChange={(e) => setWithhold(e.target.checked)} />
         Leave out what identifies you or your vehicle
       </label>
-      {notWithheld && <div className="cls-bus_error" style={{ fontSize: 11 }}>{notWithheld}</div>}
+      {notWithheld && <div className="text-danger report-small">{notWithheld}</div>}
       {withhold && ready && (
-        <div className="faint" style={{ fontSize: 11 }}>
+        <div className="faint report-small">
           {shown.withheld.length > 0
             ? `Taken out: ${shown.withheld.join("; ")}.`
             : "Nothing identifying was found in this report."}
@@ -196,11 +199,12 @@ export function ProblemReportPanel({ report }: { report: SupportReport }) {
         <button onClick={save} disabled={!ready}>
           Save to a file
         </button>
-        {report.log_dir && <button onClick={reveal}>Open log folder</button>}
+        {/* A folder on this computer; a phone has no file manager to open. */}
+        {report.log_dir && <button className="desktop-only" onClick={reveal}>Open log folder</button>}
       </div>
 
       {said.kind !== "idle" && (
-        <div className={said.kind === "failed" ? "cls-bus_error" : "faint"} style={{ fontSize: 11 }}>
+        <div className={`${said.kind === "failed" ? "text-danger" : "faint"} report-small`}>
           {said.message}
         </div>
       )}
@@ -209,7 +213,7 @@ export function ProblemReportPanel({ report }: { report: SupportReport }) {
           column alignment is part of reading it. */}
       <pre className="report-text">{shown.text}</pre>
 
-      <p className="faint" style={{ fontSize: 11, margin: 0 }}>
+      <p className="faint report-small" style={{ margin: 0 }}>
         {sentTo
           ? `This text was sent to ${sentTo}. Nothing else was.`
           : shown.send_to
@@ -233,6 +237,7 @@ export function ProblemBanner({ coreUp }: { coreUp: boolean }) {
   const [report, setReport] = useState<SupportReport | null>(null);
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const phone = useIsPhone();
 
   useEffect(() => {
     if (!coreUp) return;
@@ -252,6 +257,32 @@ export function ProblemBanner({ coreUp }: { coreUp: boolean }) {
 
   const bad = report?.previous_run_ended_badly;
   if (dismissed || !report || !bad) return null;
+
+  // On a phone: one line, and the report in a sheet. The same panel, so what
+  // is copied, saved or sent is the same text either way.
+  if (phone) {
+    return (
+      <>
+        <PhoneStrip tone="caution" onClick={() => setOpen(true)}>
+          The last session ended unexpectedly
+        </PhoneStrip>
+        <Sheet
+          open={open}
+          onClose={() => setOpen(false)}
+          title="The last session ended unexpectedly"
+          tall
+          footer={
+            <button onClick={() => { setOpen(false); setDismissed(true); }}>Not now</button>
+          }
+        >
+          <p className="muted" style={{ marginTop: 0 }}>
+            Version {bad.version}, started {bad.started.replace("T", " ").replace("Z", " UTC")}
+          </p>
+          <ProblemReportPanel report={report} />
+        </Sheet>
+      </>
+    );
+  }
 
   return (
     <div className="problem-bar">
@@ -307,7 +338,7 @@ export function ProblemReportSection() {
         how the last run ended, and the end of its log — into one piece of text
         you can hand to whoever is helping.
       </p>
-      {failed && <div className="cls-bus_error">{failed}</div>}
+      {failed && <div className="text-danger">{failed}</div>}
       {report && <ProblemReportPanel report={report} />}
     </div>
   );

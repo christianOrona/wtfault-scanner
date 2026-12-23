@@ -84,15 +84,15 @@ export function VinLookupPanel({ connected, vin }: { connected: boolean; vin: st
   if (!connected) return null;
 
   return (
-    <div style={{ marginTop: 8 }}>
+    <div className="vin-lookup" style={{ marginTop: 8 }}>
       {error && <ErrorBanner error={error} />}
       {held?.decode ? (
         <div>
           <div>{[held.decode.model_year, held.decode.make, held.decode.model].filter(Boolean).join(" ")}</div>
           <div className="faint">{[held.decode.engine, held.decode.fuel].filter(Boolean).join(" · ")}</div>
-          <div className="faint" style={{ fontSize: 11 }}>
+          <div className="faint vin-small">
             From NHTSA vPIC, looked up {new Date(held.fetched_at).toLocaleDateString()}
-            {fromCache === true && " (kept on this computer, nothing sent)"}
+            {fromCache === true && " (kept on this device, nothing sent)"}
           </div>
           {held.decode.warning && <div className="faint">NHTSA noted: {held.decode.warning}</div>}
           <button onClick={() => void lookup(true)} disabled={busy}>Refresh</button>
@@ -103,8 +103,8 @@ export function VinLookupPanel({ connected, vin }: { connected: boolean; vin: st
               {obdb.kept ? (
                 <div className="faint">
                   {obdb.kept_repository && obdb.kept_repository !== obdb.repository
-                    ? <>OBDb has no signals for {obdb.repository} yet, so its set for every {obdb.kept_repository} vehicle is kept on this computer. Expect many of them not to apply to this one.</>
-                    : <>OBDb community signals for {obdb.repository} are kept on this computer.</>}
+                    ? <>OBDb has no signals for {obdb.repository} yet, so its set for every {obdb.kept_repository} vehicle is kept on this device. Expect many of them not to apply to this one.</>
+                    : <>OBDb community signals for {obdb.repository} are kept on this device.</>}
                   {" "}A newly fetched set loads the next time the app starts.
                 </div>
               ) : (
@@ -114,7 +114,7 @@ export function VinLookupPanel({ connected, vin }: { connected: boolean; vin: st
                 </>
               )}
               {obdbResult && obdbResult.commands !== undefined && <div className="faint">{obdbResult.commands} commands fetched.</div>}
-              <div className="faint" style={{ fontSize: 11 }}>Community data from OBDb, licensed CC BY-SA 4.0{obdb.source ? <> · <a href={obdb.source} target="_blank" rel="noreferrer">source</a></> : null}</div>
+              <div className="faint vin-small">Community data from OBDb, licensed CC BY-SA 4.0{obdb.source ? <> · <a href={obdb.source} target="_blank" rel="noreferrer">source</a></> : null}</div>
             </div>
           )}
         </div>

@@ -20,12 +20,14 @@ pub mod dtc;
 pub mod explain;
 pub mod expr;
 pub mod features;
+pub mod forscan;
 pub mod gateways;
 pub mod import;
 pub mod knowledge;
 pub mod modules;
 pub mod monitors;
 pub mod obdb;
+pub mod parts;
 pub mod pids;
 pub mod profiles;
 pub mod regions;
@@ -47,6 +49,7 @@ pub use knowledge::{
     MappingAnswer, ProviderInfo, SignalAnswer, VehicleContext,
 };
 pub use monitors::{MonitorCatalog, MonitorReading, RawCounts};
+pub use parts::{Part, PartCatalog, Placement};
 pub use pids::{PidDefinition, PidKind, PidRegistry};
 pub use profiles::{ProfileKind, ProfileLoad, ProfileReport};
 pub use regions::{region_for_dtc, Region};
@@ -76,6 +79,11 @@ pub struct DecoderSet {
     pub module_names: modules::ModuleNames,
     /// Security gateways, by make and model year.
     pub gateways: gateways::GatewayCatalog,
+    /// The kinds of part a finding can be about, and what each looks like.
+    pub parts: PartCatalog,
+    /// FORScan community as-built notes the owner keeps on this machine.
+    /// Never shipped, never shared; empty unless they put some there.
+    pub forscan: forscan::ForscanNotes,
 }
 
 impl DecoderSet {
@@ -89,8 +97,10 @@ impl DecoderSet {
             features: FeatureCatalog::embedded()?,
             profiles: ProfileReport::default(),
             catalog: catalog::SignalCatalog::embedded(),
-            module_names: modules::ModuleNames::ford()?,
+            module_names: modules::ModuleNames::embedded()?,
             gateways: gateways::GatewayCatalog::shipped()?,
+            parts: PartCatalog::generic_obd()?,
+            forscan: forscan::ForscanNotes::default(),
         })
     }
 
@@ -118,6 +128,17 @@ impl DecoderSet {
         }
         // Local files win over the shipped copies.
         set.catalog.merge(community);
+
+        // FORScan community notes, in their own directory for the same reason
+        // and a stronger one: nothing in it may be redistributed at all.
+        let (forscan, warnings) = forscan::ForscanNotes::load_dir(dir.join("catalog/forscan"));
+        for w in &warnings {
+            tracing::warn!(detail = %w, "a FORScan notes file could not be loaded");
+        }
+        if !forscan.is_empty() {
+            tracing::info!(notes = forscan.len(), "loaded local FORScan as-built notes");
+        }
+        set.forscan = forscan;
 
         profiles::ensure_directory(dir);
         set.profiles = profiles::load_directory(

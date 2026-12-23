@@ -254,21 +254,24 @@ async fn the_full_read_only_diagnostic_flow_over_http_and_websocket() {
     drop(socket);
 
     // ---- the write path stays shut ---------------------------------------
-    let (status, cleared) = h
-        .post_raw(
-            "/tools/clear_dtcs",
-            json!({
-                "arguments": { "module": "ECU_7E8" },
-                "initiator": "agent:planner",
-                "confirmation": "the-owner"
-            }),
-        )
-        .await;
+    // A caller of this route cannot say who it is or that somebody approved:
+    // the body is the arguments, and anything else in it is a malformed
+    // request rather than something read past.
+    for body in [
+        json!({ "arguments": { "module": "ECU_7E8" }, "initiator": "agent:planner" }),
+        json!({ "arguments": { "module": "ECU_7E8" }, "confirmation": "the-owner" }),
+        json!({ "arguments": { "module": "ECU_7E8" }, "approval": { "id": "x", "typed": "CLEAR" } }),
+    ] {
+        let r = h.client.post(format!("{}/tools/clear_dtcs", h.base)).json(&body).send().await;
+        assert_eq!(r.unwrap().status(), 422, "{body} was accepted");
+    }
+    let (status, cleared) =
+        h.post_raw("/tools/clear_dtcs", json!({ "arguments": { "module": "ECU_7E8" } })).await;
     assert_eq!(status, 200, "the tool ran and refused; that is a 200 envelope");
     assert_eq!(cleared["success"], false);
     assert_eq!(
         cleared["error"]["code"], "permission_level_disabled",
-        "an agent must never be able to clear codes, even though a person can"
+        "nothing through the tool route may clear codes, even though a person can"
     );
     // The codes are still there.
     let after = h.get("/modules/ECU_7E8/dtcs").await;
@@ -343,21 +346,37 @@ async fn the_full_read_only_diagnostic_flow_over_http_and_websocket() {
         assert!(kinds.contains(&expected), "no {expected} event was recorded");
     }
 
-    // The refusal is in the trace, with who asked for it.
-    let refusal = events
+    // The refusal is in the trace, once, under where it really came from and
+    // at the level clearing codes really has.
+    let refusals: Vec<_> = events
         .iter()
-        .find_map(|e| match &e.kind {
-            EventKind::SafetyDecision { operation, allowed, initiator, reason, .. }
+        .filter_map(|e| match &e.kind {
+            EventKind::SafetyDecision { operation, level, allowed, initiator, reason, .. }
                 if operation == "obd2.clear_dtcs" =>
             {
-                Some((*allowed, initiator.clone(), reason.clone()))
+                Some((*level, *allowed, initiator.clone(), reason.clone()))
             }
             _ => None,
         })
-        .expect("the refused clear_dtcs must be recorded");
-    assert!(!refusal.0);
-    assert_eq!(refusal.1, "agent:planner");
-    assert_eq!(refusal.2.as_deref(), Some("permission_level_disabled"));
+        .collect();
+    assert_eq!(
+        refusals,
+        vec![(
+            Some(aim_types::PermissionLevel::L1),
+            false,
+            String::from("user:api"),
+            Some(String::from("permission_level_disabled")),
+        )],
+        "the refused clear_dtcs must be recorded as what it was"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            &e.kind,
+            EventKind::ToolInvoked { initiator, .. } | EventKind::SafetyDecision { initiator, .. }
+                if initiator.starts_with("agent")
+        )),
+        "nothing over HTTP may be filed as the agent's"
+    );
 
     // A decoded value's evidence_ref resolves to the exact adapter exchange.
     let evidence_ref = identify["values"][0]["provenance"]["evidence_ref"].as_i64().unwrap();
@@ -834,6 +853,7 @@ async fn a_session_is_sent_as_its_anonymised_transcript() {
         per_day: 100,
         per_day_bytes: u64::MAX,
         trust_forwarded_for: false,
+        client_ip_header: None,
     };
     let app = aim_report_endpoint::router(config)
         .into_make_service_with_connect_info::<std::net::SocketAddr>();
@@ -868,4 +888,132 @@ async fn a_session_is_sent_as_its_anonymised_transcript() {
         .await
         .unwrap();
     assert!(arrived.ends_with(&exported));
+}
+
+/// What a public source already has is left out of the contribution and
+/// listed instead; what contradicts one is offered and says so (#51).
+#[tokio::test]
+async fn a_contribution_leaves_out_what_is_already_published() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    ok(&h.post("/adapter/connect", json!({})).await, "connect");
+    ok(&h.post("/vehicles/identify", json!({})).await, "identify");
+
+    // The virtual vehicle's own setting ships verified for its VIN, so a
+    // finding that it holds is already published.
+    for (subject, outcome) in [
+        ("feature.reference_body_setting", "established"),
+        ("feature.reference_body_setting.on_this_trim", "ruled_out"),
+    ] {
+        let r = h
+            .post(
+                "/vehicles/knowledge",
+                json!({ "subject": subject, "outcome": outcome, "claim": format!("claim {subject}"),
+                        "evidence": "checked by hand" }),
+            )
+            .await;
+        assert_eq!(r["recorded"], true, "{r}");
+    }
+
+    let c = h.get("/vehicles/contribution").await;
+    let text = c["text"].as_str().unwrap();
+    let left_out = c["already_published"].as_array().unwrap();
+    assert_eq!(left_out.len(), 1, "{c}");
+    assert_eq!(left_out[0]["subject"], "feature.reference_body_setting");
+    assert!(!text.contains("claim feature.reference_body_setting\n"), "{text}");
+    assert!(text.contains("1 more left out: already published"), "{text}");
+    assert!(text.contains("claim feature.reference_body_setting.on_this_trim"), "{text}");
+    assert!(text.contains("note: contradicts the feature catalogue"), "{text}");
+}
+
+#[tokio::test]
+async fn the_garage_lists_names_and_merges_cars_with_nothing_plugged_in() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    assert_eq!(h.get("/garage").await["cars"], json!([]));
+
+    // A truck that gave its VIN, and an old car that gave none.
+    let truck = h
+        .store
+        .upsert_vehicle(&aim_types::Vehicle::from_vin(Some("1FT7W2BT6KEC00001".into())))
+        .unwrap();
+    let old = h.store.upsert_vehicle(&aim_types::Vehicle::from_vin(None)).unwrap();
+    for v in [&truck, &old] {
+        let s = h.store.create_session(None).unwrap();
+        h.store.attach_vehicle(&s.id, &v.id).unwrap();
+    }
+    let cars = h.get("/garage").await["cars"].as_array().unwrap().clone();
+    assert_eq!(cars.len(), 2);
+
+    // Naming a car: trimmed, and blank clears it.
+    let rename = |name: Value| {
+        h.client
+            .patch(format!("{}/garage/{}", h.base, truck.id.as_str()))
+            .json(&json!({ "nickname": name }))
+            .send()
+    };
+    assert!(rename(json!("  Work truck ")).await.unwrap().status().is_success());
+    let named = h.get("/garage").await;
+    let row = named["cars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == truck.id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(row["nickname"], "Work truck");
+
+    // A car with a VIN is never folded into another; the one without can be.
+    let (status, _) = h
+        .post_raw(
+            &format!("/garage/{}/merge", truck.id.as_str()),
+            json!({ "into": old.id.as_str() }),
+        )
+        .await;
+    assert_eq!(status, 400);
+    h.post(&format!("/garage/{}/merge", old.id.as_str()), json!({ "into": truck.id.as_str() }))
+        .await;
+    let after = h.get("/garage").await["cars"].as_array().unwrap().clone();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["session_count"], 2);
+}
+
+#[tokio::test]
+async fn a_dashboard_layout_is_kept_per_car() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    let empty = h.get("/dashboard?vin=1ft7w2bt6kec00001").await;
+    assert_eq!(empty, json!({ "vehicle_key": "1FT7W2BT6KEC00001", "tiles": [] }));
+
+    let tiles = json!([{ "signal": "engine_rpm", "style": "bar", "size": "wide", "high": 6000, "car": true }]);
+    let put = |body: Value| h.client.put(format!("{}/dashboard", h.base)).json(&body).send();
+    assert!(put(json!({ "vin": "1FT7W2BT6KEC00001", "tiles": tiles }))
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    assert_eq!(h.get("/dashboard?vin=1FT7W2BT6KEC00001").await["tiles"], tiles);
+    assert_eq!(
+        h.get("/dashboard").await["tiles"],
+        json!([]),
+        "a car without a VIN has its own layout"
+    );
+
+    let bad = put(json!({ "vin": null, "tiles": [{ "style": "bar" }] })).await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400, "a tile must name its signal");
+}
+
+#[tokio::test]
+async fn dashboard_presets_survive_legacy_writes_and_reject_invalid_changes() {
+    let h = Harness::start(ScenarioId::Healthy).await;
+    let put = |body: Value| h.client.put(format!("{}/dashboard", h.base)).json(&body).send();
+    let rpm = json!([{"signal":"engine_rpm","style":"dial","color":"#50d6ff","us":true}]);
+    let speed = json!([{"signal":"vehicle_speed","car":true}]);
+    let body = json!({"tiles":rpm,"active":"Daily","presets":{"Daily":rpm,"Tow":speed}});
+    assert!(put(body.clone()).await.unwrap().status().is_success());
+    assert_eq!(h.get("/dashboard").await["presets"], body["presets"]);
+    let mut invalid = body;
+    invalid["presets"]["Tow"] = json!([{}]);
+    assert_eq!(put(invalid).await.unwrap().status().as_u16(), 400);
+    assert!(put(json!({"tiles":[]})).await.unwrap().status().is_success());
+    let saved = h.get("/dashboard").await;
+    assert_eq!(saved["presets"]["Tow"], speed);
+    assert_eq!(saved["presets"]["Daily"], json!([]));
 }

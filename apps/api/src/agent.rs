@@ -234,17 +234,37 @@ impl ToolExecutor for CoreExecutor {
             // reading the agent asked for is distinguishable from one a person
             // clicked. Handoff §10 makes this mandatory.
             initiator: format!("agent:{initiator}"),
-            confirmation: None,
         };
 
         let result =
             self.state.with_service(move |svc| aim_tools::execute(svc, &registry, &call)).await;
 
         match result {
-            Ok(r) => serde_json::to_value(r).unwrap_or_else(|e| {
-                serde_json::json!({ "success": false, "error": { "code": "internal",
-                                    "message": format!("could not serialise the result: {e}") } })
-            }),
+            Ok(r) => {
+                let mut value = serde_json::to_value(r).unwrap_or_else(|e| {
+                    serde_json::json!({ "success": false, "error": { "code": "internal",
+                                        "message": format!("could not serialise the result: {e}") } })
+                });
+                if withhold_identifiers(&self.state) {
+                    let mut vins: Vec<String> = value
+                        .pointer("/data/vin")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .into_iter()
+                        .collect();
+                    let known = self
+                        .state
+                        .with_service(|s| s.vehicle().and_then(|v| v.vin.clone()))
+                        .await
+                        .ok()
+                        .flatten();
+                    vins.extend(known);
+                    for vin in &vins {
+                        scrub_vin(&mut value, vin);
+                    }
+                }
+                value
+            }
             // Nothing connected, or the lock was poisoned. Reported in the same
             // envelope shape the model reads everything else in.
             Err(e) => {
@@ -335,6 +355,42 @@ pub async fn describe_context(state: &AppState) -> String {
     block
 }
 
+/// Take a VIN out of a tool result before a model sees it.
+///
+/// The context block is not the only way the VIN reaches a prompt:
+/// `identify_vehicle` returns it as its answer, three times over, and the
+/// model reads every tool result. Found on 2026-11-30 by a test that watched
+/// what an OpenRouter inspection actually sent. The serial half of the VIN
+/// (positions 10 to 17, the VIS) is what makes it one vehicle rather than a
+/// model, so it goes too, and so does the VIN spelled out in hex the way an
+/// adapter's raw reply would carry it. The maker, model year and region stay:
+/// they describe thousands of trucks, and the model needs them.
+pub(crate) fn scrub_vin(value: &mut Value, vin: &str) {
+    let vin = vin.trim();
+    if vin.len() < 11 {
+        return;
+    }
+    let hex: String = vin.bytes().map(|b| format!("{b:02X}")).collect();
+    let spaced: String = vin.bytes().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+    let vis = (vin.len() == 17).then(|| &vin[9..]);
+    match value {
+        Value::String(s) => {
+            let mut out = s.replace(vin, aim_agent::privacy::WITHHELD);
+            for encoded in [&hex, &spaced] {
+                out = out.replace(encoded.as_str(), "(withheld)");
+                out = out.replace(encoded.to_ascii_lowercase().as_str(), "(withheld)");
+            }
+            if let Some(vis) = vis {
+                out = out.replace(vis, "(withheld)");
+            }
+            *s = out;
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| scrub_vin(v, vin)),
+        Value::Object(fields) => fields.values_mut().for_each(|v| scrub_vin(v, vin)),
+        _ => {}
+    }
+}
+
 /// Whether the VIN must be kept out of this prompt.
 ///
 /// Errs towards withholding. A settings file that will not load is not
@@ -343,7 +399,11 @@ pub async fn describe_context(state: &AppState) -> String {
 fn withhold_identifiers(state: &AppState) -> bool {
     let Ok(settings) = state.settings.load() else { return true };
     let Some(active) = settings.active() else { return true };
-    !settings.share_identifiers.may_send_to(aim_agent::privacy::locality_of(active))
+    // With the council on, the same prompt goes to every member, so the VIN
+    // goes only if every one of them may have it.
+    std::iter::once(active)
+        .chain(settings.council_members())
+        .any(|p| !settings.share_identifiers.may_send_to(aim_agent::privacy::locality_of(p)))
 }
 
 /// A live provider plus the per-provider limits the agent should run under.
@@ -401,6 +461,63 @@ pub async fn run_inspection(
     agent.inspect(&system, request, &mut executor, sink).await
 }
 
+/// What a council run adds to a chat turn, for the interface.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CouncilReport {
+    /// The lead's name.
+    pub lead: String,
+    /// Each member's opinion, or why it gave none.
+    pub opinions: Vec<aim_agent::council::Opinion>,
+    /// Whether the answer is the council's merge or the lead's draft alone.
+    pub merged: bool,
+}
+
+/// Run one conversational turn, as a council when one is configured.
+///
+/// The members are the providers ticked in Settings that still exist and are
+/// not the lead. A member that cannot even be built (a missing key, a local
+/// agent with no kind) is reported as not answering rather than failing the
+/// turn: one broken member should not cost the person their answer.
+pub async fn run_chat_turn(
+    state: &AppState,
+    history: Vec<Message>,
+    sink: &mut dyn EventSink,
+) -> Result<(AgentOutcome, Option<CouncilReport>), AgentError> {
+    let settings = state.settings.load()?;
+    let configured = settings.council_members();
+    if configured.is_empty() {
+        return Ok((run_chat(state, history, sink).await?, None));
+    }
+    let mut built: Vec<Box<dyn aim_agent::LlmProvider>> = Vec::new();
+    let mut unbuildable: Vec<aim_agent::council::Opinion> = Vec::new();
+    for config in configured {
+        match config.build() {
+            Ok(p) => built.push(p),
+            Err(e) => unbuildable.push(aim_agent::council::Opinion {
+                member: config.label.clone(),
+                model: config.model.clone(),
+                text: None,
+                error: Some(e.to_string()),
+            }),
+        }
+    }
+
+    let ActiveProvider { provider, max_steps, max_tokens, purpose, tone } = active_provider(state)?;
+    let system = prompts::chat_system_prompt(&describe_context(state).await, purpose, tone);
+    let mut executor = CoreExecutor::new(state);
+    let members: Vec<&dyn aim_agent::LlmProvider> = built.iter().map(|b| b.as_ref()).collect();
+    let council = aim_agent::council::Council::new(provider.as_ref(), members)
+        .with_max_steps(max_steps)
+        .with_max_tokens(max_tokens);
+    let run = council.chat(&system, history, &mut executor, sink).await?;
+    let mut opinions = run.opinions;
+    opinions.extend(unbuildable);
+    Ok((
+        run.outcome,
+        Some(CouncilReport { lead: provider.label().to_string(), opinions, merged: run.merged }),
+    ))
+}
+
 /// Run one conversational turn.
 pub async fn run_chat(
     state: &AppState,
@@ -429,6 +546,27 @@ mod tests {
         let mut sink = RecordingSink::default();
         sink.emit(AgentEvent::ToolStarted { name: ASK_THE_PERSON.to_string(), arguments });
         sink
+    }
+
+    #[test]
+    fn a_withheld_vin_leaves_no_trace_in_a_tool_result() {
+        let vin = "1FT7W2BT6KEC00001";
+        let mut result = serde_json::json!({
+            "data": { "vin": vin, "vin_decoded": { "vin": vin, "vis": "KEC00001", "wmi": "1FT",
+                      "model_year": 2019 } },
+            "values": [{ "value": vin, "provenance": {
+                "raw_hex": "49 02 01 31 46 54 37 57 32 42 54 36 4B 45 43 30 30 30 30 31" } }],
+            "note": format!("read {vin} twice, hex 3146543757324254364B45433030303031"),
+        });
+        scrub_vin(&mut result, vin);
+        let text = result.to_string();
+        assert!(!text.contains(vin), "{text}");
+        assert!(!text.contains("KEC00001"), "the serial half: {text}");
+        assert!(!text.contains("4B 45 43 30 30 30 30 31"), "hex: {text}");
+        assert!(!text.contains("4B45433030303031"), "hex: {text}");
+        assert!(text.contains("IS identified"), "it says the vehicle is identified: {text}");
+        assert_eq!(result["data"]["vin_decoded"]["wmi"], "1FT", "the maker stays");
+        assert_eq!(result["data"]["vin_decoded"]["model_year"], 2019);
     }
 
     /// The question is read back out of the run's own event log, which is

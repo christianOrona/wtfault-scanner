@@ -2,7 +2,7 @@
 #
 # Byte names follow the SAE convention: A is the first payload byte after the
 # echoed PID, B the second, and so on.
-version: 6
+version: 7
 source: "SAE J1979 generic OBD-II service 01"
 service: 1
 pids:
@@ -509,6 +509,43 @@ pids:
     bytes: 4
     verification: verified
 
+  - pid: 0x41
+    signal_id: monitor_status_this_cycle
+    name: "Monitor status this drive cycle"
+    kind: bitfield
+    bytes: 4
+    verification: unverified
+    # PID 01's layout, for the current drive cycle rather than since the codes
+    # were cleared (SAE J1979; python-OBD decodes it with PID 01's decoder).
+    # A monitor PID 01 calls incomplete may still have run and passed today,
+    # which is what this says. Byte A is unused here: the warning lamp and the
+    # code count belong to PID 01, and so does the engine type that decides
+    # whether bytes C and D carry the spark or the diesel set, so neither is
+    # read from this reply. "Enabled" means the monitor may run this cycle.
+    flags:
+      - { id: misfire_enabled, label: "Misfire monitoring enabled this cycle", byte: 1, bit: 0 }
+      - { id: fuel_enabled, label: "Fuel system monitoring enabled this cycle", byte: 1, bit: 1 }
+      - { id: component_enabled, label: "Comprehensive component monitoring enabled this cycle", byte: 1, bit: 2 }
+      - { id: misfire_incomplete, label: "Misfire monitoring incomplete this cycle", byte: 1, bit: 4 }
+      - { id: fuel_incomplete, label: "Fuel system monitoring incomplete this cycle", byte: 1, bit: 5 }
+      - { id: component_incomplete, label: "Comprehensive component monitoring incomplete this cycle", byte: 1, bit: 6 }
+      - { id: catalyst_enabled, label: "Catalyst monitoring enabled this cycle", byte: 2, bit: 0 }
+      - { id: heated_catalyst_enabled, label: "Heated catalyst monitoring enabled this cycle", byte: 2, bit: 1 }
+      - { id: evap_enabled, label: "Evaporative system monitoring enabled this cycle", byte: 2, bit: 2 }
+      - { id: secondary_air_enabled, label: "Secondary air system monitoring enabled this cycle", byte: 2, bit: 3 }
+      - { id: ac_refrigerant_enabled, label: "A/C refrigerant monitoring enabled this cycle", byte: 2, bit: 4 }
+      - { id: o2_sensor_enabled, label: "Oxygen sensor monitoring enabled this cycle", byte: 2, bit: 5 }
+      - { id: o2_heater_enabled, label: "Oxygen sensor heater monitoring enabled this cycle", byte: 2, bit: 6 }
+      - { id: egr_enabled, label: "EGR system monitoring enabled this cycle", byte: 2, bit: 7 }
+      - { id: catalyst_incomplete, label: "Catalyst monitoring incomplete this cycle", byte: 3, bit: 0 }
+      - { id: heated_catalyst_incomplete, label: "Heated catalyst monitoring incomplete this cycle", byte: 3, bit: 1 }
+      - { id: evap_incomplete, label: "Evaporative system monitoring incomplete this cycle", byte: 3, bit: 2 }
+      - { id: secondary_air_incomplete, label: "Secondary air system monitoring incomplete this cycle", byte: 3, bit: 3 }
+      - { id: ac_refrigerant_incomplete, label: "A/C refrigerant monitoring incomplete this cycle", byte: 3, bit: 4 }
+      - { id: o2_sensor_incomplete, label: "Oxygen sensor monitoring incomplete this cycle", byte: 3, bit: 5 }
+      - { id: o2_heater_incomplete, label: "Oxygen sensor heater monitoring incomplete this cycle", byte: 3, bit: 6 }
+      - { id: egr_incomplete, label: "EGR system monitoring incomplete this cycle", byte: 3, bit: 7 }
+
   - pid: 0x42
     signal_id: control_module_voltage
     name: "Control module power supply voltage"
@@ -730,6 +767,27 @@ pids:
     bytes: 4
     verification: verified
 
+  - pid: 0x80
+    signal_id: supported_pids_81_a0
+    name: "PIDs supported [81-A0]"
+    kind: supported_pids
+    bytes: 4
+    verification: verified
+
+  - pid: 0xA0
+    signal_id: supported_pids_a1_c0
+    name: "PIDs supported [A1-C0]"
+    kind: supported_pids
+    bytes: 4
+    verification: verified
+
+  - pid: 0xC0
+    signal_id: supported_pids_c1_e0
+    name: "PIDs supported [C1-E0]"
+    kind: supported_pids
+    bytes: 4
+    verification: verified
+
   - pid: 0x61
     signal_id: driver_demand_torque
     name: "Driver's demand engine torque, percent"
@@ -798,6 +856,347 @@ pids:
       PID 0x7C is allocated for DPF temperature but this project has not
       validated its byte layout or scaling. Present only as raw evidence.
 
+  # Readings a 2023 Honda Odyssey's engine lists (2026-10-04) that this build
+  # did not decode. None was asked for in that session, so there are no
+  # recorded bytes to hold these against: each is unverified until it is read
+  # on a vehicle. Where it says two sources, the public PID table and
+  # python-OBD's decoder agree on the layout.
+
+  # Wide-range oxygen sensors. Bytes A-B are the air-fuel equivalence ratio
+  # (lambda: 1.0 is the exact mixture, above it lean, below it rich) and C-D
+  # the sensor's voltage. Two sources for the voltage; the lambda scaling is
+  # the public PID table's alone. Which bank "sensor 5" is on depends on how
+  # the engine numbers its sensors (PID 13 or 1D), which is not decoded.
+  - pid: 0x24
+    signal_id: o2_wide_s1_voltage
+    name: "Wide-range oxygen sensor 1 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s1_lambda
+        name: "Wide-range oxygen sensor 1 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x28
+    signal_id: o2_wide_s5_voltage
+    name: "Wide-range oxygen sensor 5 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s5_lambda
+        name: "Wide-range oxygen sensor 5 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  # The other six wide-range sensors, in 24 and 28's layout. No vehicle seen so
+  # far lists them; they are here so the first one that does is read.
+  - pid: 0x25
+    signal_id: o2_wide_s2_voltage
+    name: "Wide-range oxygen sensor 2 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s2_lambda
+        name: "Wide-range oxygen sensor 2 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x26
+    signal_id: o2_wide_s3_voltage
+    name: "Wide-range oxygen sensor 3 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s3_lambda
+        name: "Wide-range oxygen sensor 3 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x27
+    signal_id: o2_wide_s4_voltage
+    name: "Wide-range oxygen sensor 4 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s4_lambda
+        name: "Wide-range oxygen sensor 4 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x29
+    signal_id: o2_wide_s6_voltage
+    name: "Wide-range oxygen sensor 6 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s6_lambda
+        name: "Wide-range oxygen sensor 6 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x2A
+    signal_id: o2_wide_s7_voltage
+    name: "Wide-range oxygen sensor 7 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s7_lambda
+        name: "Wide-range oxygen sensor 7 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x2B
+    signal_id: o2_wide_s8_voltage
+    name: "Wide-range oxygen sensor 8 voltage (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "V"
+    formula: "(256 * C + D) * 8 / 65535"
+    range: { min: 0, max: 8 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s8_lambda
+        name: "Wide-range oxygen sensor 8 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  # The same eight sensors read the other way: bytes A-B are lambda as in
+  # 24-2B, and C-D the pumping current the sensor draws, centred on 0x8000:
+  # (256C+D)/256 - 128 mA, as python-OBD and the public PID table have it.
+  # An engine lists one family or the other for a given sensor. The lambda
+  # here carries its own id so the two families never collide.
+
+  - pid: 0x34
+    signal_id: o2_wide_s1_current
+    name: "Wide-range oxygen sensor 1 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s1_lambda_pid34
+        name: "Wide-range oxygen sensor 1 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x35
+    signal_id: o2_wide_s2_current
+    name: "Wide-range oxygen sensor 2 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s2_lambda_pid35
+        name: "Wide-range oxygen sensor 2 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x36
+    signal_id: o2_wide_s3_current
+    name: "Wide-range oxygen sensor 3 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s3_lambda_pid36
+        name: "Wide-range oxygen sensor 3 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x37
+    signal_id: o2_wide_s4_current
+    name: "Wide-range oxygen sensor 4 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s4_lambda_pid37
+        name: "Wide-range oxygen sensor 4 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x38
+    signal_id: o2_wide_s5_current
+    name: "Wide-range oxygen sensor 5 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s5_lambda_pid38
+        name: "Wide-range oxygen sensor 5 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x39
+    signal_id: o2_wide_s6_current
+    name: "Wide-range oxygen sensor 6 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s6_lambda_pid39
+        name: "Wide-range oxygen sensor 6 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x3A
+    signal_id: o2_wide_s7_current
+    name: "Wide-range oxygen sensor 7 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s7_lambda_pid3a
+        name: "Wide-range oxygen sensor 7 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  - pid: 0x3B
+    signal_id: o2_wide_s8_current
+    name: "Wide-range oxygen sensor 8 current (UNVERIFIED)"
+    kind: numeric
+    bytes: 4
+    unit: "mA"
+    formula: "(256 * C + D) / 256 - 128"
+    range: { min: -128, max: 128 }
+    verification: unverified
+    derived:
+      - signal_id: o2_wide_s8_lambda_pid3b
+        name: "Wide-range oxygen sensor 8 air-fuel ratio, lambda (UNVERIFIED)"
+        formula: "(256 * A + B) / 32768"
+        unit: "lambda"
+        range: { min: 0, max: 2 }
+
+  # Fuel tank vapour pressure: a signed sixteen-bit count of quarter pascals,
+  # so the formula takes 65536 off when the top bit of A is set. Two sources.
+  - pid: 0x32
+    signal_id: evap_vapor_pressure
+    name: "Evaporative system vapour pressure (UNVERIFIED)"
+    kind: numeric
+    bytes: 2
+    unit: "Pa"
+    formula: "(256 * A + B - 65536 * ((A - A % 128) / 128)) / 4"
+    range: { min: -8192, max: 8191.75 }
+    verification: unverified
+
+  # The correction the sensor after the catalytic converter adds. Byte A is
+  # the bank named; byte B, where a module sends one, is bank 3 or 4 and is
+  # not decoded. Scaled as the fuel trims are. Two sources.
+  - pid: 0x55
+    signal_id: short_secondary_o2_trim_b1
+    name: "Short term secondary oxygen sensor trim, bank 1 (UNVERIFIED)"
+    kind: numeric
+    bytes: 1
+    unit: "%"
+    formula: "A / 1.28 - 100"
+    range: { min: -100, max: 99.2 }
+    verification: unverified
+
+  - pid: 0x56
+    signal_id: long_secondary_o2_trim_b1
+    name: "Long term secondary oxygen sensor trim, bank 1 (UNVERIFIED)"
+    kind: numeric
+    bytes: 1
+    unit: "%"
+    formula: "A / 1.28 - 100"
+    range: { min: -100, max: 99.2 }
+    verification: unverified
+
+  - pid: 0x57
+    signal_id: short_secondary_o2_trim_b2
+    name: "Short term secondary oxygen sensor trim, bank 2 (UNVERIFIED)"
+    kind: numeric
+    bytes: 1
+    unit: "%"
+    formula: "A / 1.28 - 100"
+    range: { min: -100, max: 99.2 }
+    verification: unverified
+
+  - pid: 0x58
+    signal_id: long_secondary_o2_trim_b2
+    name: "Long term secondary oxygen sensor trim, bank 2 (UNVERIFIED)"
+    kind: numeric
+    bytes: 1
+    unit: "%"
+    formula: "A / 1.28 - 100"
+    range: { min: -100, max: 99.2 }
+    verification: unverified
+
+  # Scaled as the other torque PIDs are (61, 62). One source.
+  - pid: 0x8E
+    signal_id: engine_friction_torque
+    name: "Engine friction, percent torque (UNVERIFIED)"
+    kind: numeric
+    bytes: 1
+    unit: "%"
+    formula: "A - 125"
+    range: { min: -125, max: 130 }
+    verification: unverified
+
   # Diesel exhaust fluid, from the two legislated PIDs that carry it. Both give
   # the tank level as one byte of 100/255 % (SAE J1979, as quoted in the public
   # PID tables). Measured on a 2019 F-250 diesel on 2026-09-28: 0x9B byte D and
@@ -830,10 +1229,16 @@ pids:
   # the older PIDs alone this vehicle has no coolant temperature at all.
   #
   # Each starts with a byte saying which sensors are fitted, then one value
-  # per sensor. Only the first sensor is decoded: the file format gives a
-  # numeric PID one value. Layouts are SAE J1979 as the public PID tables give
-  # them, from one source, and stay unverified until read on a vehicle and
-  # checked against something else that vehicle says.
+  # per sensor. A sensor is decoded only when that byte says it is there:
+  # the Odyssey's coolant reply was 03 7F 61, two sensors at 87 and 57 degC,
+  # and its intake air reply 01 64 00 00 00 00 00, one sensor and placeholders.
+  # Layouts are SAE J1979 as the public PID tables give them, from one source,
+  # and stay unverified until read on a vehicle and checked against something
+  # else that vehicle says.
+  #
+  # `stands_in_for` names the older signal each carries the same reading as.
+  # Whatever asks for that one is given this instead on a module that lists
+  # this PID and not the older one.
   - pid: 0x66
     signal_id: maf_sensor_a
     name: "Mass air flow, sensor A (UNVERIFIED)"
@@ -843,6 +1248,15 @@ pids:
     formula: "(256 * B + C) / 32"
     range: { min: 0, max: 2047.97 }
     verification: unverified
+    present_when: { byte: 0, bit: 0 }
+    stands_in_for: maf_rate
+    derived:
+      - signal_id: maf_sensor_b
+        name: "Mass air flow, sensor B (UNVERIFIED)"
+        formula: "(256 * D + E) / 32"
+        unit: "g/s"
+        range: { min: 0, max: 2047.97 }
+        present_when: { byte: 0, bit: 1 }
 
   - pid: 0x67
     signal_id: coolant_temp_sensor_1
@@ -853,6 +1267,15 @@ pids:
     formula: "B - 40"
     range: { min: -40, max: 215 }
     verification: unverified
+    present_when: { byte: 0, bit: 0 }
+    stands_in_for: coolant_temp
+    derived:
+      - signal_id: coolant_temp_sensor_2
+        name: "Engine coolant temperature, sensor 2 (UNVERIFIED)"
+        formula: "C - 40"
+        unit: "degC"
+        range: { min: -40, max: 215 }
+        present_when: { byte: 0, bit: 1 }
 
   - pid: 0x68
     signal_id: intake_air_temp_sensor_1
@@ -863,6 +1286,8 @@ pids:
     formula: "B - 40"
     range: { min: -40, max: 215 }
     verification: unverified
+    present_when: { byte: 0, bit: 0 }
+    stands_in_for: intake_air_temp
 
   # The odometer, as the engine controller reports it: four bytes, tenths of a
   # kilometre. The one reading here a person can check exactly, against the

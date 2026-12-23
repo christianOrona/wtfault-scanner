@@ -36,6 +36,15 @@ signals:
   - id: supported_pids_61_80
     easy: "The fourth page of the menu of available readings. Not a measurement."
     technical: "Service 01 PID 60. Bitmask for PIDs 0x61-0x80."
+  - id: supported_pids_81_a0
+    easy: "The fifth page of the menu of available readings. Not a measurement."
+    technical: "Service 01 PID 80. Bitmask for PIDs 0x81-0xA0."
+  - id: supported_pids_a1_c0
+    easy: "The sixth page of the menu of available readings. Not a measurement."
+    technical: "Service 01 PID A0. Bitmask for PIDs 0xA1-0xC0."
+  - id: supported_pids_c1_e0
+    easy: "The seventh page of the menu of available readings. Not a measurement."
+    technical: "Service 01 PID C0. Bitmask for PIDs 0xC1-0xE0."
   - id: supported_info_types_01_20
     easy: "The list of which identity details the car will tell us, like its serial number. Not a measurement."
     technical: "Service 09 info type 00. Bitmask of supported info types 0x01-0x20."
@@ -44,6 +53,9 @@ signals:
   - id: monitor_status
     easy: "Whether the car has finished checking itself. A car runs its own tests while you drive, and this says which have finished and whether the warning light is on. If they have not finished, the car has not been driven much since someone reset it."
     technical: "Service 01 PID 01. MIL state, stored DTC count, and supported/incomplete flags for each continuous and non-continuous readiness monitor. Byte B bit 3 selects the compression-ignition monitor set."
+  - id: monitor_status_this_cycle
+    easy: "Which of the car's self-checks have finished on this drive. The other readiness reading counts since the codes were last cleared; this one starts again each time the engine starts, so a check can be done for today while still showing unfinished overall."
+    technical: "Service 01 PID 41. PID 01's layout for the current drive cycle: enabled and incomplete flags for each continuous and non-continuous monitor. Byte A is not read; the MIL, the DTC count and the compression-ignition flag come from PID 01."
   - id: dtc_count
     easy: "How many fault codes the car has stored. Zero is what you want. Each code is the note the car wrote to itself when something went wrong."
     technical: "Emissions-related stored DTC count from PID 01. Excludes pending and permanent codes, which come from services 07 and 0A."
@@ -243,13 +255,130 @@ signals:
     technical: "Service 01 PID 85, byte F. NOx reagent (DEF) tank level, 100/255 % per count."
   - id: coolant_temp_sensor_1
     easy: "How hot the liquid cooling the engine is, from the reading newer cars give instead of the older one. It starts cold and climbs to around 90 C, then stays there."
-    technical: "Service 01 PID 67, byte B, -40 offset. Byte A says which of two coolant sensors are fitted. Some engines report coolant temperature only here and do not support PID 05; a 2023 Honda Odyssey is one."
+    technical: "Service 01 PID 67, byte B, -40 offset. Byte A says which of two coolant sensors are fitted, and bit 0 has to be set for this one. Some engines report coolant temperature only here and do not support PID 05; a 2023 Honda Odyssey is one."
   - id: intake_air_temp_sensor_1
     easy: "How hot the air is as it enters the engine, from the reading newer cars give instead of the older one. On a cold morning it starts near the outside temperature."
     technical: "Service 01 PID 68, byte B, -40 offset. Byte A says which intake air temperature sensors are fitted; only bank 1 sensor 1 is decoded."
   - id: maf_sensor_a
     easy: "How much air, by weight, is being pulled into the engine each second, from the reading newer cars give instead of the older one. A trickle at idle, far more under power."
-    technical: "Service 01 PID 66, bytes B-C, 1/32 g/s per count. Byte A says which of two air flow sensors are fitted; only sensor A is decoded."
+    technical: "Service 01 PID 66, bytes B-C, 1/32 g/s per count. Byte A says which of two air flow sensors are fitted, and bit 0 has to be set for this one."
+  - id: coolant_temp_sensor_2
+    easy: "A second reading of how hot the engine's cooling liquid is, taken somewhere else in its loop. It is normally cooler than the first, and the car's own handbook says where it sits."
+    technical: "Service 01 PID 67, byte C, -40 offset. Decoded only when byte A bit 1 says a second coolant sensor is fitted. The standard does not say where the second sensor is."
+  - id: maf_sensor_b
+    easy: "How much air a second air flow sensor measures each second, on engines that have two."
+    technical: "Service 01 PID 66, bytes D-E, 1/32 g/s per count. Decoded only when byte A bit 1 says sensor B is fitted."
+  - id: o2_wide_s1_voltage
+    easy: "The voltage from the newer kind of oxygen sensor in the exhaust, the kind that measures how far the fuel mixture is from ideal rather than only which side of it. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 24, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 1. Not comparable with a narrowband sensor's 0-1 V swing."
+  - id: o2_wide_s1_lambda
+    easy: "How close the fuel mixture is to ideal, measured in the exhaust. 1.0 is exactly right. Above 1 there is more air than the fuel needs (lean), below 1 more fuel than the air can burn (rich). A warm engine cruising or idling should hover around 1.0."
+    technical: "Service 01 PID 24, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 1. Deliberate enrichment under load and fuel cut on overrun both move it and neither is a fault."
+  - id: o2_wide_s5_voltage
+    easy: "The voltage from a second oxygen sensor of the newer kind, usually the one on the engine's other row of cylinders. The mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 28, bytes C-D, 8/65535 V per count. Wide-range sensor 5; which bank that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s5_lambda
+    easy: "How close the fuel mixture is to ideal at a second oxygen sensor, usually on the engine's other row of cylinders. 1.0 is exactly right, above 1 is lean, below 1 is rich. The two rows should read about the same."
+    technical: "Service 01 PID 28, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 5. A sustained difference between banks points at one bank rather than at fuelling as a whole."
+  - id: o2_wide_s2_voltage
+    easy: "The voltage from wide-range oxygen sensor 2 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 25, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 2; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s2_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 2. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 25, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 2."
+  - id: o2_wide_s3_voltage
+    easy: "The voltage from wide-range oxygen sensor 3 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 26, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 3; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s3_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 3. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 26, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 3."
+  - id: o2_wide_s4_voltage
+    easy: "The voltage from wide-range oxygen sensor 4 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 27, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 4; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s4_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 4. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 27, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 4."
+  - id: o2_wide_s6_voltage
+    easy: "The voltage from wide-range oxygen sensor 6 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 29, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 6; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s6_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 6. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 29, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 6."
+  - id: o2_wide_s7_voltage
+    easy: "The voltage from wide-range oxygen sensor 7 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 2A, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 7; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s7_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 7. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 2A, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 7."
+  - id: o2_wide_s8_voltage
+    easy: "The voltage from wide-range oxygen sensor 8 in the exhaust. The number on its own says little; the mixture reading beside it is the one to look at."
+    technical: "Service 01 PID 2B, bytes C-D, 8/65535 V per count. Wide-range (air-fuel ratio) sensor 8; which bank and position that is follows the PID 13 or 1D layout, which this build does not decode."
+  - id: o2_wide_s8_lambda
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 8. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 2B, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 8."
+  - id: o2_wide_s1_current
+    easy: "The current wide-range oxygen sensor 1 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 34, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 1; positive is lean, negative rich."
+  - id: o2_wide_s1_lambda_pid34
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 1. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 34, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 1, sent alongside its current rather than its voltage."
+  - id: o2_wide_s2_current
+    easy: "The current wide-range oxygen sensor 2 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 35, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 2; positive is lean, negative rich."
+  - id: o2_wide_s2_lambda_pid35
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 2. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 35, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 2, sent alongside its current rather than its voltage."
+  - id: o2_wide_s3_current
+    easy: "The current wide-range oxygen sensor 3 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 36, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 3; positive is lean, negative rich."
+  - id: o2_wide_s3_lambda_pid36
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 3. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 36, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 3, sent alongside its current rather than its voltage."
+  - id: o2_wide_s4_current
+    easy: "The current wide-range oxygen sensor 4 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 37, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 4; positive is lean, negative rich."
+  - id: o2_wide_s4_lambda_pid37
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 4. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 37, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 4, sent alongside its current rather than its voltage."
+  - id: o2_wide_s5_current
+    easy: "The current wide-range oxygen sensor 5 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 38, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 5; positive is lean, negative rich."
+  - id: o2_wide_s5_lambda_pid38
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 5. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 38, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 5, sent alongside its current rather than its voltage."
+  - id: o2_wide_s6_current
+    easy: "The current wide-range oxygen sensor 6 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 39, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 6; positive is lean, negative rich."
+  - id: o2_wide_s6_lambda_pid39
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 6. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 39, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 6, sent alongside its current rather than its voltage."
+  - id: o2_wide_s7_current
+    easy: "The current wide-range oxygen sensor 7 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 3A, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 7; positive is lean, negative rich."
+  - id: o2_wide_s7_lambda_pid3a
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 7. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 3A, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 7, sent alongside its current rather than its voltage."
+  - id: o2_wide_s8_current
+    easy: "The current wide-range oxygen sensor 8 draws to measure the exhaust. Near zero means the mixture is about right; one way is lean, the other rich. The mixture reading beside it is easier to read."
+    technical: "Service 01 PID 3B, bytes C-D, (256C+D)/256 - 128 mA. Pumping current of wide-range sensor 8; positive is lean, negative rich."
+  - id: o2_wide_s8_lambda_pid3b
+    easy: "How close the fuel mixture is to ideal at wide-range oxygen sensor 8. 1.0 is exactly right, above 1 is lean, below 1 is rich."
+    technical: "Service 01 PID 3B, bytes A-B, 2/65536 per count. Equivalence ratio (lambda) from wide-range sensor 8, sent alongside its current rather than its voltage."
+  - id: evap_vapor_pressure
+    easy: "The pressure of the fuel fumes in the tank, compared with the air outside. It sits near zero and drifts a little either way as the tank warms and cools. The car uses it to check the tank is sealed, which is the test a loose fuel cap fails."
+    technical: "Service 01 PID 32. EVAP system vapour pressure, signed 16-bit, 0.25 Pa per count, gauge. The leak monitor's verdict is in service 06; this is the sensor it uses."
+  - id: short_secondary_o2_trim_b1
+    easy: "A small live correction made from the oxygen sensor after the catalytic converter, on the first row of cylinders. Near zero is healthy."
+    technical: "Service 01 PID 55, byte A. Short-term secondary O2 sensor trim, bank 1, percent, scaled as the fuel trims. Byte B (bank 3) is not decoded."
+  - id: long_secondary_o2_trim_b1
+    easy: "The correction the car has learned over time from the oxygen sensor after the catalytic converter, on the first row of cylinders. Near zero is healthy."
+    technical: "Service 01 PID 56, byte A. Long-term secondary O2 sensor trim, bank 1, percent, scaled as the fuel trims. Byte B (bank 3) is not decoded."
+  - id: short_secondary_o2_trim_b2
+    easy: "A small live correction made from the oxygen sensor after the catalytic converter, on the second row of cylinders. Near zero is healthy."
+    technical: "Service 01 PID 57, byte A. Short-term secondary O2 sensor trim, bank 2, percent, scaled as the fuel trims. Byte B (bank 4) is not decoded."
+  - id: long_secondary_o2_trim_b2
+    easy: "The correction the car has learned over time from the oxygen sensor after the catalytic converter, on the second row of cylinders. Near zero is healthy."
+    technical: "Service 01 PID 58, byte A. Long-term secondary O2 sensor trim, bank 2, percent, scaled as the fuel trims. Byte B (bank 4) is not decoded."
   - id: odometer
     easy: "How far the car has travelled in total, as the engine computer reports it. It should match the number on the dash."
     technical: "Service 01 PID A6. Four bytes, 0.1 km per count."
@@ -261,6 +390,9 @@ signals:
   - id: actual_engine_torque
     easy: "How much pull the engine is actually producing. Comparing this with what you asked for shows whether it is delivering."
     technical: "Service 01 PID 62. Actual engine torque, percent of reference, signed with a -125 offset."
+  - id: engine_friction_torque
+    easy: "How much of the engine's pull is used up just turning itself over: its own friction, pumps and belts. It is highest on a cold engine and falls as the oil warms."
+    technical: "Service 01 PID 8E. Engine friction, percent of reference torque, signed with a -125 offset."
   - id: reference_engine_torque
     easy: "The engine's maximum pulling power, used as the yardstick the other two torque numbers are percentages of."
     technical: "Service 01 PID 63. Engine reference torque in newton metres, the 100 percent basis for PIDs 61 and 62."
@@ -337,6 +469,9 @@ codes:
   - id: full_scan_reaches_emissions_modules_only
     easy: "This car is older than the kind of network the full scan uses. The only computers a scan tool can ask on it are the engine and gearbox ones, so their fault codes are what you see. The rest of the car's computers speak the maker's own language."
     technical: "The vehicle negotiated a pre-CAN protocol (J1850, ISO 9141-2 or ISO 14230-4). The UDS address sweep is CAN-only, so the full scan reads services 03, 07 and 0A from the modules the OBD scan found instead. Those services do not report whether a code is failing now."
+  - id: uds_scan_scope
+    easy: "This asked every computer in the car for its own list of faults. It did not read the trouble codes, which the engine and a few other computers keep as a separate list for the emissions rules. So a computer shown here with no faults can still have trouble codes. The Codes screen reads those."
+    technical: "UDS 0x19 0x02 against every responder on the standard diagnostic addresses. OBD-II services 03, 07 and 0A are not requested, so stored, pending and permanent emissions DTCs are not in this result; a module that may keep them carries emissions_codes_read: false. Faults outside the emissions system are shown with their raw identifier when the catalogue has no description."
   - id: monitor_tests_pre_can_layout
     easy: "This car is old enough that its self-test results come in a different format. The app does not read that format yet, so it shows nothing rather than numbers that could be wrong."
     technical: "On J1850, ISO 9141-2 and ISO 14230-4, service 06 returns TID/CID records with manufacturer-defined limits, not the CAN MID/TID/UASID layout. It is not requested on those protocols."
@@ -434,5 +569,5 @@ concepts:
     easy: "Some problems only show when the engine is warm or working. These tests ask you to do one thing at a time, like start the engine or hold it at 2500 rpm with the car parked, and take the readings once the car itself says it is ready. Nothing here involves driving."
     technical: "Built-in procedures with preconditions read from the vehicle (engine speed, coolant temperature, road speed). Measurement is taken only while every condition holds, re-checked before and after the reading. Procedures declare the engine types they apply to, checked against PID 0x51."
   - id: full_scan
-    easy: "Asks every computer in the car whether anything is wrong, not just the two that emissions law covers. Brakes, airbag, doors and the rest all keep their own fault lists, and a normal code reader never asks them - which is how a car with a real problem can scan completely clean."
-    technical: "UDS ReadDTCInformation (0x19 sub-function 0x02) against every responder found by sweeping the 11-bit diagnostic address range with TesterPresent. ISO 14229 rather than J1979, so it reaches non-emissions modules and works across manufacturers without proprietary identifiers. Codes carry status bits, so an active fault is distinguishable from a stored one."
+    easy: "Asks every computer in the car whether anything is wrong, not just the two that emissions law covers. Brakes, airbag, doors and the rest all keep their own fault lists, and a normal code reader never asks them - which is how a car with a real problem can scan completely clean.\n\nIt is the other half of the Codes screen, not a replacement for it. The trouble codes a code reader shows are a separate list, and this scan does not read them."
+    technical: "UDS ReadDTCInformation (0x19 sub-function 0x02) against every responder found by sweeping the 11-bit diagnostic address range with TesterPresent. ISO 14229 rather than J1979, so it reaches non-emissions modules and works across manufacturers without proprietary identifiers. Codes carry status bits, so an active fault is distinguishable from a stored one. J1979 services 03, 07 and 0A are not requested: emissions DTCs come from the Codes screen."

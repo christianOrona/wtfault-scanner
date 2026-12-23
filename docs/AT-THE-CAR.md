@@ -88,13 +88,24 @@ simulator. With the OBDLink MX+, engine running:
    cut off.
 3. *Inspect*: the readiness card should fill in by itself after the scan.
 4. *Live data*, Advanced: pick `coolant_temp_sensor_1`, `odometer`,
-   `intake_air_temp_sensor_1`, `maf_sensor_a`. The odometer was 27,224 on the
-   dash that day. Note the unit the dash uses: the reading is in kilometres.
+   `intake_air_temp_sensor_1`, `maf_sensor_a`. The dashboard should open with
+   the coolant temperature on it without being asked. Read the odometer on
+   the dash at the same moment and write down every digit: the first
+   session's reply decodes to 27,234.7 miles and the dash was noted as
+   27,224. The reading is in kilometres.
 5. *Inspect* → *Software on this module*; steps in
    [CALIBRATION.md](CALIBRATION.md).
+6. *Guided tests* → *Warm idle*, engine warm and idling. The coolant row
+   should show a temperature read from `coolant_temp_sensor_1` and tick at
+   80 degC, and *Measure* should come back with fuel trims, air flow and both
+   temperatures, nothing listed as missing.
+7. *Live data*, Advanced: the wide-range oxygen readings
+   (`o2_wide_s1_lambda` should sit near 1.0 at a warm idle),
+   `evap_vapor_pressure`, the four `secondary_o2_trim` readings and
+   `engine_friction_torque`. None has been read on any car.
 
-Bring back the four readings, the scan time, and anything empty without a
-reason.
+Bring back the readings, the dash odometer, the scan time, and anything empty
+without a reason.
 
 ## 4. The phone as the scanner (#64)
 
@@ -122,11 +133,26 @@ needs touching while the vehicle moves.
   without another visit: `scripts\export-replay.ps1` lists every session, and
   exporting one is the same as above. Each one makes CI fail when a change
   makes that vehicle discover less.
-- **OpenRouter (#65).** *Settings* → add OpenRouter with a free key, leave
-  the model on *Automatic*, press *Test*. Then run an inspection, against the
-  simulator if you like (`scripts\dev-core.ps1`). Done when it reaches a
-  report, on desktop and on Android.
-- **SignPath (#62)** is waiting on their approval.
+- **OpenRouter (#65).** About ten minutes, no car: the virtual vehicle's VIN
+  is made up, so nothing real is sent. Everything short of a real key is
+  covered by `apps/api/tests/openrouter.rs`.
+  1. Make a free key at openrouter.ai/keys. No credit is needed.
+  2. In the app, *Settings* → *Add OpenRouter (free models)*. Paste the key,
+     leave the model on `auto:free` (Automatic), *Save*.
+  3. Press *Test*. Expect "The key works. The account has no credit, so free
+     models allow 50 requests a day." and a count of free models. Open the
+     model list: *Automatic* first, then the free models one by one.
+  4. *Connect* → *Virtual vehicle* (the F-250).
+  5. *Inspect* → *Inspect this vehicle*. Done when it reaches a report that
+     names the truck's stored codes (P2463, P242F and P2002 in the default
+     scenario). One inspection uses roughly 10 to 30 of the 50 daily requests.
+  6. If it stops instead, note the exact message. "The free allowance for
+     today is used up" with the reset time is correct behaviour, not a bug.
+     Anything else (a 401, "no free model answered", a broken reply) is worth
+     a copy of the message and the time, since OpenRouter may have changed.
+  7. Android: steps 2 to 5 again in the emulator or on the phone.
+- **Signing** is not decided: the SignPath Foundation route did not go ahead
+  (#62, closed). #48's unattended install waits on whichever is chosen.
 - **The report endpoint (#50)** is built (`apps/report-endpoint`, see
   `docs/REPORTS.md`) and needs somewhere to run. Its address then goes in
   *Settings* → *Sending what you share*, or into a release through

@@ -79,6 +79,11 @@ env:
   SHELL_TARGET: apps/desktop/src-tauri/target/release
   APP_EXE: WTFault Scanner.exe
   SIGNPATH_PROJECT: wtfault-scanner
+  # Where Send posts a problem report (#50), compiled into the app. Set it as a
+  # repository variable (Settings, Secrets and variables, Actions, Variables)
+  # once the endpoint is hosted. Unset, the build has no Send button and copy
+  # and save work as before. See docs/REPORTS.md.
+  AIM_REPORT_ENDPOINT: ${{ vars.AIM_REPORT_ENDPOINT }}
 
 jobs:
   build:
@@ -158,6 +163,15 @@ jobs:
       - name: Install UI dependencies
         working-directory: apps/desktop
         run: npm ci
+
+      # The app accepts only https:// (or this machine), and quietly drops
+      # anything else, so a typo here would ship a release with no Send button.
+      - name: Check the report address
+        run: |
+          if ($env:AIM_REPORT_ENDPOINT -and $env:AIM_REPORT_ENDPOINT -notmatch '^https://[^/\s]+') {
+            throw "AIM_REPORT_ENDPOINT must be an https:// address; got '$env:AIM_REPORT_ENDPOINT'"
+          }
+          if ($env:AIM_REPORT_ENDPOINT) { "Send posts to $env:AIM_REPORT_ENDPOINT" } else { 'No report address: this build has no Send button.' }
 
       # No Rust build cache, deliberately. A signed binary should come from
       # nothing but the tagged source and the pinned toolchain; ten extra
@@ -413,6 +427,13 @@ jobs:
             echo "keyPassword=$PASSWORD"
           } > apps/desktop/src-tauri/gen/android/keystore.properties
           echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check the report address
+        run: |
+          if [ -n "$AIM_REPORT_ENDPOINT" ] && ! [[ "$AIM_REPORT_ENDPOINT" =~ ^https://[^/[:space:]]+ ]]; then
+            echo "::error::AIM_REPORT_ENDPOINT must be an https:// address; got '$AIM_REPORT_ENDPOINT'"; exit 1
+          fi
+          if [ -n "$AIM_REPORT_ENDPOINT" ]; then echo "Send posts to $AIM_REPORT_ENDPOINT"; else echo "No report address: this build has no Send button."; fi
 
       # No Rust cache here either, for the same reason as the Windows build.
       - name: Build the release APK

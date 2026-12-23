@@ -109,6 +109,49 @@ fn engine_type_is_reported_because_it_changes_what_bytes_c_and_d_mean() {
     flag(&diesel, "compression_ignition", true);
 }
 
+/// Decode PID 41, this drive cycle's monitors, and return the flags by id.
+fn this_cycle(a: u8, b: u8, c: u8, d: u8) -> std::collections::BTreeMap<String, bool> {
+    let decoders = DecoderSet::generic_obd().unwrap();
+    let values = decoders
+        .pids
+        .decode(0x01, 0x41, &[a, b, c, d], Timestamp::from_unix_millis(0))
+        .expect("PID 41 should decode");
+    assert_eq!(values.len(), 1, "PID 41 derives nothing: {values:?}");
+    assert_eq!(values[0].signal_id, "monitor_status_this_cycle");
+    match &values[0].value {
+        Value::Flags(f) => f.iter().map(|f| (f.id.clone(), f.set)).collect(),
+        other => panic!("PID 41 decoded to {other:?}"),
+    }
+}
+
+#[test]
+fn this_drive_cycle_has_the_same_polarity_as_since_the_clear() {
+    // Catalyst and evap may run today (C bits 0 and 2); evap has not finished
+    // (D bit 2). Misfire enabled and done, fuel enabled and still running.
+    let m = this_cycle(0x00, 0x23, 0x05, 0x04);
+
+    flag(&m, "misfire_enabled", true);
+    flag(&m, "misfire_incomplete", false);
+    flag(&m, "fuel_enabled", true);
+    flag(&m, "fuel_incomplete", true);
+    flag(&m, "catalyst_enabled", true);
+    flag(&m, "catalyst_incomplete", false);
+    flag(&m, "evap_enabled", true);
+    flag(&m, "evap_incomplete", true);
+    flag(&m, "egr_enabled", false);
+}
+
+#[test]
+fn this_drive_cycle_reads_nothing_from_byte_a() {
+    // The lamp and the code count are PID 01's. Whatever byte A carries here,
+    // PID 41 does not report a lamp, a count or an engine type.
+    let m = this_cycle(0xFF, 0x08, 0x00, 0x00);
+    for id in ["mil_on", "compression_ignition", "catalyst_supported"] {
+        assert!(!m.contains_key(id), "PID 41 should not report {id}");
+    }
+    assert!(m.values().all(|set| !set), "nothing in B-D is set: {m:?}");
+}
+
 /// P0269 was read from a real vehicle and had no description. The whole
 /// cylinder-contribution range is now catalogued, not just the reported code.
 #[test]

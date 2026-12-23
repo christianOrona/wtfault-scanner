@@ -25,6 +25,20 @@ pub const MIN_CONTEXT: u64 = 65_536;
 
 /// Parse the body of OpenRouter's `GET /api/v1/models` and return the models the agent can use for free, best first.
 pub fn free_tool_models(body: &str) -> Result<Vec<FreeModel>, serde_json::Error> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    free_tool_models_on(body, now.div_euclid(86_400))
+}
+
+/// [`free_tool_models`] as of `today`, in days since 1970-01-01 (UTC).
+///
+/// A model with an `expiration_date` is one OpenRouter has scheduled for
+/// withdrawal. It still answers until then, so it is kept while the date is
+/// ahead and dropped from the day itself, when it may vanish mid-inspection.
+/// A date that cannot be read is treated as passed.
+pub fn free_tool_models_on(body: &str, today: i64) -> Result<Vec<FreeModel>, serde_json::Error> {
     let parsed: Value = serde_json::from_str(body)?;
 
     let data = match parsed.get("data") {
@@ -108,12 +122,11 @@ pub fn free_tool_models(body: &str) -> Result<Vec<FreeModel>, serde_json::Error>
             _ => continue,
         };
 
-        // Check expiration_date
-        if item.get("expiration_date").is_some() {
-            // If the field exists, it must be null to be valid
-            if !matches!(item.get("expiration_date"), Some(Value::Null)) {
-                continue;
-            }
+        // Check expiration_date: absent or null means no withdrawal planned.
+        match item.get("expiration_date") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(date)) if day_of(date).is_some_and(|d| d > today) => {}
+            Some(_) => continue,
         }
 
         // Get created timestamp
@@ -140,6 +153,26 @@ pub fn free_tool_models(body: &str) -> Result<Vec<FreeModel>, serde_json::Error>
     });
 
     Ok(models)
+}
+
+/// Days since 1970-01-01 of a date written `YYYY-MM-DD`, with or without a
+/// time after it.
+fn day_of(date: &str) -> Option<i64> {
+    let ymd = date.get(..10)?;
+    let mut parts = ymd.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: i64 = parts.next()?.parse().ok()?;
+    let d: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || ymd.as_bytes()[4] != b'-' {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
 }
 
 #[cfg(test)]
@@ -174,6 +207,33 @@ mod tests {
     fn test_expiring_model_excluded() {
         let json = r#"{"data":[{"id":"openai/gpt-4","name":"GPT-4","pricing":{"prompt":"0","completion":"0"},"context_length":100000,"supported_parameters":["tools"],"expiration_date":"2023-12-31T23:59:59Z"}]}"#;
         assert_eq!(free_tool_models(json).unwrap(), Vec::<FreeModel>::new());
+    }
+
+    #[test]
+    fn a_model_scheduled_for_withdrawal_is_kept_until_the_day() {
+        let model = |date: &str| {
+            format!(
+                r#"{{"data":[{{"id":"m","pricing":{{"prompt":"0","completion":"0"}},"context_length":100000,"supported_parameters":["tools"],"expiration_date":{date}}}]}}"#
+            )
+        };
+        let today = day_of("2026-11-30").unwrap();
+        let kept = |date: &str| free_tool_models_on(&model(date), today).unwrap().len() == 1;
+        assert!(kept(r#""2026-12-15""#), "two weeks left: still answering");
+        assert!(kept(r#""2026-12-01T00:00:00Z""#));
+        assert!(!kept(r#""2026-11-30""#), "the day itself: it may go mid-inspection");
+        assert!(!kept(r#""2026-11-02""#));
+        assert!(!kept(r#""soon""#), "unreadable counts as passed");
+        assert!(!kept("1798675200"), "a number is not a date this reads");
+        assert!(kept("null"));
+    }
+
+    #[test]
+    fn dates_count_days_from_1970() {
+        assert_eq!(day_of("1970-01-01"), Some(0));
+        assert_eq!(day_of("2000-03-01"), Some(11_017));
+        assert_eq!(day_of("2026-11-30T12:00:00Z"), Some(20_787));
+        assert_eq!(day_of("2026-13-01"), None);
+        assert_eq!(day_of("26-11-30"), None);
     }
 
     #[test]

@@ -18,7 +18,9 @@
 //
 // The record as it is and as it would be, with the byte that moves picked out;
 // every check, failures first; and a confirmation that says in one sentence
-// exactly what will be sent. Nothing is written until the word is typed.
+// exactly what will be sent. Nothing is written until the word is typed, and it
+// is the core that checks it was: this asks for an approval of this setting and
+// this value, and sends back what the person typed.
 //
 // # The write gate, done for them
 //
@@ -34,12 +36,15 @@
 // What the module reports afterwards, read back, and nothing less. A positive
 // response is not a change; a read-back that matches is a change *to the
 // module*; whether the vehicle behaves differently is only known after the key
-// has been cycled and somebody has looked, and the result says so.
+// has been cycled and somebody has looked, and the result says so. A record
+// that reads back as anything else is shown as exactly that, never as done.
 
 import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { ApplyResult, ChangePlan, ToolResult } from "../api/types";
 import { ErrorBanner, FailedResult, Spinner, Warnings } from "./primitives";
+import { useIsPhone } from "../hooks/useIsPhone";
+import { useBackHandler } from "../hooks/useBackHandler";
 
 const PHRASE = "CHANGE";
 
@@ -70,6 +75,11 @@ export function ChangeFlow({
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const phone = useIsPhone();
+  // While bytes are going to the car, Android's Back does nothing. Falling
+  // through to the screen's own Back would unmount this flow and lose the
+  // read-back that says whether the module took the change.
+  useBackHandler(step.kind === "working", () => false);
 
   const preview = useCallback(async () => {
     setStep({ kind: "previewing" });
@@ -94,14 +104,19 @@ export function ChangeFlow({
 
   async function go() {
     if (!p || !armed) return;
-    // Recorded verbatim in the audit trail, so it says who authorised what
-    // rather than merely that something did.
-    const confirmation = `user typed ${PHRASE} in the desktop app to turn ${featureId} ${desired}`;
     setError(null);
     try {
+      // One approval, from the core, for this setting and this value. It covers
+      // asking the module first when that is needed, and then the change.
+      const challenge = await api.askApproval({
+        action: "change_setting",
+        feature_id: featureId,
+        desired,
+      });
+      const approval = { id: challenge.id, typed };
       if (!p.can_apply && p.needs_write_gate_probe) {
         setStep({ kind: "working", label: "Asking the module whether it accepts changes" });
-        const gate = await api.probeFeatureGate(featureId, confirmation);
+        const gate = await api.probeFeatureGate(featureId, desired, approval);
         if (!gate.success || !gate.data?.writes_open_without_security) {
           setStep({
             kind: "stopped",
@@ -124,10 +139,12 @@ export function ChangeFlow({
         }
       }
       setStep({ kind: "working", label: "Writing, then reading it back" });
-      const result = await api.applyFeature(featureId, desired, confirmation);
+      const result = await api.applyFeature(featureId, desired, approval);
       setTyped("");
       setStep({ kind: "done", result });
-      if (result.success && result.data?.changed) onChanged?.();
+      // Anything short of "nothing was sent" may have moved the setting, and a
+      // list showing the old value would be the app contradicting itself.
+      if (result.data?.changed || result.error?.details?.outcome === "unknown") onChanged?.();
     } catch (e) {
       setError(describeError(e));
       setStep({ kind: "planned" });
@@ -154,7 +171,7 @@ export function ChangeFlow({
       )}
 
       {step.kind === "planned" && p && (
-        <div className="row" style={{ marginTop: 10, gap: 8 }}>
+        <div className="row change-actions" style={{ marginTop: 10, gap: 8 }}>
           {offerable && (
             <button className="primary" onClick={() => setStep({ kind: "confirming" })}>
               {desired === "on" ? "Turn it on" : "Turn it off"}
@@ -212,18 +229,23 @@ export function ChangeFlow({
           <label htmlFor={`confirm-${featureId}`} className="faint" style={{ fontSize: 12 }}>
             Type {PHRASE} to confirm
           </label>
-          <div className="row" style={{ gap: 8, marginTop: 4 }}>
+          <div className="row change-confirm-row" style={{ gap: 8, marginTop: 4 }}>
             <input
               id={`confirm-${featureId}`}
               type="text"
+              className="change-confirm-input"
               value={typed}
-              autoFocus
+              // Not on a phone: the keyboard would come up over the warning
+              // above before anyone had read it. The box is one tap away.
+              autoFocus={!phone}
               spellCheck={false}
               autoComplete="off"
+              autoCapitalize="characters"
+              enterKeyHint="done"
               placeholder={PHRASE}
               onChange={(e) => setTyped(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && armed) void go(); }}
-              style={{ width: 140 }}
+              style={phone ? undefined : { width: 140 }}
             />
             <button className="primary" disabled={!armed} onClick={() => void go()}>
               Change it
@@ -255,7 +277,7 @@ export function ChangeFlow({
 function Outcome({ result, desired }: { result: ToolResult<ApplyResult>; desired: "on" | "off" }) {
   if (!result.success) return <FailedResult result={result} />;
   const r = result.data;
-  if (r && !r.changed) {
+  if (r?.reason === "already_set") {
     return (
       <div className="banner info" style={{ marginTop: 10 }}>
         <span className="b-code">already set</span>
@@ -263,15 +285,39 @@ function Outcome({ result, desired }: { result: ToolResult<ApplyResult>; desired
       </div>
     );
   }
+  // Only a record that read back as written is a change that was made. The
+  // other two answers used to be shown as "already set" and as a green
+  // "written", and neither was true.
+  if (!r?.verified) {
+    const elsewhere = r?.outcome === "changed_unexpectedly";
+    return (
+      <div style={{ marginTop: 10 }}>
+        <div className="banner serious">
+          <span className="b-code">{elsewhere ? "not what was written" : "not changed"}</span>
+          <span>
+            {elsewhere
+              ? "The record now holds something that is neither what was there before nor what was written. Treat the setting as unknown: read it again and check the vehicle before trying anything else."
+              : "The module accepted the write, and the setting reads back exactly as it was before. Nothing changed."}
+          </span>
+        </div>
+        {r?.before && r?.after && (
+          <div className="provenance" style={{ marginTop: 6 }}>
+            <span>{r.did}</span>
+            <span className="mono">{r.before} → {r.after}</span>
+            {r.module && <span>module {r.module}</span>}
+          </div>
+        )}
+        <Warnings warnings={result.warnings.filter((w) => w.code !== "write_not_verified")} />
+      </div>
+    );
+  }
   return (
     <div style={{ marginTop: 10 }}>
       <div className="banner ok">
-        <span className="b-code">{r?.verified ? "written and read back" : "written"}</span>
+        <span className="b-code">written and read back</span>
         <span>
-          {r?.verified
-            ? `The module now holds the new value — it read back exactly as written.`
-            : `The module accepted the write.`}
-          {r?.cycle_ignition_to_apply !== false && (
+          The module now holds the new value — it read back exactly as written.
+          {r.cycle_ignition_to_apply !== false && (
             <>
               {" "}
               <strong>Turn the key off, wait a few seconds, and turn it back on</strong> before
@@ -318,7 +364,7 @@ export function PlanChecks({ plan }: { plan: ChangePlan }) {
   return (
     <div style={{ marginTop: 12 }}>
       {shownFailed.length > 0 && (
-        <table>
+        <table className="change-checks">
           <tbody>
             {shownFailed.map((c) => (
               <tr key={c.id}>
@@ -341,7 +387,7 @@ export function PlanChecks({ plan }: { plan: ChangePlan }) {
           {passed.length} check{passed.length === 1 ? "" : "s"} passed
           {plan.needs_write_gate_probe && " — and one the app will do first"}
         </summary>
-        <table>
+        <table className="change-checks">
           <tbody>
             {passed.map((c) => (
               <tr key={c.id}>
@@ -385,8 +431,8 @@ export function BytesToChange({ bytes }: { bytes: NonNullable<ChangePlan["bytes"
           back exactly as it was read.
         </p>
       )}
-      <div style={{ overflowX: "auto", marginTop: 6 }}>
-        <table>
+      <div className="change-bytes-wrap" style={{ overflowX: "auto", marginTop: 6 }}>
+        <table className="change-bytes">
           <tbody>
             <tr>
               <td className="faint" style={{ width: 60 }}>now</td>
@@ -410,7 +456,7 @@ export function BytesToChange({ bytes }: { bytes: NonNullable<ChangePlan["bytes"
 function RecordBytes({ hex, mark }: { hex: string; mark: number }) {
   const bytes = hex.replace(/\s+/g, "").match(/.{1,2}/g) ?? [];
   return (
-    <span className="mono" style={{ letterSpacing: "0.04em" }}>
+    <span className="mono record-bytes" style={{ letterSpacing: "0.04em" }}>
       {bytes.map((b, i) => (
         <span
           key={i}

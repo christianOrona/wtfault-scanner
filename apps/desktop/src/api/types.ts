@@ -265,6 +265,8 @@ export interface SupportedPid {
   kind?: string | null;
   /** False for masks and bitfields - real things, but not gauges. */
   is_measurement?: boolean;
+  /** The older signal this one carries the same reading as, on a newer PID. */
+  stands_in_for?: string | null;
 }
 
 export interface SignalsData {
@@ -287,6 +289,20 @@ export type Region =
   | "engine_bay" | "exhaust" | "fuel_system" | "transmission"
   | "cabin" | "wheels" | "electrical" | "unknown";
 
+/**
+ * One KIND of part: what it looks like and where to look. True of that kind
+ * of part on any vehicle; never a description of the one on this vehicle.
+ */
+export interface Part {
+  id: string;
+  name: string;
+  zone: Region;
+  looks_like: string;
+  find_it: string;
+  /** The drawing to use when it shares another part's. Otherwise its own id. */
+  sketch?: string | null;
+}
+
 export interface Dtc {
   code: string;
   status: DtcStatus;
@@ -297,6 +313,8 @@ export interface Dtc {
   is_generic: boolean;
   /** Where it roughly lives, from the SAE subsystem ranges. Often unknown. */
   region: Region;
+  /** The kind of part it is about, when the standard gives the code to one. */
+  part?: Part | null;
 }
 
 export interface DtcData {
@@ -369,7 +387,8 @@ export type EventKind =
   | { kind: "dtc_read"; module_key: string; code: string; status: DtcStatus }
   | { kind: "fault_list_cut_off"; module_key: string; announced: number; received: number }
   | { kind: "measurement_recorded"; module_key: string; signal_id: string; value: number | null; unit: string | null; raw_hex: string | null }
-  | { kind: "safety_decision"; operation: string; level: PermissionLevel; allowed: boolean; initiator: string; confirmed: boolean; reason: string | null }
+  | { kind: "safety_decision"; operation: string; level: PermissionLevel | null; allowed: boolean; initiator: string; confirmed: boolean; approval?: string; reason: string | null }
+  | { kind: "config_write"; feature_id: string; module: string; did: string; before: string; intended: string; reply: string; read_back: string | null; outcome: string }
   | { kind: "tool_invoked"; tool: string; arguments: unknown; initiator: string }
   | { kind: "tool_completed"; tool: string; success: boolean; execution_time_ms: number | null; warnings: Warning[] }
   | { kind: "user_note"; text: string }
@@ -428,7 +447,19 @@ export type StreamFrame =
 
 // ---------------------------------------------------------------- the agent
 
-export type ProviderKindId = "anthropic" | "ollama" | "openai_compatible" | "xai" | "openrouter";
+export type ProviderKindId =
+  | "anthropic"
+  | "ollama"
+  | "openai_compatible"
+  | "xai"
+  | "openrouter"
+  | "local_agent";
+
+/** An agent CLI installed on this computer, driven with its own sign-in. */
+export type LocalAgentKind = "claude_code" | "codex" | "gemini";
+
+/** Where prompts sent to a provider end up. */
+export type Locality = "this_machine" | "your_network" | "somebody_else";
 
 /** How much the model should deliberate. Applied differently per provider. */
 export type Speed = "quality" | "fast";
@@ -459,6 +490,51 @@ export interface ProviderView {
   /** False when a context window does not apply to this endpoint. */
   context_supported: boolean;
   selected: boolean;
+  /** Which agent CLI, for a local agent. */
+  local_agent?: LocalAgentKind | null;
+  /** A path that overrides finding the CLI, for a local agent. */
+  executable?: string | null;
+  locality?: Locality;
+}
+
+/** One agent CLI found on this computer. */
+export interface DetectedAgent {
+  kind: LocalAgentKind;
+  label: string;
+  path: string;
+  version: string | null;
+  /** Null when the CLI has no cheap way to say. */
+  signed_in: boolean | null;
+  /** Whose computers it sends prompts to. */
+  vendor: string;
+}
+
+export interface LocalAgentsResponse {
+  /** False on phones, where there is nothing to run. */
+  supported: boolean;
+  agents: DetectedAgent[];
+  looked_for: { kind: LocalAgentKind; label: string; command: string; vendor: string }[];
+}
+
+/** Other providers that give a second opinion on every answer in Ask. */
+export interface CouncilSettings {
+  enabled: boolean;
+  members: string[];
+}
+
+/** One council member's opinion on a turn, or why it gave none. */
+export interface CouncilOpinion {
+  member: string;
+  model: string;
+  text: string | null;
+  error: string | null;
+}
+
+export interface CouncilReport {
+  lead: string;
+  opinions: CouncilOpinion[];
+  /** False when the lead's draft stands alone (nobody answered, or the merge failed). */
+  merged: boolean;
 }
 
 export interface ProviderKindInfo {
@@ -482,6 +558,9 @@ export interface ProvidersResponse {
   settings_path: string;
   storage_note: string;
   kinds: ProviderKindInfo[];
+  council?: CouncilSettings;
+  council_max_members?: number;
+  local_agents_supported?: boolean;
 }
 
 export interface ProbeResult {
@@ -500,6 +579,8 @@ export interface AgentStatus {
   ready: boolean;
   provider: { id: string; label: string; model: string } | null;
   reason: string | null;
+  /** The members sitting on this turn's council; empty when it is off. */
+  council?: { id: string; label: string }[];
 }
 
 /** Where a claim came from. Drives how it is presented, and it always is. */
@@ -523,6 +604,12 @@ export interface Finding {
   evidence_refs?: number[];
   what_to_do?: string | null;
   estimated_cost?: CostRange | null;
+  /**
+   * Roughly where this is and what kind of part, read by the core from the
+   * first trouble code the finding cites that the standard places. The model
+   * does not write this and cannot.
+   */
+  location?: { code: string; region: Region; part: Part | null } | null;
 }
 
 export interface Report {
@@ -538,7 +625,8 @@ export interface Report {
 export type TraceEntry =
   | { type: "thinking"; text: string }
   | { type: "tool"; name: string; arguments: unknown }
-  | { type: "tool_done"; name: string; success: boolean; evidence_ref: number | null };
+  | { type: "tool_done"; name: string; success: boolean; evidence_ref: number | null }
+  | { type: "council_opinion"; member: string; success: boolean };
 
 export interface AgentUsage {
   input_tokens: number;
@@ -582,6 +670,8 @@ export interface ChatResponse {
    *  those two things — the card asks the core for a fresh plan before it
    *  draws a button, so nothing the model was shown reaches the person. */
   proposed_change?: ProposedChange | null;
+  /** Present when the Mechanic council answered. */
+  council?: CouncilReport | null;
 }
 
 export interface ProposedChange {
@@ -589,12 +679,37 @@ export interface ProposedChange {
   desired: "on" | "off";
 }
 
+/** What the core asks a person to type before it changes something. */
+export interface ApprovalChallenge {
+  id: string;
+  /** The word to type. */
+  phrase: string;
+  /** What typing it approves, as the audit trail will record it. */
+  statement: string;
+  expires_in_seconds: number;
+}
+
+/** A person's answer to an {@link ApprovalChallenge}. The core checks it. */
+export interface ApprovalAnswer {
+  id: string;
+  typed: string;
+}
+
 /** What a configuration write reports, read back from the module. */
 export interface ApplyResult {
   feature_id: string;
+  /** Whether the record is different from before. Not whether it is what was
+   *  asked for: see `verified` and `outcome`. */
   changed: boolean;
   /** Set when nothing was written, e.g. "already_set". */
   reason?: string;
+  /** What reading the record back showed. `verified`: it holds what was
+   *  written. `not_applied`: it is exactly as it was. `changed_unexpectedly`:
+   *  it holds something else. A write whose record could not be read at all
+   *  comes back as a failure saying so, not as one of these. */
+  outcome?: "verified" | "not_applied" | "changed_unexpectedly";
+  /** What the module answered to the write itself. */
+  write_reply?: "accepted" | "pending" | "no_answer";
   did?: string;
   module?: string;
   before?: string;
@@ -632,6 +747,10 @@ export interface MonitorReading {
   raw: { value: number; min: number; max: number; uasid: number };
   unknown_monitor: boolean;
   unknown_scaling: boolean;
+  /** Roughly where what this tests is. */
+  region?: Region | null;
+  /** The kind of part it tests, for a self-test of one part. */
+  part?: Part | null;
 }
 
 export interface MonitorTestsData {
@@ -694,6 +813,21 @@ export interface FeatureView {
    * way — this exists so the person is told before they ask, not after.
    */
   measured_on_this_vehicle: boolean;
+  /**
+   * What FORScan community notes kept on this computer say about the same
+   * setting. Claims, shown beside the definition and never merged into it.
+   * Absent from older cores.
+   */
+  community_notes?: CommunityNote[];
+}
+
+/** One FORScan community note about a setting, kept locally, never shared. */
+export interface CommunityNote {
+  name: string;
+  technical: string;
+  source: string | null;
+  authority: Authority;
+  licence: string;
 }
 
 /** Where an answer came from, best first. Mirrors `aim_decoders::Authority`. */
@@ -814,9 +948,15 @@ export interface UdsFault {
   failing_now: boolean | null;
   confirmed: boolean;
   warning_lamp: boolean | null;
+  /** Roughly where, read from the base code. */
+  region?: Region | null;
+  /** The kind of part, when the standard gives the code to one. */
+  part?: Part | null;
 }
 
 export interface ScannedModule {
+  /** The name every other module endpoint takes, e.g. `ECU_7E8`. */
+  module_key?: string;
   /** Null on a pre-CAN vehicle, where modules are not addressed one at a time. */
   request_address: string | null;
   address: string;
@@ -825,6 +965,12 @@ export interface ScannedModule {
   in_legislated_range: boolean;
   faults: UdsFault[];
   fault_count: number;
+  /**
+   * False when the module may keep emissions codes and the scan did not ask
+   * for them: an empty `faults` is then not a clean module. Null when it keeps
+   * none. True on a pre-CAN vehicle, where those codes are the scan.
+   */
+  emissions_codes_read?: boolean | null;
   /** Why this module produced no faults, when that needs explaining. */
   note: string | null;
   /**
@@ -1094,6 +1240,11 @@ export interface AsBuiltStatus {
   supported_on_this_make?: boolean;
   /** Why the import is not offered on this make, when it is not. */
   why_not_supported?: string | null;
+  /**
+   * Where the manufacturer publishes the file. Null when no public page is
+   * known (a Mazda); absent from an older server, which always meant Ford's.
+   */
+  download_page?: string | null;
 }
 
 /** The result of importing one. */
@@ -1201,7 +1352,59 @@ export interface ProcedureMeasurement {
 /** What a vehicle taught, written to be shared, with no VIN in it. */
 export interface Contribution {
   text: string;
+  /** How many findings are offered: those no public source already has. */
   findings: number;
+  /** Left out because a public source already records them for this model. */
+  already_published?: { subject: string; claim: string; source: string }[];
   withheld: string[];
   send_to: string | null;
+}
+
+/** One car in the Garage. */
+export interface GarageCar {
+  id: string;
+  vin: string | null;
+  nickname: string | null;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  engine: string | null;
+  first_seen: string;
+  last_seen: string;
+  session_count: number;
+  latest_codes: string[];
+  finding_count: number;
+  /** The car connected right now. */
+  connected: boolean;
+}
+
+export interface GarageResponse {
+  cars: GarageCar[];
+  current_vehicle_id: string | null;
+}
+
+/** One tile of the Live dashboard, as the owner arranged it. */
+export interface DashTile {
+  /** Signal id, as the live stream names it. */
+  signal: string;
+  /** A big number, a number with a bar, or a number with a trace. */
+  style: "dial" | "number" | "bar" | "spark";
+  color?: string;
+  us?: boolean;
+  /** A wide tile takes the whole row. */
+  size: "normal" | "wide";
+  /** Warn below this. */
+  low?: number | null;
+  /** Warn above this. */
+  high?: number | null;
+  /** Shown on the Android Auto screen. */
+  car: boolean;
+}
+
+export interface DashboardLayout {
+  /** Upper-case VIN, or `default` for cars that gave none. */
+  vehicle_key: string;
+  active?: string;
+  presets?: Record<string, DashTile[]>;
+  tiles: DashTile[];
 }

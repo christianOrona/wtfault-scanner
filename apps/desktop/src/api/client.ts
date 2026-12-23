@@ -17,10 +17,10 @@ import type {
   ProcedureCheck, ProcedureInfo, ProcedureMeasurement,
   AdapterStatus, CapabilitiesResponse, ConnectData, DtcData, FreezeFrameData,
   Health, IdentifyData, Measurement, ModuleIdentity, ModuleRecord, PortsResponse,
-  SessionEvent, SessionSummary, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
-  VpicHeld, VpicLookup, ObdbStatus, ObdbFetch,
+  SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
+  VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
   AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
-  ProvidersResponse, ProviderView, ProviderKindId, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport,
+  ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport,
 } from "./types";
 
 /**
@@ -427,13 +427,22 @@ export const api = {
   features: () => request<ToolResult<FeaturesData>>("/features"),
   previewFeature: (id: string, desired: "on" | "off") =>
     post<ToolResult<ChangePlan>>(`/features/${enc(id)}/preview`, { desired }),
+  /** Ask the core for an approval of one specific change. It answers with the
+   *  word to type; the change is then sent with the `id` and what was typed,
+   *  and the core checks both. Nothing here reaches the vehicle. */
+  askApproval: (
+    what:
+      | { action: "change_setting"; feature_id: string; desired: "on" | "off" }
+      | { action: "clear_codes"; module?: string },
+  ) => post<{ approval: ApprovalChallenge }>("/approvals", what).then((r) => r.approval),
   /** Ask the module that owns a feature whether it takes writes. Writes to an
-   *  identifier the module has just said it does not have, so nothing lands. */
-  probeFeatureGate: (id: string, confirmation: string) =>
-    post<ToolResult<WriteGateResult>>(`/features/${enc(id)}/write-gate`, { confirmation }),
-  /** Change a setting. The confirmation is recorded verbatim in the audit trail. */
-  applyFeature: (id: string, desired: "on" | "off", confirmation: string) =>
-    post<ToolResult<ApplyResult>>(`/features/${enc(id)}/apply`, { desired, confirmation }),
+   *  identifier the module has just said it does not have, so nothing lands.
+   *  Runs under the approval for the change it is the first half of. */
+  probeFeatureGate: (id: string, desired: "on" | "off", approval: ApprovalAnswer) =>
+    post<ToolResult<WriteGateResult>>(`/features/${enc(id)}/write-gate`, { desired, approval }),
+  /** Change a setting, under an approval the core issued for exactly this. */
+  applyFeature: (id: string, desired: "on" | "off", approval: ApprovalAnswer) =>
+    post<ToolResult<ApplyResult>>(`/features/${enc(id)}/apply`, { desired, approval }),
 
   ports: (probe = false) => request<PortsResponse>(`/adapters/ports${probe ? "?probe=true" : ""}`),
   adapter: () => request<AdapterStatus>("/adapter"),
@@ -494,14 +503,28 @@ export const api = {
     post<ToolResult<ProcedureMeasurement>>(`/procedures/${enc(id)}/run`),
   compareSessions: (before: string, after: string) =>
     request<ComparisonResponse>(`/sessions/${enc(before)}/compare/${enc(after)}`),
-  clearDtcs: (confirmation: string, module?: string) =>
-    post<ToolResult<ClearResult>>("/dtcs/clear", { confirmation, module }),
+  clearDtcs: (approval: ApprovalAnswer, module?: string) =>
+    post<ToolResult<ClearResult>>("/dtcs/clear", { approval, module }),
   freezeFrame: (key: string, frame = 0) =>
     request<ToolResult<FreezeFrameData>>(`/modules/${enc(key)}/freeze-frame?frame=${frame}`),
   read: (key: string, signals: string[]) =>
     post<ToolResult<{ module: string; requested: string[] }>>(`/modules/${enc(key)}/read`, { signals }),
 
   sessions: (limit = 50) => request<{ sessions: SessionSummary[] }>(`/sessions?limit=${limit}`),
+
+  // ---- garage and dashboard layouts ----
+
+  garage: () => request<GarageResponse>("/garage"),
+  renameCar: (id: string, nickname: string | null) =>
+    request<{ id: string; nickname: string | null }>(`/garage/${enc(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ nickname }),
+    }),
+  mergeCar: (id: string, into: string) => post<{ merged: string; into: string }>(`/garage/${enc(id)}/merge`, { into }),
+  dashboard: (vin: string | null) =>
+    request<DashboardLayout>(`/dashboard${vin ? `?vin=${enc(vin)}` : ""}`),
+  saveDashboard: (vin: string | null, tiles: DashTile[], active?: string, presets?: Record<string, DashTile[]>) =>
+    request<DashboardLayout>("/dashboard", { method: "PUT", body: JSON.stringify({ vin, tiles, active, presets }) }),
   session: (id: string) => request<SessionDetail>(`/sessions/${enc(id)}`),
   events: (id: string, afterSeq = 0, limit = 500) =>
     request<{ events: SessionEvent[]; after_seq: number; total: number }>(
@@ -543,6 +566,10 @@ export const api = {
   selectProvider: (id: string) =>
     post<{ providers: ProviderView[] }>(`/settings/providers/${enc(id)}/select`),
   testProvider: (id: string) => post<ProbeResult>(`/settings/providers/${enc(id)}/test`),
+  /** Agent CLIs installed here. Runs `--version` on each; sends no prompt. */
+  localAgents: () => request<LocalAgentsResponse>("/settings/local-agents"),
+  setCouncil: (body: CouncilSettings) =>
+    post<{ council: CouncilSettings; sitting: { id: string; label: string }[] }>("/settings/council", body),
 };
 
 /** Creating or editing a provider. */
@@ -558,6 +585,10 @@ export interface ProviderInput {
   max_tokens?: number | null;
   context_tokens?: number | null;
   select?: boolean;
+  /** Which agent CLI, for kind `local_agent`. */
+  local_agent?: LocalAgentKind | null;
+  /** Overrides finding the CLI on PATH. */
+  executable?: string | null;
 }
 
 const enc = encodeURIComponent;

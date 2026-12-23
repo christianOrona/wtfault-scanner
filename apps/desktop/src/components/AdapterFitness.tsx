@@ -16,6 +16,8 @@
 
 import type { AdapterCapabilities, AdapterFitness as LinkFitness } from "../api/types";
 import { useExplain } from "../explain";
+import { Disclosure, Hint } from "./phone";
+import { useIsPhone } from "../hooks/useIsPhone";
 
 /** One thing an adapter either can or cannot do, and what it unlocks. */
 interface Ability {
@@ -70,7 +72,7 @@ const ABILITIES: Ability[] = [
 ];
 
 /** How each grade reads, and how loudly. */
-const GRADE: Record<FitnessGradeId, { label: string; tone: string }> = {
+export const LINK_GRADE: Record<FitnessGradeId, { label: string; tone: string }> = {
   unmeasured: { label: "not established yet", tone: "var(--text-faint)" },
   good: { label: "working well", tone: "var(--ok)" },
   workable: { label: "working", tone: "var(--ok)" },
@@ -93,7 +95,7 @@ type FitnessGradeId = LinkFitness["grade"];
  * failing one, and until now the app presented both the same way.
  */
 function LinkQuality({ fitness }: { fitness: LinkFitness }) {
-  const g = GRADE[fitness.grade];
+  const g = LINK_GRADE[fitness.grade];
   return (
     <div className="card" style={{ marginBottom: 10 }}>
       <div className="row" style={{ gap: 8 }}>
@@ -141,22 +143,43 @@ export function AdapterFitness({
   fitness?: LinkFitness | null;
 }) {
   const { easy } = useExplain();
+  const phone = useIsPhone();
   const have = ABILITIES.filter((a) => a.present(caps));
   const missing = ABILITIES.filter((a) => !a.present(caps));
+  const busWhy = (
+    <>
+      Most vehicles run at least two internal networks. Engine, transmission and
+      emissions live on the fast one, which is what the diagnostic socket exposes by
+      default. Doors, mirrors, lighting, locking and the instrument cluster usually sit
+      on a second, slower one. No amount of software makes an adapter wired to the first
+      reach the second — it needs hardware that can switch between them.
+    </>
+  );
 
   return (
-    <div className="section">
+    <div className="section adapter-fitness">
       <h2>What this adapter can reach</h2>
 
       {fitness && <LinkQuality fitness={fitness} />}
 
-      <div className="explain">
-        Everything below was observed while connecting — what the adapter actually did, not
-        what its label claims. A cheap adapter that reports itself as an ELM327 v1.5 or v2.1
-        is reporting a name, and the name is frequently borrowed.
-      </div>
+      {phone ? (
+        <div className="explain">
+          Observed while connecting, not read off the label.
+          <Hint>
+            Everything below is what the adapter actually did, not what its label claims. A
+            cheap adapter that reports itself as an ELM327 v1.5 or v2.1 is reporting a name,
+            and the name is frequently borrowed.
+          </Hint>
+        </div>
+      ) : (
+        <div className="explain">
+          Everything below was observed while connecting — what the adapter actually did, not
+          what its label claims. A cheap adapter that reports itself as an ELM327 v1.5 or v2.1
+          is reporting a name, and the name is frequently borrowed.
+        </div>
+      )}
 
-      <table style={{ marginTop: 10 }}>
+      <table className="abilities" style={{ marginTop: 10 }}>
         <tbody>
           {have.map((a) => (
             <tr key={a.id}>
@@ -197,13 +220,11 @@ export function AdapterFitness({
           <span className="b-code">why some things are greyed out</span>
           <div>
             <strong>This adapter can only reach the main engine network.</strong>
-            <div style={{ marginTop: 6 }}>
-              Most vehicles run at least two internal networks. Engine, transmission and
-              emissions live on the fast one, which is what the diagnostic socket exposes by
-              default. Doors, mirrors, lighting, locking and the instrument cluster usually sit
-              on a second, slower one. No amount of software makes an adapter wired to the first
-              reach the second — it needs hardware that can switch between them.
-            </div>
+            {phone ? (
+              <Disclosure summary="Why?">{busWhy}</Disclosure>
+            ) : (
+              <div style={{ marginTop: 6 }}>{busWhy}</div>
+            )}
           </div>
         </div>
       )}
@@ -220,7 +241,7 @@ export function AdapterFitness({
         </div>
       )}
 
-      <details style={{ marginTop: 12 }}>
+      <details className="adapter-shopping" style={{ marginTop: 12 }}>
         <summary className="faint" style={{ cursor: "pointer", fontSize: 12 }}>
           what to look for in a different adapter
         </summary>

@@ -1,0 +1,416 @@
+/* Phone layout: the shell around the panes (components/shell/PhoneShell.tsx).
+
+   One app bar at the top (it takes the status-bar inset), the strips under it,
+   the pane as the ONE scroller, and the bottom navigation (it takes the gesture
+   bar inset). Everything that changes a desktop window sits inside the
+   max-width query, the same one `useIsPhone` reads. */
+
+/* Small print that used to be an inline font size. Same sizes as before on the
+   desktop; the phone raises them to its 12 px floor below. */
+.report-small { font-size: 11px; }
+.report-withhold { font-size: 12px; }
+.vin-small { font-size: 11px; }
+
+@media (max-width: 760px) {
+  body { font-size: 16px; }
+
+  /* ---------- frame ----------
+     The bars take the top and bottom insets themselves, so their backgrounds
+     run under the status bar and the gesture bar instead of leaving a band of
+     page colour there. The sides stay on .app. */
+  .app {
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+
+  /* JSX already leaves these out on a phone; this is for the frame between a
+     resize and the next render. */
+  .topbar, .sidebar, .tabs { display: none; }
+
+  /* No page scroll. The pane is the only thing that scrolls, so the app bar,
+     the strips and the bottom navigation never move, and position: sticky
+     inside a pane sits right above the bottom navigation. */
+  .body { flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+  .main { flex: 1 1 auto; min-height: 0; }
+  .pane {
+    padding: 12px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Generic one-column rules the old phone block carried, which panes rely on.
+     The old global `table { display: block; overflow-x: auto }` is gone on
+     purpose: a sideways-scrolling table is not a phone layout, and each pane
+     now lays out its own tables. */
+  .grid-2 { grid-template-columns: 1fr; }
+  .row { flex-wrap: wrap; }
+  select { max-width: 100%; }
+
+  /* Dialogs that are still dialogs keep clear of the status and gesture bars.
+     The overlay is fixed to the screen, not inside .app. */
+  .overlay {
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+    align-items: flex-start;
+  }
+  .dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+  }
+
+  /* ---------- app bar ---------- */
+  .appbar {
+    order: -1; /* above the strips, whatever order they render in */
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    height: calc(56px + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) 8px 0 14px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .appbar-back {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    margin-left: -10px;
+    padding: 0;
+    border: none;
+    background: none;
+    font-size: 30px;
+    line-height: 1;
+  }
+  /* The screen's name keeps its width ("Check", not "Che..."); the module
+     chip is the one that gives way when the bar is full. */
+  .appbar-title {
+    flex: 0 0 auto;
+    max-width: 42vw;
+    min-width: 0;
+    margin: 0 4px 0 0;
+    font-size: 19px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .appbar-spacer { flex: 1 1 0; min-width: 0; }
+  .appbar-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    max-width: 48vw;
+    padding: 0 12px;
+    border-radius: 22px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .appbar-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .appbar-module { max-width: 32vw; font-weight: 600; border-color: var(--accent-dim); }
+  .appbar-caret { flex: 0 0 auto; font-size: 11px; color: var(--text-dim); }
+  .appbar-conn { flex-shrink: 0; }
+  .appbar-conn .dot { flex: 0 0 auto; }
+  .appbar-conn.degraded,
+  .appbar-conn.degraded:hover:not(:disabled) { border-color: var(--caution); color: var(--caution); }
+  .appbar-conn.failed,
+  .appbar-conn.failed:hover:not(:disabled) { border-color: var(--serious); color: var(--serious); }
+  .appbar-nomodel {
+    flex: 0 0 auto;
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--caution);
+  }
+  button.appbar-back:hover:not(:disabled) { background: none; }
+
+  /* ---------- bottom navigation ---------- */
+  .bottomnav {
+    display: flex;
+    flex: 0 0 auto;
+    height: calc(64px + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg-raised);
+    border-top: 1px solid var(--line);
+  }
+  .bottomnav-item,
+  .bottomnav-item:hover:not(:disabled) {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 64px;
+    padding: 6px 0 4px;
+    border: none;
+    border-radius: 0;
+    background: none;
+    color: var(--text-faint);
+  }
+  .bottomnav-item svg {
+    box-sizing: content-box;
+    padding: 3px 18px;
+    border-radius: 14px;
+  }
+  .bottomnav-item[aria-current="page"] { color: var(--text); }
+  .bottomnav-item[aria-current="page"] svg { background: var(--accent-dim); color: var(--accent-bright); }
+  .bottomnav-label { font-size: 12px; font-weight: 500; line-height: 1.2; }
+
+  /* ---------- segmented control (Codes, Live) ---------- */
+  .phone-seg {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .phone-seg button,
+  .phone-seg button:hover:not(:disabled) {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    border-radius: 22px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text-dim);
+    background: var(--bg-raised);
+    border-color: var(--line);
+  }
+  .phone-seg button[aria-selected="true"],
+  .phone-seg button[aria-selected="true"]:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+
+  /* ---------- one-line strips ---------- */
+  .phone-strip,
+  .phone-strip:hover:not(:disabled) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: none;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--bg-inset);
+    font-size: 14px;
+    text-align: left;
+    box-shadow: inset 3px 0 0 var(--info);
+  }
+  .phone-strip.caution,
+  .phone-strip.caution:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--caution) 12%, var(--bg));
+    box-shadow: inset 3px 0 0 var(--caution);
+  }
+  .phone-strip.serious,
+  .phone-strip.serious:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--serious) 12%, var(--bg));
+    box-shadow: inset 3px 0 0 var(--serious);
+  }
+  .phone-strip.ok,
+  .phone-strip.ok:hover:not(:disabled) { box-shadow: inset 3px 0 0 var(--ok); }
+  .phone-strip-mark {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--info);
+  }
+  .phone-strip-mark.caution { background: var(--caution); }
+  .phone-strip-mark.serious { background: var(--serious); }
+  .phone-strip-mark.ok { background: var(--ok); }
+  .phone-strip .spin { flex: 0 0 auto; }
+  .phone-strip-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .phone-strip-chev { flex: 0 0 auto; color: var(--text-faint); font-size: 16px; }
+  .phone-strip-detail {
+    flex: 0 0 auto;
+    padding: 0 12px 10px 34px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-dim);
+    background: var(--bg-inset);
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* BusyBar, folded to one line with its explanation behind a tap. */
+  .busybar.busybar-phone { display: block; padding: 0; font-size: 14px; }
+  .busybar-line,
+  .busybar-line:hover:not(:disabled) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 0;
+    background: none;
+    font-size: 14px;
+    text-align: left;
+  }
+  .busybar-line .spin { flex: 0 0 auto; }
+  .busybar-line .busybar-what {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .busybar-line .mono { flex: 0 0 auto; }
+  .busybar-line .mono::before { content: "· "; color: var(--text-faint); }
+  .busybar-chev { flex: 0 0 auto; margin-left: auto; color: var(--text-faint); }
+  .busybar-more {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 12px 10px 32px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-dim);
+  }
+
+  /* ---------- More, and the screens with nothing to show offline ---------- */
+  .more-row { position: relative; padding-right: 40px; }
+  .more-row::after {
+    content: "›";
+    position: absolute;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 24px;
+    color: var(--text-faint);
+  }
+  .more-row:disabled { opacity: 0.55; }
+  .phone-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    max-width: 420px;
+    margin: 10vh auto 0;
+    text-align: center;
+  }
+  .phone-empty h2 { margin: 0; font-size: 20px; }
+  .phone-empty p { margin: 0 0 8px; line-height: 1.45; }
+  .phone-empty button { min-height: 48px; }
+  .sheet .phone-empty { margin: 16px auto; }
+
+  /* ---------- module picker sheet ---------- */
+  .sheet .list-group { margin: 14px 0 8px; font-size: 12px; }
+  .sheet .list-group:first-child { margin-top: 2px; }
+  .module-row .menu-detail.mono { font-size: 12px; word-break: break-all; }
+
+  /* ---------- connection sheet ---------- */
+  .conn-section { padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
+  .conn-section:first-child { padding-top: 0; }
+  .conn-section:last-child { border-bottom: none; }
+  .conn-section > h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .conn-vin { font-size: 15px; word-break: break-all; }
+  .conn-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .conn-descriptor { font-size: 13px; word-break: break-all; }
+  .conn-detail { margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--text-dim); }
+  .conn-note { margin-top: 8px; font-size: 13px; line-height: 1.45; }
+  .conn-wide { width: 100%; margin-top: 10px; }
+  .conn-actions { display: flex; flex-direction: column; gap: 12px; }
+  .conn-actions .conn-wide { margin-top: 0; }
+  .conn-actions .danger { margin-top: 16px; color: var(--serious); }
+  .conn-section .mode-toggle { display: flex; }
+  .conn-section .mode-toggle button { flex: 1 1 0; }
+  .vin-small { font-size: 12px; }
+  .vin-lookup button { margin-top: 8px; }
+
+  /* ---------- the problem report and update sheets ---------- */
+  .report-small { font-size: 12px; }
+  .report-withhold { font-size: 14px; min-height: 44px; }
+  .report-text { max-height: 40vh; font-size: 12px; }
+  .report-facts { font-size: 13px; }
+  .sheet .update-notes { max-height: none; margin: 8px 0 0; }
+  .sheet .update-note-head { font-size: 14px; }
+  .sheet .update-note-body { font-size: 13px; }
+  .update-note-more { font-size: 13px; padding: 8px 0; }
+
+  /* ---------- connect: a full screen, not a floating card ---------- */
+  .overlay.connect-overlay { padding: 0; align-items: stretch; }
+  .dialog.connect-dialog {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    padding: calc(env(safe-area-inset-top) + 12px) calc(16px + env(safe-area-inset-right)) 0
+      calc(16px + env(safe-area-inset-left));
+    border: none;
+    border-radius: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .connect-dialog > * { flex-shrink: 0; }
+  .connect-dialog h1 { font-size: 22px; }
+  .connect-dialog .seg button { flex: 1 1 0; }
+  .connect-ports { margin-bottom: 8px; }
+  .connect-ports .menu-row[aria-checked="true"],
+  .connect-ports .menu-row[aria-checked="true"]:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .connect-port-row { justify-content: flex-end; }
+  /* The Connect button: pinned to the bottom of the screen, full width, above
+     the gesture bar. `margin-top: auto` pushes it down when the form is short;
+     the inline 16 px margin is the desktop's. */
+  .connect-dialog .connect-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: auto calc(-16px - env(safe-area-inset-right)) 0 calc(-16px - env(safe-area-inset-left)) !important;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--bg-raised);
+    border-top: 1px solid var(--line);
+  }
+  .connect-dialog .connect-actions > button { flex: 1 1 auto; min-height: 52px; font-size: 16px; font-weight: 600; }
+
+  /* Probe results, stacked: one port per block, label before each value. */
+  .probe-table, .probe-table tbody, .probe-table tr, .probe-table td { display: block; width: 100%; }
+  .probe-table thead { display: none; }
+  .probe-table tr { padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+  .probe-table td { padding: 2px 0; border: none; }
+  .probe-table td::before {
+    content: attr(data-label) ": ";
+    font-size: 12px;
+    color: var(--text-faint);
+  }
+
+  /* ---------- splash ---------- */
+  .splash-scrim {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+  .splash-meta { font-size: 12px; }
+  .splash-links { gap: 0 18px; }
+  .splash-links a { display: inline-block; padding: 8px 0; font-size: 13px; }
+  .splash-step { font-size: 12px; }
+  .splash-count { font-size: 12px; }
+}
