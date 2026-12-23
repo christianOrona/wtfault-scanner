@@ -372,11 +372,6 @@
   .connect-dialog h1 { font-size: 22px; }
   .connect-dialog .seg button { flex: 1 1 0; }
   .connect-ports { margin-bottom: 8px; }
-  .connect-ports .menu-row[aria-checked="true"],
-  .connect-ports .menu-row[aria-checked="true"]:hover:not(:disabled) {
-    border-color: var(--accent);
-    background: var(--accent-dim);
-  }
   .connect-port-row { justify-content: flex-end; }
   /* The Connect button: pinned to the bottom of the screen, full width, above
      the gesture bar. `margin-top: auto` pushes it down when the form is short;

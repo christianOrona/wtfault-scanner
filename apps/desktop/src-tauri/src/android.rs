@@ -116,7 +116,7 @@ impl PlatformLinks for AndroidLinks {
         if let Some(problem) = listing.problem {
             return vec![problem_entry(problem)];
         }
-        listing
+        let mut ports: Vec<PortInfo> = listing
             .devices
             .into_iter()
             .map(|d| {
@@ -133,7 +133,10 @@ impl PlatformLinks for AndroidLinks {
                 }
                 .classify()
             })
-            .collect()
+            .collect();
+        // Android gives the paired devices in no particular order.
+        ports.sort_by_key(|p| !p.likely_obd_adapter);
+        ports
     }
 
     fn owns(&self, name: &str) -> bool {
