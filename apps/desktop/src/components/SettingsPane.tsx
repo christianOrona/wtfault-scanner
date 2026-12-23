@@ -703,6 +703,8 @@ export function SettingsPane({
         phone={phone}
       />
 
+      <OnlineLookup phone={phone} />
+
       {phone ? (
         <>
           <h2 className="settings-group-title">More</h2>
@@ -971,6 +973,65 @@ function AgentVoice({
             </button>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+const LOOKUP_HELP =
+  "NHTSA gets the VIN without its last six digits, so it learns the kind of car and not which one, " +
+  "and a request for that model's recalls. GitHub gets the make and model. Answers are kept on this " +
+  "device. Off, a checkup uses only what is already here.";
+
+/** Whether a checkup may look the car up by itself, and what that sends. */
+function OnlineLookup({ phone = false }: { phone?: boolean }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    api.onlineSetting().then((r) => { if (!gone) setOn(r.lookup); }).catch(() => {});
+    return () => { gone = true; };
+  }, []);
+
+  async function set(lookup: boolean) {
+    setFailed(false);
+    try {
+      setOn((await api.setOnlineSetting(lookup)).lookup);
+    } catch {
+      setFailed(true);
+    }
+  }
+
+  return (
+    <div className="section agent-voice" style={{ marginTop: 26 }}>
+      {phone ? (
+        <h2 className="settings-group-title">Looking a car up</h2>
+      ) : (
+        <h2><span className="desktop-only"><Glyph name="car" size={19}/></span>Looking a car up</h2>
+      )}
+      <div className="card">
+        <div style={{ fontWeight: 500 }}>
+          Look new cars up online?
+          {phone && <Hint label="What is sent">{LOOKUP_HELP}</Hint>}
+        </div>
+        <div className="explain">
+          Finds the exact model, its recalls, and extra readings other owners worked out.
+          {!phone && <> {LOOKUP_HELP}</>}
+        </div>
+        <div className="seg" style={{ marginTop: 10 }}>
+          <button aria-pressed={on === true} disabled={on === null} onClick={() => void set(true)}>
+            Automatically
+          </button>
+          <button aria-pressed={on === false} disabled={on === null} onClick={() => void set(false)}>
+            Only when I ask
+          </button>
+        </div>
+        {failed && (
+          <div className="banner error" style={{ marginTop: 10 }}>
+            <span className="b-code">not saved</span>
+            <span>That could not be saved. The setting is as it was.</span>
+          </div>
+        )}
       </div>
     </div>
   );

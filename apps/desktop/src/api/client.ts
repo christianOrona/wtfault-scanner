@@ -18,7 +18,7 @@ import type {
   SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
   VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
   AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
-  ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport,
+  ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport, CheckupRun,
 } from "./types";
 
 /**
@@ -367,6 +367,13 @@ export const api = {
    *  refuses anything that is not one. */
   openLink: (url: string) => post<{ opened: string }>("/support/open", { url }),
   exportFile: (body: { filename: string; content: string }) => post<Exported>("/export", body),
+  /** Save or share a picture the page drew. */
+  exportImage: (filename: string, png: Blob) =>
+    request<Exported>(`/export/image?filename=${enc(filename)}`, {
+      method: "POST",
+      body: png,
+      headers: { "content-type": "image/png" },
+    }),
   /** A copy of everything this install has recorded, as one database file. */
   exportDatabase: (filename: string) => post<Exported>("/export/database", { filename }),
   /** What a settings profile would add or replace. Changes nothing. */
@@ -442,8 +449,17 @@ export const api = {
   identify: () => post<ToolResult<IdentifyData>>("/vehicles/identify"),
 
   /** The NHTSA vPIC reply kept for the connected vehicle. Never sends anything. */
+  /** How far the connected car's checkup has got, or what it found. */
+  checkup: () => request<CheckupRun>("/checkup"),
+  /** Start one. `everything` asks every computer even if that was done lately. */
+  startCheckup: (everything = false) => post<CheckupRun>("/checkup", { everything }),
+  /** Stop it, keeping what was read. */
+  stopCheckup: () => request<CheckupRun>("/checkup", { method: "DELETE" }),
+  /** Whether a checkup may look the car up online by itself. */
+  onlineSetting: () => request<{ lookup: boolean }>("/settings/online"),
+  setOnlineSetting: (lookup: boolean) => post<{ lookup: boolean }>("/settings/online", { lookup }),
   vpicStatus: () => request<{ cached: VpicHeld | null }>("/vehicles/vpic"),
-  /** Look the connected vehicle's VIN up with NHTSA vPIC. Sends the VIN unless a reply is kept. */
+  /** Look the connected vehicle's VIN up with NHTSA vPIC. Sends the VIN without its serial number, unless a reply is kept. */
   lookupVpic: (refresh = false) => post<VpicLookup>("/vehicles/vpic", { refresh }),
   /** Which OBDb signal set belongs to the connected vehicle. Never sends anything. */
   obdbStatus: () => request<ObdbStatus>("/vehicles/obdb"),

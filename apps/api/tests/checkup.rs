@@ -228,6 +228,7 @@ async fn a_car_checked_lately_gets_a_short_look() {
     assert_eq!(run["summary"]["complete"], false);
     assert_eq!(run["last_full"], first["summary"]["taken_at"]);
     assert_eq!(codes(&run), ["C0035-00", "U0121-87"]);
+    assert_eq!(run["summary"]["headline"]["text"], first["summary"]["headline"]["text"]);
     // Both are on the bus the short look covers, so they were read again.
     assert_eq!(run["summary"]["issues"][0]["read_earlier"], Value::Null);
     // What answered last time is read again, and nothing is looked up twice.
@@ -293,6 +294,54 @@ async fn stopping_frees_the_adapter_and_keeps_what_was_read() {
     assert_eq!(last["scan"], Value::Null, "{last}");
     let read = h.post("/modules/ECU_7E8/read", json!({ "signals": ["engine_rpm"] })).await;
     assert_eq!(read["success"], true, "{read}");
+}
+
+/// Asking every computer holds the adapter for minutes, so on the road the
+/// drive comes first. Somebody who presses the button anyway gets it.
+#[tokio::test]
+async fn a_moving_car_is_not_asked_everything() {
+    let h = Harness::start(Setup::default()).await;
+    h.post("/adapter/connect", json!({ "scenario": "driving" })).await;
+    h.post("/checkup", json!({})).await;
+    let run = h.until("finished", |s| s["running"] == false).await;
+    let computers = step(&run, "computers");
+    assert_eq!(computers["state"], "skipped", "{run}");
+    assert!(computers["detail"].as_str().unwrap().starts_with("Not while driving"), "{run}");
+    assert_eq!(run["summary"]["complete"], false);
+    assert!(h.store.checkup(VIN).unwrap().is_none());
+
+    h.post("/checkup", json!({ "everything": true })).await;
+    let run = h.until("finished", |s| s["running"] == false).await;
+    assert_eq!(step(&run, "computers")["state"], "done", "{run}");
+}
+
+#[tokio::test]
+async fn disconnecting_halfway_ends_it_and_does_not_wait_for_the_scan() {
+    let h =
+        Harness::start(Setup { latency: Duration::from_millis(15), ..Default::default() }).await;
+    h.post("/adapter/connect", json!({})).await;
+    h.post("/checkup", json!({})).await;
+    h.until("sweeping", |s| s["scan"]["asked"].as_u64() > Some(5)).await;
+    let asked_at = std::time::Instant::now();
+    h.leave().await;
+    assert!(asked_at.elapsed() < Duration::from_secs(5));
+    let run = h.until("ended", |s| s["running"] == false).await;
+    assert_eq!(run["scan"], Value::Null);
+    assert!(h.store.checkup(VIN).unwrap().is_none());
+}
+
+/// Key off: the adapter is there and the car is not.
+#[tokio::test]
+async fn a_car_that_does_not_answer_is_said_so() {
+    let h = Harness::start(Setup::default()).await;
+    h.post("/adapter/connect", json!({ "scenario": "bus-silent" })).await;
+    h.post("/checkup", json!({})).await;
+    let run = h.until("finished", |s| s["running"] == false).await;
+    assert_eq!(step(&run, "codes")["state"], "failed", "{run}");
+    let why = step(&run, "codes")["detail"].as_str().unwrap();
+    assert_eq!(why, "The car did not answer. Is the key on?");
+    assert_eq!(run["summary"], Value::Null);
+    assert!(h.asked.lock().unwrap().is_empty(), "nothing to look up without a VIN");
 }
 
 /// Other makes, another addressing scheme, and a car from before CAN.

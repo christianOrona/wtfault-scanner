@@ -60,7 +60,7 @@ pub struct Step {
 const STEPS: [(&str, &str); 5] = [
     ("identify", "Finding out which car this is"),
     ("lookup", "Looking it up online"),
-    ("codes", "Reading the engine's codes"),
+    ("codes", "Reading the main computers"),
     ("computers", "Checking every computer"),
     ("extras", "Trying extra readings"),
 ];
@@ -313,15 +313,15 @@ impl Job {
             return Ok(());
         }
 
-        // ---- the engine's own list, which every car has
+        // ---- the bus every car has, with the engine on it
         self.step("codes", StepState::Running, None);
-        let modules = self.read("finding the engine's computers", |s| s.scan_primary_modules(BY));
+        let modules = self.read("finding the main computers", |s| s.scan_primary_modules(BY));
         let modules = modules.await?;
         if !modules.success {
             self.step("codes", StepState::Failed, Some(plain_reason(&modules)));
             return Ok(());
         }
-        let codes = self.read("reading the engine's codes", |s| s.read_dtcs(None, BY)).await?;
+        let codes = self.read("reading the main computers", |s| s.read_dtcs(None, BY)).await?;
         let readiness = self.read("reading the engine light", |s| s.read_readiness(BY)).await?;
         let quick = self.summarise(None, &codes, &readiness, previous.as_ref()).await?;
         let found = codes.data.as_ref().and_then(|d| d["dtcs"].as_array()).map_or(0, |list| {

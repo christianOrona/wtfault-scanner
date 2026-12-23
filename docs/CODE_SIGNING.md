@@ -125,22 +125,27 @@ them has to be inferred.
   model list (`openrouter.ai/api/v1/models`, no key sent), at most once an hour
   while OpenRouter is in use, and the **Test** button checks the key at
   `openrouter.ai/api/v1/key`.
-- **To NHTSA's vPIC service**, when the person asks the application to look the
-  connected vehicle up: it sends the vehicle's VIN, and nothing else, over HTTPS
-  to `vpic.nhtsa.dot.gov`, a free public service of the US National Highway
-  Traffic Safety Administration, which answers with the make, model, model year,
-  engine and fuel type. It is only ever sent on request, never automatically.
-  The reply is kept on the computer against that VIN, so each VIN is looked up
-  once and later visits use the kept reply without sending anything; asking to
-  refresh sends the VIN again.
-- **To GitHub, for OBDb's community signal set**, when the person asks for it
-  after looking the vehicle up: a request over HTTPS to
-  `raw.githubusercontent.com` for the file OBDb publishes for that make and
-  model (for example `OBDb/Mazda-3`). The request names the make and model and
-  carries no VIN and nothing else about the vehicle or the person. GitHub
-  receives it under its own privacy policy. The file is kept on the computer
-  with its CC BY-SA 4.0 attribution, and a kept file is used without asking
-  again.
+- **To NHTSA's vPIC service**, when a car is connected that has not been looked
+  up before: the first eleven characters of its VIN, over HTTPS, to
+  `vpic.nhtsa.dot.gov`, a free public service of the US National Highway Traffic
+  Safety Administration, which answers with the make, model, model year, engine,
+  fuel and body. **The last six characters are the vehicle's serial number and
+  are not sent**, so the request says what kind of vehicle it is and not which
+  one. The reply is kept on the device against the whole VIN, so each vehicle is
+  looked up once.
+- **To GitHub, for OBDb's community signal set**, after that: a request over
+  HTTPS to `raw.githubusercontent.com` for the file OBDb publishes for that make
+  and model (for example `OBDb/Mazda-3`), and for the make when the model has
+  none. It carries no VIN and nothing else about the vehicle or the person.
+  GitHub receives it under its own privacy policy. The file is kept with its
+  CC BY-SA 4.0 attribution and asked for again after 30 days.
+- **To NHTSA's recall service**, after that: a request over HTTPS to
+  `api.nhtsa.gov` with the make, model and model year, and nothing else. The
+  list is kept and asked for again after seven days.
+
+  These three happen by themselves when a car is connected. **Settings >
+  Looking a car up > Only when I ask** turns that off, and then nothing is sent
+  unless the person presses **Look this car up** on the vehicle's card.
 - **To an address the person enters** when importing a vehicle profile from a
   URL: a request for that file, over HTTPS, with nothing attached.
 - **A problem report, when the person presses Send**: the report text exactly
@@ -170,10 +175,10 @@ In the user's application data folder (`%APPDATA%\ai-mechanic` on Windows):
 
 | | |
 |---|---|
-| `data\sessions.sqlite` | Every session: readings, fault codes, the adapter exchange behind them, VINs, recorded findings, imported as-built files, vPIC replies for VINs that were looked up. |
+| `data\sessions.sqlite` | Every session: readings, fault codes, the adapter exchange behind them, VINs, recorded findings, imported as-built files, vPIC replies for VINs that were looked up, recall lists by model, the last checkup of each car. |
 | `data\providers.json` | Model provider settings. API keys are stored in the operating system's credential store where one exists; the settings screen states where each key is actually kept. |
 | `data\logs\` | Application logs, used when reporting a problem. |
-| `data\profiles\` | Vehicle profile files the person added, and OBDb community signal sets fetched on request (in `catalog\obdb\`, each with its attribution file). |
+| `data\profiles\` | Vehicle profile files the person added, and OBDb community signal sets (in `catalog\obdb\`, each with its attribution file). |
 
 ### On Android
 

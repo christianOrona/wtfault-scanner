@@ -1,9 +1,10 @@
-import { lazy, Suspense, useState, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type { DecodedValue, Dtc, DtcData, ToolResult } from "../api/types";
 import { Glyph, instrument, scale } from "./Instruments";
 import { PageHeading } from "./shell/DesktopShell";
 import type { Tab } from "./shell/tabs";
+import type { BodyShape } from "../hologram/vehicles";
 import { FailedResult, Warnings, formatScalar } from "./primitives";
 const VehicleHologram = lazy(() => import("./VehicleHologram"));
 
@@ -33,6 +34,8 @@ export function Metrics({ values }: { values: DecodedValue[] }) {
 }
 
 export function DesktopInspection({
+  top,
+  shape,
   moduleKey,
   descriptor,
   onNavigate,
@@ -40,6 +43,10 @@ export function DesktopInspection({
   canRead,
   onEvidence,
 }: {
+  /** The checkup: the answer for the whole car, above one module's detail. */
+  top?: ReactNode;
+  /** What to draw the car as, when that is known. */
+  shape?: BodyShape;
   moduleKey: string | null;
   descriptor: string | null;
   onNavigate: (t: Tab) => void;
@@ -127,7 +134,7 @@ export function DesktopInspection({
         detail={
           time
             ? "Last snapshot at " + time + " · " + moduleKey
-            : "Read the selected module for faults and current measurements."
+            : "The whole car first. Below it, one computer at a time."
         }
       >
         <div className="row">
@@ -136,7 +143,6 @@ export function DesktopInspection({
             Full scan
           </button>
           <button
-            className="primary"
             disabled={busy || !moduleKey}
             onClick={read}
           >
@@ -145,6 +151,7 @@ export function DesktopInspection({
           </button>
         </div>
       </PageHeading>
+      {top}
       <div className="desk-split">
         <div className="card desk-map">
           <h2>Vehicle map</h2>
@@ -154,8 +161,10 @@ export function DesktopInspection({
               region={active?.part?.zone ?? active?.region ?? "unknown"}
               partId={active?.part?.id ?? null}
               what={active?.part?.name ?? active?.code ?? ""}
+              // Drawn again when the look-up says what kind of car it is.
+              key={shape ?? "any"}
               startShape={
-                descriptor?.includes("dpf-regen") ? "truck" : undefined
+                shape ?? (descriptor?.includes("dpf-regen") ? "truck" : undefined)
               }
             />
           </Suspense>

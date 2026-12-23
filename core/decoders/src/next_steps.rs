@@ -34,6 +34,7 @@ struct NextStepsFile {
     default: Advice,
     not_now: NotNow,
     warning_light: String,
+    safety: String,
 }
 
 /// The advice for every kind of failure.
@@ -43,6 +44,7 @@ pub struct NextSteps {
     default: Advice,
     not_now: NotNow,
     warning_light: String,
+    safety: String,
 }
 
 fn invalid(what: String) -> AimError {
@@ -82,7 +84,13 @@ impl NextSteps {
             default: file.default,
             not_now: file.not_now,
             warning_light: file.warning_light,
+            safety: file.safety,
         })
+    }
+
+    /// Say first that this one is about stopping, steering or airbags.
+    pub fn put_safety_first(&self, advice: &mut Advice) {
+        advice.steps.insert(0, self.safety.clone());
     }
 
     /// The advice for one fault.

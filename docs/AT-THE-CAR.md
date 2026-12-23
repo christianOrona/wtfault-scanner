@@ -59,14 +59,15 @@ The Mazda 3, or the 2023 Odyssey. What this tests is whether every empty
 result comes with an honest reason. A screen that shows nothing and says
 nothing is the bug to report, even if nothing crashed.
 
-1. Connect, identify. The make and year should settle from the VIN, shown in
-   the sidebar under *Vehicle*.
+1. Connect. The checkup runs by itself: it should name the car (year, make and
+   model), show its steps, and end in one answer. Time it, and note how many
+   computers answered.
 2. *Rescan*, then *Full scan*. Note how many modules each finds and on which
    bus.
 3. *Inspect* the engine module; *Live data* for a minute; *Guided tests* →
    *Warm idle* (petrol only).
-4. In the sidebar under *Vehicle*, look up the VIN (vPIC) and the signal set
-   (OBDb). Then *Settings on the car*: expect no settings listed, with a note
+4. Compare every reading under *This car also tells us* with the dash. Then
+   *Settings on the car*: expect no settings listed, with a note
    saying the catalogue has none for this make.
 5. *Inspect* → *What this module answers* → *Probe*, on each module. It reads
    only. A range it did not ask should say why.

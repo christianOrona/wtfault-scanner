@@ -166,13 +166,13 @@ export function AskPane({
       <div className="pane">
         <div className="card">
           {!phone&&<div className="desk-icon purple"><Glyph name="spark"/></div>}
-          <strong>No model is set up yet.</strong>
-          <p className="muted">{agent?.reason ?? "Add a provider to ask questions."}</p>
+          <strong>AI is not set up yet.</strong>
+          <p className="muted">Your mechanic is an AI model you choose. There is a free one, and it takes a minute to add.</p>
           <button className="primary" onClick={onOpenSettings}>Set one up</button>
           {/* Said, so "Ask your mechanic" does not look like it did nothing. */}
           {seed && seeded.current !== seed.id && (
             <p className="faint" style={{ marginTop: 10 }}>
-              Your question about these codes is waiting and will be sent as soon as a model is set up.
+              Your question about these codes is waiting and will be sent as soon as AI is set up.
             </p>
           )}
         </div>

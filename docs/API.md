@@ -17,7 +17,8 @@ cargo run -p aim-api -- --simulator --scenario dpf-regen
 Simulator scenarios: `healthy` (warm idle, nothing stored), `dpf-regen`
 (regeneration in progress, filter codes stored), `bus-silent` (adapter answers,
 vehicle does not), `parked` (key on, engine off — the state a configuration
-change is made in). `cargo run -p aim-api -- --list-scenarios` prints them.
+change is made in), `driving` (on the road, where a checkup leaves the adapter
+free). `cargo run -p aim-api -- --list-scenarios` prints them.
 
 Simulated vehicles, chosen with `--vehicle`: `f250` (the default, a diesel on
 11-bit CAN with a second bus), `odyssey` (a 2023 Honda, petrol, 29-bit CAN) and
@@ -304,7 +305,8 @@ now. Safe to poll, including in the middle of a scan.
   "default_scenario": "dpf-regen",
   "scenarios": [
     { "id": "healthy", "description": "Warm engine at idle, no stored codes, particulate filter loading normally" },
-    { "id": "parked",  "description": "Key on, engine off, parked: the state a configuration change is made in" }
+    { "id": "parked",  "description": "Key on, engine off, parked: the state a configuration change is made in" },
+    { "id": "driving", "description": "On the road at about 88 km/h (55 mph), no stored codes" }
   ],
   "active": { "session_id": "ses_...", "state": { "state": "ready" }, "adapter": "sim:dpf-regen" },
   "busy": null
@@ -812,13 +814,15 @@ reply already held, and the `POST` below is the only thing that asks for one.
   "cached": {
     "vin": "1FT7W2BT6KEC00001",
     "fetched_at": "2026-09-17T15:24:08.7211903Z",
-    "source_url": "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json",
+    "source_url": "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json",
     "decode": {
       "make": "FORD",
       "model": "F-250",
       "model_year": 2019,
       "engine": "6.7 L V8",
       "fuel": "Diesel",
+      "body": "Pickup",
+      "drive": "4WD",
       "warning": null
     }
   }
@@ -830,7 +834,7 @@ not been looked up, or because no single VIN has been established yet and so
 there is nothing to look one up by. Any field of `decode` can be `null`: only
 what vPIC actually has data for is filled in. `decode` as a whole is `null` when
 the kept reply no longer parses, and `warning` carries vPIC's own complaint
-about the VIN, typically a check digit it does not like. `source_url` is the
+about the VIN. `source_url` is the
 request that produced the reply, so a kept one stays traceable to where it came
 from.
 
@@ -854,23 +858,23 @@ disagrees with stays contested rather than overwriting what the bus said.
   "from_cache": false,
   "vin": "1FT7W2BT6KEC00001",
   "fetched_at": "2026-09-17T15:24:08.7211903Z",
-  "source_url": "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json",
+  "source_url": "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json",
   "decode": { "make": "FORD", "model": "F-250", "model_year": 2019,
               "engine": "6.7 L V8", "fuel": "Diesel", "warning": null }
 }
 ```
 
-**This is the one endpoint in this section that sends something off the
-machine,** and only when asked. With `refresh` false — the default, and what the
-body is for — a reply already held is returned as it stands, `from_cache: true`,
-and nothing is sent. Otherwise the VIN, and nothing else, goes over HTTPS to
+**This sends something off the machine.** With `refresh` false, a reply already
+held is returned as it stands, `from_cache: true`, and nothing is sent.
+Otherwise the first eleven characters of the VIN go over HTTPS to
 `vpic.nhtsa.dot.gov`, a free public service of the US National Highway Traffic
-Safety Administration. So each VIN costs one request ever, until somebody asks
-for `refresh: true`. Nothing is sent automatically, at connect or anywhere else.
+Safety Administration. The last six are the serial number, and are left out: the
+request names a kind of vehicle and not this one. A checkup makes this call by
+itself unless `POST /settings/online` turned that off.
 
 `409 precondition_failed` when no single VIN has been established: there is
 nothing to ask about. A service that cannot be reached, answers with anything
-other than success, or returns more than 512 KiB is `400 bad_request` with
+other than success, or returns more than 2 MiB is `400 bad_request` with
 nothing changed, and a reply that does not parse is refused and not kept — a
 failed lookup never costs what was already held.
 
@@ -922,17 +926,15 @@ what it adds is a list of things worth asking this model.
   "repository": "Ford-F-150",
   "path": "<profiles>/catalog/obdb/Ford-F-150.json",
   "source": "https://github.com/OBDb/Ford-F-150",
-  "loads_on_next_start": true
+  "make_level": false
 }
 ```
 
-That example is an F-150, not the simulated F-250: OBDb has a page for the
-F-250 with no signals recorded on it yet, which is one of the refusals below.
-`commands` is absent when a kept copy was used. The file is written to the
-profiles folder with a `<repository>.ATTRIBUTION.md` beside it — OBDb data is
-CC BY-SA 4.0 and the credit travels with the file — and `loads_on_next_start`
-is the honest bit: the decoder set is read at startup, so a set fetched now
-starts offering signals through `GET /catalog/signals` after a restart.
+`make_level` is true when OBDb had nothing for the model and the make's set was
+used. `commands` is null when a kept copy was used. The file is written to the
+profiles folder with a `<repository>.ATTRIBUTION.md` beside it: OBDb data is
+CC BY-SA 4.0 and the credit travels with the file. The connected vehicle can be
+asked with it at once.
 
 Keeping a set also records it against the vehicle's VIN as a finding, so the
 scorecard shows the gain and the next visit starts ahead of this one. The
@@ -941,13 +943,11 @@ the finding says plainly: a list of what to ask is not a measurement. That
 recording can never fail the fetch — a set that was kept is not reported as a
 failure because the note about it did not land.
 
-**This sends a request to GitHub, and only when asked** — the only call in this
-section that sends anything, and listed in `docs/CODE_SIGNING.md`. With
-`refresh` false — the default — a copy already kept is used as it stands,
-`from_cache: true`, and nothing is sent. Otherwise `raw.githubusercontent.com`
-is asked for that repository's `signalsets/v3/default.json`. The request names
-the make and model and carries **no VIN** and nothing else about the vehicle or
-the person.
+**This sends a request to GitHub**, listed in `docs/CODE_SIGNING.md`. With
+`refresh` false, a copy kept in the last 30 days is used as it stands,
+`from_cache: true`, and nothing is sent; an older one is asked for again, and
+kept if that does not work. The request names the make and model and carries
+**no VIN** and nothing else about the vehicle or the person.
 
 Two different `404 not_found` refusals, because they are different problems:
 OBDb has no repository for this model at all, or it has a page with no signals
@@ -958,6 +958,104 @@ and model are not established. Unreachable, any other unsuccessful status, or
 more than 2 MiB is `400 bad_request` with nothing changed, and a reply that is
 not a signal set is `decoder_input_invalid` — checked before anything is
 written, so a bad fetch never replaces a good kept copy.
+
+#### `GET /vehicles/recalls`
+
+The kept list of NHTSA recalls for vehicles of this make, model and year, or
+`{ "recalls": null }`. **Never touches the network**; a checkup fetches it.
+
+```json
+{
+  "recalls": {
+    "filed_under": ["F-250", "F-250 SD"],
+    "fetched_at": "2026-12-22T…",
+    "recalls": [{
+      "campaign": "19V808000", "component": "EXTERIOR LIGHTING:HEADLIGHTS",
+      "summary": "…", "consequence": "…", "remedy": "…",
+      "reported": "2019-11-12", "do_not_drive": false, "park_outside": false
+    }]
+  }
+}
+```
+
+**These are about the model and not about this vehicle.** One may not cover it,
+or may have been repaired; only NHTSA's own VIN check or a dealer can say. The
+most urgent come first. An empty `filed_under` means NHTSA knows no such name,
+which is not the same as no recalls: it files some models under another name.
+
+#### `POST /checkup` → check the connected car
+
+Starts the checkup the app runs on connecting, and answers at once with where it
+stands. One that is already running is returned as it is.
+
+```json
+{ "everything": false }
+```
+
+It reads the VIN, looks the car up, reads the codes of the computers on the main
+bus, asks every computer on every bus, and tries the community readings a person
+would recognise. Asking every computer takes minutes and holds the adapter, so
+without `everything` it is skipped when that was done in the last seven days or
+when the car is moving; what the last complete checkup found on those computers
+is then shown with its date. `409 no_active_session` when nothing is connected.
+
+#### `GET /checkup`
+
+How far it has got, or what it found. Answered at once, also during a scan.
+
+```json
+{
+  "running": false,
+  "problem": null,
+  "name": { "text": "2019 Ford F-250", "detail": "6.7 L V8, Diesel, 4WD",
+            "make": "Ford", "model": "F-250", "year": 2019, "body": "Pickup",
+            "looked_up": true },
+  "steps": [{ "id": "computers", "label": "Checking every computer",
+              "state": "done", "detail": "5 answered" }],
+  "scan": null,
+  "summary": {
+    "taken_at": "2026-12-22T…", "complete": true,
+    "headline": { "tone": "serious", "text": "1 active problem, 1 old note",
+                  "detail": "4 computers checked. 1 more did not share its faults." },
+    "issues": [{
+      "code": "C0035-00", "module": "ECU_768", "module_name": "Computer 768",
+      "title": "Fault at the wheels, brakes or suspension",
+      "failure_type": null, "standing": "active", "area": "safety",
+      "warning_light": false, "new": false, "read_earlier": null,
+      "advice": { "means": "…", "steps": ["…"] },
+      "region": "wheels", "part": null
+    }],
+    "computers": 4, "silent": 1, "engine_light": false, "gone": []
+  },
+  "extras": [{ "id": "odometer", "name": "Odometer", "value": 157473.0,
+               "unit": "km", "signal_id": "F250_ABS_ODO",
+               "from_catalog": "Ford-F-250", "verification": "unverified" }],
+  "recalls": { "…": "as GET /vehicles/recalls" },
+  "last_full": null,
+  "lookup_allowed": true
+}
+```
+
+- `steps[].id` is `identify`, `lookup`, `codes`, `computers` or `extras`;
+  `state` is `waiting`, `running`, `done`, `skipped` or `failed`. A step that
+  fails does not end the checkup. Losing the adapter does, and `problem` says so.
+- `scan` is set while every computer is being asked: `{ "reading", "bus",
+  "buses", "asked", "to_ask", "found" }`.
+- `summary` is worked out by rules, with no model. It is filled in after the main
+  computers and again at the end. `tone` is `ok`, `info`, `caution` or `serious`.
+  Nothing in it says a car is safe or sound.
+- `issues` are in the order to look at them. `standing` is `active`, `pending`
+  (seen once) or `stored`. `area` comes from the module before the code's
+  letter: a parking camera's `C` code is not a brake fault. `new` and `gone`
+  compare with the last complete checkup of the same VIN.
+- `extras` are community readings that decoded inside their own range and a
+  plausible one. **Never show one as a verified measurement.**
+
+#### `DELETE /checkup`
+
+Stops it, and any full scan, whoever started it. The adapter is free once the
+request on the wire has been answered. What was read is kept, and is not taken
+for a complete checkup.
 
 #### `GET /vehicles/scorecard?vin=`
 
@@ -1290,6 +1388,9 @@ Fault codes from one module. Primary-bus modules are read with services 03
   "modules_read": ["ECU_7E8"]
 }
 ```
+
+A code read over UDS also has `failing_now` and `warning_lamp`; both are null for
+the OBD-II services, which do not say.
 
 A three-byte code (`C1001-78`) also has `failure_type`: how it failed, in
 words, from its last two digits. It is null when the code has none, when they
@@ -2735,6 +2836,13 @@ and the number is not being shared, so it does not report the VIN as unreadable.
 
 ---
 
+#### `GET /settings/online`, `POST /settings/online`
+
+`{ "lookup": true }`: whether a checkup may look the car up by itself. On until
+somebody turns it off. Off, a checkup sends nothing and uses what is already
+kept; `POST /vehicles/vpic` and `POST /vehicles/obdb` still work, because
+calling one is asking.
+
 ### Updates
 
 Releases come from the project's GitHub releases, and the download URL is
@@ -2878,6 +2986,12 @@ writing and needs no log file beside it. Bring it into another install with
 `scripts\dev-core.ps1 -Db <file>`. **Nothing in it is withheld, VINs
 included.** Provider API keys are not in this database. An export under a name
 already used replaces that file.
+
+#### `POST /export/image?filename=`
+
+Saves or shares a picture the page drew. The body is the PNG, sent as
+`Content-Type: image/png`, up to 4 MB; anything else is `400`. The answer is
+the same as `POST /export`.
 
 #### `POST /import/database`
 
@@ -3185,8 +3299,8 @@ nothing connected.
 }
 ```
 
-`model` comes from a vPIC reply already cached for that VIN; nothing is
-fetched here.
+`make`, `model` and `year` come from a vPIC reply already kept for that VIN, and
+otherwise from the VIN itself; nothing is fetched here.
 
 `PATCH /api/v1/garage/{id}` `{ "nickname": "Work truck" }` names a car; null or
 blank clears the name. At most 60 characters.
@@ -3272,8 +3386,9 @@ Server → client:
 GET  /health                              → is the server up, what is connected
 GET  /adapters/ports?probe=true           → let the user pick a COM port
 POST /adapter/connect {port|scenario}     → session starts; render caveats + degraded state
-POST /vehicles/identify                   → VIN header
-POST /modules                             → module list for the sidebar
+POST /checkup                             → names the car, checks it, ranks what it found
+GET  /checkup   (poll while running)      → steps, then the answer and what to do
+GET  /modules                             → module list, once it has ended
 GET  /adapter   (poll)                    → connection state; `busy` for anything long
 GET  /modules/ECU_7E8/dtcs                → codes
 GET  /modules/ECU_7E8/signals             → build the live-data picker

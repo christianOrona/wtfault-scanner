@@ -106,13 +106,13 @@ export function AppBar({
         className={`appbar-chip appbar-conn ${connection.cls}`}
         onClick={onConnection}
         aria-haspopup="dialog"
-        aria-label={`${connection.label}${noModel ? ", assistant has no model" : ""}. Connection details`}
+        aria-label={`${connection.label}${noModel ? ", AI not set up" : ""}. Connection details`}
       >
         <span className={`dot ${connection.cls}`} />
         <span className="appbar-chip-text">{connection.label}</span>
         {/* Two separate facts, as on the desktop header: the adapter can be
             perfect with no model set up, and the other way round. */}
-        {noModel && <span className="appbar-nomodel">no model</span>}
+        {noModel && <span className="appbar-nomodel">no AI</span>}
       </button>
     </header>
   );
@@ -279,7 +279,7 @@ export function MoreScreen({
 /* ------------------------------------------------------------------ */
 
 const OFFLINE_LINE: Partial<Record<PhoneDest, string>> = {
-  check: "Plug the adapter in, turn the key on, and connect. The assistant then checks the whole car and writes you a report.",
+  check: "Plug the adapter in, turn the key on, and connect. The app then checks the car and tells you what matters first.",
   codes: "Fault codes are read from the car itself, so this needs a connection.",
   live: "Live readings come from the car while it runs, so this needs a connection.",
   ask: "The assistant answers from what it reads off the car, so connect first.",
@@ -523,10 +523,10 @@ export function ConnectionSheet({
           <>
             <div className="conn-line">
               <span className="dot failed" />
-              <span>No model</span>
+              <span>AI is not set up</span>
             </div>
             <div className="conn-detail">
-              {agent?.reason ?? "No model provider is set up. App settings > Model providers."}
+              Only the report and Ask need it. Add one in App settings.
             </div>
           </>
         )}

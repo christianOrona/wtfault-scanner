@@ -2,8 +2,8 @@
 //!
 //! OBDb publishes one repository per make and model, named like `Ford-F-150`
 //! or `Mazda-3`, each holding `signalsets/v3/default.json`. Nothing here
-//! fetches anything: it only works out the names, so the fetch can stay on
-//! request only and be tested without a network.
+//! fetches anything: it only works out the names, so whoever does
+//! can be tested without a network.
 
 use aim_types::{AimError, AimResult, ErrorCode};
 use std::path::{Path, PathBuf};

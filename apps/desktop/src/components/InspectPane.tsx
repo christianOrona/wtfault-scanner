@@ -15,7 +15,7 @@ import type {Tab} from "./shell/tabs";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "../api/client";
 import type {
-  AgentStatus, ClaimSource, Finding, InspectResponse, Report, ScanPurpose, TraceEntry,
+  AgentStatus, CheckupIssue, ClaimSource, Finding, InspectResponse, Report, ScanPurpose, TraceEntry,
 } from "../api/types";
 import { ErrorBanner, Spinner } from "./primitives";
 import { useAgentProgress, type ProgressLine } from "../hooks/useAgentProgress";
@@ -28,6 +28,9 @@ import { ReadinessCard } from "./ReadinessCard";
 import { PaneIntro } from "../explain";
 import { WhereItIs } from "./WhereItIs";
 import { ActionMenu, Disclosure, Hint, PhoneActions } from "./phone";
+import { Checkup, checkupAction, type CheckupView } from "./Checkup";
+import type { CheckupControl } from "../hooks/useCheckup";
+import { shapeFor } from "./bodyShape";
 import { useIsPhone } from "../hooks/useIsPhone";
 
 /**
@@ -95,6 +98,7 @@ const SOURCE: Record<ClaimSource, { label: string; title: string }> = {
 };
 
 export function InspectPane({
+  checkup,onAskIssue,
   onNavigate,onCount,canRead,
   agent,
   connected,
@@ -106,6 +110,9 @@ export function InspectPane({
   descriptor,
   moduleKey,
 }: {
+  /** The checkup of the connected car, which this screen opens on. */
+  checkup: CheckupControl;
+  onAskIssue: (issue: CheckupIssue) => void;
   onNavigate:(t:Tab)=>void;onCount:(n:number)=>void;canRead:boolean;
   agent: AgentStatus | null;
   connected: boolean;
@@ -169,24 +176,43 @@ export function InspectPane({
 
   const backToChecks = () => { setResult(null); setError(null); share.reset(); };
 
+  const [view, setView] = useState<CheckupView>(null);
+  // What was open was about the car that was connected.
+  useEffect(() => setView(null), [sessionId]);
+  const checkupCard = connected && (
+    <Checkup
+      control={checkup}
+      view={view}
+      onView={setView}
+      onAsk={onAskIssue}
+      onFullScan={() => onNavigate("fullscan")}
+    />
+  );
+  /** The phone's one sticky button on this screen, unless a report is up. */
+  const main = checkupAction(checkup, setView);
+  const checking = !!checkup.run?.running;
   const overview=!phone&&!running&&!result&&<DesktopInspection key={JSON.stringify([sessionId,moduleKey])}
-    {...{moduleKey,descriptor,onNavigate,onCount,canRead,onEvidence}}/>;
+    top={checkupCard} shape={shapeFor(checkup.run?.name?.body)} {...{moduleKey,descriptor,onNavigate,onCount,canRead,onEvidence}}/>;
   if (!agent?.ready) {
     return (
       <div className="pane">
-      {overview}
-        <div className="card">
-          <strong>No model is set up yet.</strong>
-          <p className="muted" style={phone ? { marginBottom: 0 } : undefined}>
-            {agent?.reason ?? "The agent needs a model provider before it can explain anything."}
+        {phone && checkupCard}
+        {overview}
+        <div className="card pc-ai-card">
+          <strong>Want it explained in full?</strong>
+          <p className="muted">
+            An AI model can read the car and write a report, and answer your questions. There is a
+            free one. Everything above works without it.
           </p>
-          {!phone && <button className="primary" onClick={onOpenSettings}>Set one up</button>}
+          <button onClick={onOpenSettings}>Set up AI</button>
         </div>
         {/* The quick checks are the app's own reads and need no model, so a
             missing model hides only the inspection, not them. */}
         {connected && <QuickChecks moduleKey={moduleKey} onEvidence={onEvidence} phone={phone} />}
         <PhoneActions>
-          <button className="primary" onClick={onOpenSettings}>Set up a model</button>
+          <button className={checking ? undefined : "primary"} onClick={main.run} disabled={!connected}>
+            {main.label}
+          </button>
         </PhoneActions>
       </div>
     );
@@ -194,19 +220,23 @@ export function InspectPane({
 
   return (
     <div className="pane">
+      {phone && !running && !result && checkupCard}
       {overview}
       <PaneIntro kind="concept" id="inspection" />
       {/* On a phone: one sentence and the cost behind a tap, and the button
           pinned at the bottom instead of in this header. */}
       {phone && !running && !result && (
         <div className="card pc-ai-card">
-          <strong>AI inspection</strong>
+          <strong>AI report</strong>
           <div className="muted" style={{ marginTop: 2 }}>
             Your AI model reads the vehicle and writes up what it found in plain words.
           </div>
+          <button className="pc-ai-run" onClick={() => void run()} disabled={!connected || checking}>
+            Write a report
+          </button>
           <Disclosure summary="What it costs, and when you need it">
-            It spends AI requests, usually 10 to 30. You do not need it to see faults: the Whole
-            car scan under Codes reads every computer with no AI at all. Set whether this is your
+            It spends AI requests, usually 10 to 30. You do not need it to see faults: the checkup
+            above reads every computer with no AI at all. Set whether this is your
             vehicle or one you are considering in Settings - it changes what the report is
             written for.
           </Disclosure>
@@ -237,10 +267,10 @@ export function InspectPane({
               Back to checks
             </button>
           )}
-          <button className="primary" onClick={() => void run()} disabled={running || !connected}>
+          <button onClick={() => void run()} disabled={running || !connected || checking}>
             {running
               ? <Spinner label={`Inspecting… ${elapsed}s`} />
-              : result ? "Inspect again" : "Inspect this vehicle"}
+              : result ? "Inspect again" : "Write a report"}
           </button>
         </div>
       </div>}
@@ -360,8 +390,12 @@ export function InspectPane({
             {share.saving ? <Spinner label="Opening" /> : "Share report"}
           </button>
         ) : (
-          <button className="primary" onClick={() => void run()} disabled={!connected}>
-            {result ? "Inspect again" : "Inspect this vehicle"}
+          <button
+            className={checking && !result ? undefined : "primary"}
+            onClick={() => (result ? void run() : main.run())}
+            disabled={!connected}
+          >
+            {result ? "Inspect again" : main.label}
           </button>
         )}
       </PhoneActions>

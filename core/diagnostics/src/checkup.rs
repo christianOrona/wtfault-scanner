@@ -176,6 +176,31 @@ fn area(code: &str, module_name: &str) -> Area {
     Area::Comfort
 }
 
+/// A name in the middle of a sentence. `NOx sensor` keeps its capitals.
+fn lower_first(name: &str) -> String {
+    let mut chars = name.chars();
+    match (chars.next(), chars.clone().next()) {
+        (Some(first), Some(second)) if !second.is_uppercase() => {
+            first.to_lowercase().collect::<String>() + chars.as_str()
+        }
+        _ => name.to_string(),
+    }
+}
+
+/// Where a fault is, for a title, when that is all the standard says of it.
+fn place(region: &Value) -> Option<&'static str> {
+    Some(match region.as_str()? {
+        "engine_bay" => "in the engine bay",
+        "exhaust" => "in the exhaust",
+        "fuel_system" => "in the fuel system",
+        "transmission" => "in the transmission",
+        "cabin" => "inside the car",
+        "wheels" => "at the wheels, brakes or suspension",
+        "electrical" => "in the battery and charging system",
+        _ => return None,
+    })
+}
+
 struct Builder<'a> {
     steps: &'a NextSteps,
     names: BTreeMap<String, (String, String)>,
@@ -206,7 +231,10 @@ impl Builder<'_> {
                 if more_active || (warning_light && !same.warning_light) {
                     let light = warning_light || same.warning_light;
                     let active = more_active || same.standing == Standing::Active;
-                    let advice = self.steps.advice(failure_byte(&same.code), active, light);
+                    let mut advice = self.steps.advice(failure_byte(&same.code), active, light);
+                    if active && same.area == Area::Safety {
+                        self.steps.put_safety_first(&mut advice);
+                    }
                     let same = &mut self.issues[i];
                     same.warning_light = light;
                     if more_active {
@@ -222,15 +250,21 @@ impl Builder<'_> {
         let title = match (text(&fault["description"]), &failure_type) {
             (Some(d), _) => d,
             (None, Some(f)) => format!("{module_name}: {f}"),
-            (None, None) => format!("{module_name} reported {code}"),
+            (None, None) => match (text(&fault["part"]["name"]), place(&fault["region"])) {
+                (Some(part), _) => format!("Fault with the {}", lower_first(&part)),
+                (None, Some(place)) => format!("Fault {place}"),
+                (None, None) => format!("{module_name} reported {code}"),
+            },
         };
+        let active = standing == Standing::Active;
+        let area = area(&code, &module_name);
+        let mut advice = self.steps.advice(failure_byte(&code), active, warning_light);
+        if active && area == Area::Safety {
+            self.steps.put_safety_first(&mut advice);
+        }
         self.issues.push(Issue {
-            area: area(&code, &module_name),
-            advice: self.steps.advice(
-                failure_byte(&code),
-                standing == Standing::Active,
-                warning_light,
-            ),
+            area,
+            advice,
             code,
             module: module.to_string(),
             module_name,
@@ -313,12 +347,17 @@ pub fn summarise(reads: &Reads<'_>, previous: Option<&Summary>, steps: &NextStep
             // Service 03 is what the car has confirmed and lights the lamp for.
             // A permanent code outlives its repair until the car has tested
             // itself again, so on its own it is a note and not a fault.
-            let standing = match dtc["status"].as_str() {
-                Some("confirmed") => Standing::Active,
-                Some("pending") => Standing::Pending,
+            // A module asked over UDS says for each whether it is happening now,
+            // and then that is the answer.
+            let light = dtc["warning_lamp"].as_bool().unwrap_or(false);
+            let standing = match (dtc["status"].as_str(), dtc["failing_now"].as_bool()) {
+                (_, Some(true)) => Standing::Active,
+                _ if light => Standing::Active,
+                (Some("confirmed"), None) => Standing::Active,
+                (Some("pending"), _) => Standing::Pending,
                 _ => Standing::Stored,
             };
-            b.add(&module, dtc, standing, false);
+            b.add(&module, dtc, standing, light);
         }
     }
 
@@ -698,6 +737,24 @@ mod tests {
         assert_eq!(s.headline.text, "3 active problems, 1 old note");
         assert_eq!(s.headline.tone, Tone::Serious);
         assert_eq!(s.issues[0].title, "Computer 768 reported C0035-00");
+        assert!(s.issues[0].advice.steps[0].contains("brakes, steering or airbags"));
+        assert!(!s.issues[1].advice.steps[0].contains("airbags"));
+    }
+
+    /// With no words for the code, where the standard puts it is still something.
+    #[test]
+    fn a_fault_nobody_described_is_named_by_its_part_or_its_place() {
+        let mut placed = fault("C0035-00", true, false, None);
+        placed["region"] = json!("wheels");
+        let mut part = fault("P2200-00", true, false, None);
+        part["part"] = json!({ "name": "NOx sensor" });
+        let s = sum(
+            Some(&scan(vec![module("ECU_768", "Module at 768", vec![placed, part])])),
+            None,
+            None,
+        );
+        assert_eq!(s.issues[0].title, "Fault at the wheels, brakes or suspension");
+        assert_eq!(s.issues[1].title, "Fault with the NOx sensor");
     }
 
     /// Asked two ways, an engine module gives the same fault twice.
@@ -800,6 +857,24 @@ mod tests {
         assert_eq!(s.issues[0].read_earlier.as_deref(), Some(before.taken_at.as_str()));
         assert_eq!(s.gone, ["P0420-00"]);
         assert!(s.headline.detail.ends_with("The rest is from the last full checkup."));
+    }
+
+    /// The short look reads a brake module over UDS as well, and an old note
+    /// there is as old as it is in the full one.
+    #[test]
+    fn an_old_note_is_old_whichever_way_it_was_read() {
+        let read = |failing: bool| {
+            let codes = result(
+                "read_dtcs",
+                json!({ "modules_read": ["ECU_768"], "dtcs": [
+                    { "code": "U0121-87", "status": "confirmed", "module": "ECU_768",
+                      "failing_now": failing, "warning_lamp": false },
+                ]}),
+            );
+            sum(None, Some(&codes), None).issues[0].standing
+        };
+        assert_eq!(read(false), Standing::Stored);
+        assert_eq!(read(true), Standing::Active);
     }
 
     #[test]

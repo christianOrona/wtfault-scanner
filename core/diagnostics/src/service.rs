@@ -735,6 +735,13 @@ pub struct DtcReport {
     /// a standard one. Only three-byte codes (`C1001-78`) carry it.
     #[serde(default)]
     pub failure_type: Option<String>,
+    /// Whether it is happening right now, when the module says. The OBD-II code
+    /// services do not say; a module read over UDS does, for each code.
+    #[serde(default)]
+    pub failing_now: Option<bool>,
+    /// Whether the module asks for a warning light for this one, when it says.
+    #[serde(default)]
+    pub warning_lamp: Option<bool>,
     /// Whether the description came from a validated entry.
     pub verification: aim_types::VerificationStatus,
     /// Whether this is a generic SAE code rather than manufacturer-specific.
@@ -5862,6 +5869,8 @@ impl DiagnosticService {
                         description: info.description,
                         structural_summary: info.structural_summary,
                         failure_type: None,
+                        failing_now: None,
+                        warning_lamp: None,
                         verification: info.verification,
                         is_generic: info.is_generic,
                         region: placed.region,
@@ -8389,6 +8398,8 @@ impl DiagnosticService {
                 .map(|i| i.structural_summary.clone())
                 .unwrap_or_default(),
             failure_type: self.failure_type_of(d),
+            failing_now: Some(d.test_failed()),
+            warning_lamp: Some(d.warning_indicator_requested()),
             verification: info
                 .as_ref()
                 .map(|i| i.verification)

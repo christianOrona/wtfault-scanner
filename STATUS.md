@@ -285,6 +285,18 @@ at all) was measured against.
 **Fixed.** Signed ids compare signed; a limit at the end of the range is no
 limit. Same truck: 0 failing, 1 marginal, a genuinely two-sided boost test.
 
+### Community signals were misread wherever a reply holds more than one
+
+Found on 2026-12-22 by reading OBDb's own schema and tools beside ours. A value
+that starts part way through a reply was read as one bit: 102 of the 110 signals
+for the Odyssey, 267 of 582 for the Camry. 29-bit addresses, which OBDb writes
+short (`DA26`), were sent as they stood. A year range with a gap in it matched no
+year. "No value" markers were shown as readings.
+
+**Fixed,** with a test for each from OBDb's own entries. Not yet read on a real
+Honda. The 74 confirmed on the F-250 in September start at the beginning of
+their reply, which is why none of this showed there.
+
 ### Community signals were never asked on the bus their module is on
 
 Every OBDb definition was sent from the primary bus. On the F-250 the body
@@ -376,11 +388,17 @@ removed, not yet against the 2012 truck.
   rate itself; confidence is computed from what a finding cites.
 - **Adversarial replay tests.** A scripted provider replays a badly-behaved
   model so the guarantees can be tested without spending API credit.
-- **Two outside sources, on request only.** NHTSA vPIC decodes a VIN to make,
-  model, year, engine and fuel — the things the VIN standard does not encode and
-  this project will not guess at. OBDb supplies community signal definitions for
-  that make and model. Each is a button that says what it sends before it sends
-  it, and each reply is kept, so the same question is never asked twice.
+- **A checkup on connecting, with no model.** The core names the car, reads the
+  main computers, asks every computer, and ranks what it found into one answer
+  with what to do next (`core/diagnostics/src/checkup.rs`). Every computer is
+  asked by itself only once a week and never while moving, because it holds the
+  adapter for minutes. Run on all three virtual vehicles with real look-ups;
+  **not yet on a real car**, so how long it takes there is not known.
+- **Three outside sources, asked on connecting.** NHTSA vPIC for the model,
+  engine and body, OBDb for what else that model answers, NHTSA's recall service
+  for that model and year. The VIN is sent without its serial number. On unless
+  turned off in Settings; every reply is kept. This replaced "on request only":
+  the button was pressed every time, and OBDb's answer reached no screen.
 - **Knowledge kept against the VIN, and a number for it.** What a visit
   establishes — the protocol it reached the vehicle on, the PIDs each module
   supports, what each module reports about itself, a module that refused a read

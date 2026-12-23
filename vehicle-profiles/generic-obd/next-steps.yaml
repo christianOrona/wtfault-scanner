@@ -85,3 +85,6 @@ not_now:
 
 # Shown first, whatever the fault, when the car asks for its warning light.
 warning_light: "The car is asking for a warning light for this one. Have it looked at soon. If a red light is on, or the engine light is flashing, stop where it is safe and do not drive on."
+
+# Shown first for an active fault in the brakes, steering or airbags.
+safety: "This is about the brakes, steering or airbags, so have it checked soon and before a long trip. If the pedal, the steering or the way the car stops feels different, do not drive it."
