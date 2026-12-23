@@ -10,8 +10,14 @@
 //! # What it promises
 //!
 //! - **Nothing already here is replaced by something older.** A session this
-//!   database already holds in full is left alone. A finding, an as-built file
-//!   or a VIN lookup is replaced only by a newer one.
+//!   database already holds in full is left alone. An as-built file or a VIN
+//!   lookup is replaced only by a newer one.
+//! - **No fact about a vehicle is lost.** Both devices' facts are kept, with
+//!   when each device saw them and what was decided about them. Which is shown
+//!   is worked out afterwards, from all of them: see [`crate::ledger`].
+//! - **What a person undid stays undone.** A car folded into another does not
+//!   come back empty, and a file somebody removed is only replaced by one
+//!   imported since.
 //! - **Importing twice adds nothing the second time.** A session is known by
 //!   its id and an event by its place in the session, so the same file, or a
 //!   later export from the same phone, is safe to bring in again.
@@ -36,7 +42,7 @@ use std::path::Path;
 /// Spelled out rather than `SELECT *` so that a column added by a later
 /// migration cannot be dropped on the way in without anyone noticing: a test
 /// compares this list with the schema and fails when they part.
-const CARRIED: &[(&str, &[&str])] = &[
+pub(crate) const CARRIED: &[(&str, &[&str])] = &[
     (
         "vehicles",
         &[
@@ -50,6 +56,7 @@ const CARRIED: &[(&str, &[&str])] = &[
             "transmission",
             "discovered_at",
             "nickname",
+            "nickname_at",
         ],
     ),
     ("sessions", &["id", "vehicle_id", "started_at", "ended_at", "label"]),
@@ -162,24 +169,39 @@ const CARRIED: &[(&str, &[&str])] = &[
         &["id", "session_id", "vehicle_id", "module_key", "label", "taken_at", "capture"],
     ),
     ("as_built", &["vin", "imported_at", "source", "data"]),
+    ("knowledge_facts", &["id", "vin", "subject", "outcome", "claim", "evidence", "authority"]),
     (
-        "vehicle_knowledge",
+        "knowledge_sightings",
+        &["fact_id", "device_id", "first_seen_at", "last_seen_at", "session_id"],
+    ),
+    (
+        "knowledge_decisions",
         &[
+            "id",
             "vin",
             "subject",
-            "outcome",
-            "claim",
-            "evidence",
-            "authority",
-            "observed_at",
-            "session_id",
+            "action",
+            "facts",
+            "notes",
+            "reason",
+            "decided_by",
+            "decided_at",
+            "device_id",
+            "target",
         ],
     ),
+    ("devices", &["id", "name", "updated_at"]),
+    ("vehicle_merges", &["from_id", "into_id", "into_vin", "merged_at"]),
+    ("forgotten", &["kind", "key", "forgotten_at"]),
     ("vpic_replies", &["vin", "fetched_at", "source_url", "body"]),
     ("dashboard_layouts", &["vehicle_key", "tiles", "updated_at"]),
     ("checkups", &["vin", "taken_at", "body"]),
     ("online_replies", &["subject", "fetched_at", "source_url", "body"]),
 ];
+
+/// Tables an import leaves alone, because they are about one device.
+#[cfg(test)]
+const NOT_CARRIED: &[&str] = &["sync_files"];
 
 /// What an import added, or would add.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -207,12 +229,14 @@ pub struct ImportSummary {
     pub dtcs_added: u64,
     /// Configuration captures added.
     pub captures_added: u64,
-    /// Findings about a vehicle that this database did not have.
+    /// Facts about a vehicle that this database did not have.
     pub findings_added: u64,
-    /// Findings replaced by a newer one from the file.
+    /// Facts it had, which the file has seen since.
     pub findings_updated: u64,
-    /// Findings left alone because the one here is the newer.
+    /// Facts in the file that say nothing new here.
     pub findings_kept: u64,
+    /// Decisions about facts, made on another device.
+    pub decisions_added: u64,
     /// As-built files and VIN lookups taken, new or newer.
     pub vehicle_records_taken: u64,
 }
@@ -226,6 +250,7 @@ impl ImportSummary {
             && self.captures_added == 0
             && self.findings_added == 0
             && self.findings_updated == 0
+            && self.decisions_added == 0
             && self.vehicle_records_taken == 0
     }
 }
@@ -266,7 +291,19 @@ impl SessionStore {
         file: impl AsRef<Path>,
         dry_run: bool,
     ) -> AimResult<ImportSummary> {
-        let file = file.as_ref();
+        self.import_from(file.as_ref(), dry_run, false)
+    }
+
+    /// As [`SessionStore::import_database`], for a file from the sync folder.
+    ///
+    /// The difference is one of trust. The file says which device saw each
+    /// fact, and this device's own sightings are what decide whether a module
+    /// may be written to, so nothing in the file may speak for this device.
+    pub fn import_synced(&self, file: impl AsRef<Path>) -> AimResult<ImportSummary> {
+        self.import_from(file.as_ref(), false, true)
+    }
+
+    fn import_from(&self, file: &Path, dry_run: bool, synced: bool) -> AimResult<ImportSummary> {
         let target = file
             .to_str()
             .ok_or_else(|| refused(format!("{} is not a UTF-8 path", file.display())))?;
@@ -275,12 +312,13 @@ impl SessionStore {
         }
         prepare(file)?;
 
+        let me = self.device_id();
         let conn = self.lock()?;
         // The file is somebody's upload. Nothing in its schema gets to run
         // anything of ours.
         conn.pragma_update(None, "trusted_schema", "OFF").map_err(storage)?;
         conn.execute("ATTACH DATABASE ?1 AS src", [target]).map_err(storage)?;
-        let merged = merge(&conn, dry_run);
+        let merged = merge(&conn, dry_run, synced.then_some(me.as_str()));
         // Outside the transaction, which has ended either way by now.
         let _ = conn.execute_batch("DETACH DATABASE src");
         merged
@@ -341,7 +379,9 @@ fn count(conn: &Connection, table: &str) -> AimResult<u64> {
 }
 
 /// The whole merge, in one transaction that a preview rolls back.
-fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
+///
+/// `not_as` is this device, when the file may not speak for it.
+fn merge(conn: &Connection, dry_run: bool, not_as: Option<&str>) -> AimResult<ImportSummary> {
     let tx = conn.unchecked_transaction().map_err(storage)?;
     let mut summary = ImportSummary::default();
 
@@ -359,12 +399,16 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
     // ---- vehicles ---------------------------------------------------------
     // The VIN is the vehicle. Two devices that each met the same truck gave it
     // two row ids, and everything from the file is filed under the one here.
-    let before = count(&tx, "vehicles")?;
+    let vehicles_before = count(&tx, "vehicles")?;
     tx.execute_batch(
         "INSERT INTO import_vehicle (src_id, local_id)
              SELECT s.id, m.id FROM src.vehicles s
              JOIN main.vehicles m ON m.vin = s.vin
              WHERE s.vin IS NOT NULL;
+         -- One that came from here, or was brought in before, has the same id.
+         INSERT OR IGNORE INTO import_vehicle (src_id, local_id)
+             SELECT s.id, s.id FROM src.vehicles s
+             WHERE s.id IN (SELECT id FROM main.vehicles);
 
          -- What the other device worked out and this one has not: a model
          -- settled by a VIN lookup made there, say. Never the other way.
@@ -375,13 +419,28 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
              trim         = COALESCE(trim,         (SELECT s.trim         FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
              engine       = COALESCE(engine,       (SELECT s.engine       FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
              transmission = COALESCE(transmission, (SELECT s.transmission FROM src.vehicles s WHERE s.vin = main.vehicles.vin)),
-             -- A name given here wins; one given only there is taken.
-             nickname     = COALESCE(nickname,     (SELECT s.nickname     FROM src.vehicles s WHERE s.vin = main.vehicles.vin))
+             -- A name from before names were dated: one given only there is
+             -- taken, and one given here stays.
+             nickname     = CASE WHEN nickname_at IS NULL
+                                 THEN COALESCE(nickname, (SELECT s.nickname FROM src.vehicles s WHERE s.vin = main.vehicles.vin))
+                                 ELSE nickname END
          WHERE vin IN (SELECT vin FROM src.vehicles WHERE vin IS NOT NULL);
 
+         -- The newest naming wins, clearing a name included.
+         UPDATE main.vehicles SET (nickname, nickname_at) =
+                (SELECT s.nickname, s.nickname_at FROM import_vehicle v
+                 JOIN src.vehicles s ON s.id = v.src_id WHERE v.local_id = main.vehicles.id)
+         WHERE EXISTS (SELECT 1 FROM import_vehicle v
+                 JOIN src.vehicles s ON s.id = v.src_id
+                 WHERE v.local_id = main.vehicles.id AND s.nickname_at IS NOT NULL
+                   AND (main.vehicles.nickname_at IS NULL
+                        OR julianday(s.nickname_at) > julianday(main.vehicles.nickname_at)));
+
          INSERT INTO main.vehicles
-                (id, vin, make, model, year, trim, engine, transmission, discovered_at, nickname)
-             SELECT id, vin, make, model, year, trim, engine, transmission, discovered_at, nickname
+                (id, vin, make, model, year, trim, engine, transmission, discovered_at,
+                 nickname, nickname_at)
+             SELECT id, vin, make, model, year, trim, engine, transmission, discovered_at,
+                    nickname, nickname_at
              FROM src.vehicles s
              WHERE s.id NOT IN (SELECT src_id FROM import_vehicle)
                AND s.id NOT IN (SELECT id FROM main.vehicles);
@@ -390,7 +449,6 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
              SELECT id, id FROM src.vehicles;",
     )
     .map_err(storage)?;
-    summary.vehicles_added = count(&tx, "vehicles")? - before;
 
     // ---- which sessions ---------------------------------------------------
     let candidates: Vec<(String, bool, i64, i64)> = {
@@ -610,20 +668,8 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
     .map_err(storage)?;
     summary.captures_added = count(&tx, "config_captures")? - before;
 
-    // A finding about the same thing supersedes the older one, which is the
-    // rule this table already keeps on one device. Across two, the newer is
-    // whichever was observed later, wherever that was.
-    let (newer, older): (i64, i64) = tx
-        .query_row(
-            "SELECT COALESCE(SUM(julianday(s.observed_at) >  julianday(m.observed_at)), 0),
-                    COALESCE(SUM(julianday(s.observed_at) <= julianday(m.observed_at)), 0)
-             FROM src.vehicle_knowledge s
-             JOIN main.vehicle_knowledge m ON m.vin = s.vin AND m.subject = s.subject",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .map_err(storage)?;
-    let before = count(&tx, "vehicle_knowledge")?;
+    merge_knowledge(&tx, &mut summary, not_as)?;
+
     let records_before = count(&tx, "as_built")? + count(&tx, "vpic_replies")?;
     let records_newer: i64 = tx
         .query_row(
@@ -636,21 +682,7 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
         )
         .map_err(storage)?;
     tx.execute_batch(
-        "INSERT INTO main.vehicle_knowledge
-                (vin, subject, outcome, claim, evidence, authority, observed_at, session_id)
-             SELECT vin, subject, outcome, claim, evidence, authority, observed_at, session_id
-             FROM src.vehicle_knowledge
-             WHERE true
-             ON CONFLICT(vin, subject) DO UPDATE SET
-                 outcome     = excluded.outcome,
-                 claim       = excluded.claim,
-                 evidence    = excluded.evidence,
-                 authority   = excluded.authority,
-                 observed_at = excluded.observed_at,
-                 session_id  = excluded.session_id
-             WHERE julianday(excluded.observed_at) > julianday(vehicle_knowledge.observed_at);
-
-         INSERT INTO main.as_built (vin, imported_at, source, data)
+        "INSERT INTO main.as_built (vin, imported_at, source, data)
              SELECT vin, imported_at, source, data FROM src.as_built
              WHERE true
              ON CONFLICT(vin) DO UPDATE SET
@@ -695,15 +727,28 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
                  body       = excluded.body
              WHERE julianday(excluded.fetched_at) > julianday(online_replies.fetched_at);
 
+         -- What was removed on either device stays removed, unless it was
+         -- imported again since.
+         INSERT INTO main.forgotten (kind, key, forgotten_at)
+             SELECT kind, key, forgotten_at FROM src.forgotten
+             WHERE true
+             ON CONFLICT(kind, key) DO UPDATE SET forgotten_at = excluded.forgotten_at
+             WHERE julianday(excluded.forgotten_at) > julianday(forgotten.forgotten_at);
+         DELETE FROM main.as_built WHERE EXISTS (
+             SELECT 1 FROM main.forgotten f WHERE f.kind = 'as_built' AND f.key = as_built.vin
+               AND julianday(f.forgotten_at) >= julianday(as_built.imported_at));
+         DELETE FROM main.vpic_replies WHERE EXISTS (
+             SELECT 1 FROM main.forgotten f WHERE f.kind = 'vpic' AND f.key = vpic_replies.vin
+               AND julianday(f.forgotten_at) >= julianday(vpic_replies.fetched_at));
+
          DROP TABLE temp.import_vehicle;
          DROP TABLE temp.import_take;",
     )
     .map_err(storage)?;
-    summary.findings_added = count(&tx, "vehicle_knowledge")? - before;
-    summary.findings_updated = newer as u64;
-    summary.findings_kept = older as u64;
-    summary.vehicle_records_taken = count(&tx, "as_built")? + count(&tx, "vpic_replies")?
-        - records_before
+    fold_merged_vehicles(&tx)?;
+    summary.vehicles_added = count(&tx, "vehicles")?.saturating_sub(vehicles_before);
+    summary.vehicle_records_taken = (count(&tx, "as_built")? + count(&tx, "vpic_replies")?)
+        .saturating_sub(records_before)
         + records_newer as u64;
 
     if dry_run {
@@ -713,6 +758,162 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
         summary.committed = true;
     }
     Ok(summary)
+}
+
+/// Take in the other device's facts, sightings and decisions, by union.
+fn merge_knowledge(
+    tx: &Connection,
+    summary: &mut ImportSummary,
+    not_as: Option<&str>,
+) -> AimResult<()> {
+    // An id is a digest of what the fact says. One that is not would let a
+    // file put words under the id of a fact somebody here has decided about.
+    let in_file: Vec<(String, String, crate::Finding)> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id, vin, subject, outcome, claim, evidence, authority
+                 FROM src.knowledge_facts",
+            )
+            .map_err(storage)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    crate::Finding {
+                        subject: r.get(2)?,
+                        outcome: crate::FindingOutcome::parse(&r.get::<_, String>(3)?),
+                        claim: r.get(4)?,
+                        evidence: r.get(5)?,
+                        authority: r.get(6)?,
+                        observed_at: String::new(),
+                        session_id: None,
+                    },
+                ))
+            })
+            .map_err(storage)?;
+        rows.collect::<Result<_, _>>().map_err(storage)?
+    };
+    let before = count(tx, "knowledge_facts")?;
+    let mut taken = 0u64;
+    for (id, vin, f) in &in_file {
+        if *id != crate::ledger::fact_id(vin, f) {
+            continue;
+        }
+        taken += 1;
+        tx.execute(
+            "INSERT OR IGNORE INTO main.knowledge_facts
+                 (id, vin, subject, outcome, claim, evidence, authority)
+             SELECT id, vin, subject, outcome, claim, evidence, authority
+             FROM src.knowledge_facts WHERE id = ?1",
+            [id],
+        )
+        .map_err(storage)?;
+    }
+    summary.findings_added = count(tx, "knowledge_facts")? - before;
+
+    // Sightings: the earliest first and the latest last, so it does not matter
+    // which device's copy arrives when.
+    let whose = "(?1 IS NULL OR (s.device_id <> ?1 AND s.device_id <> ''))";
+    let seen_since: i64 = tx
+        .query_row(
+            &format!(
+                "SELECT COUNT(DISTINCT s.fact_id) FROM src.knowledge_sightings s
+                 WHERE {whose}
+                   AND EXISTS (SELECT 1 FROM main.knowledge_sightings m
+                               WHERE m.fact_id = s.fact_id)
+                   AND julianday(s.last_seen_at) >
+                       (SELECT MAX(julianday(m.last_seen_at)) FROM main.knowledge_sightings m
+                        WHERE m.fact_id = s.fact_id)"
+            ),
+            [not_as],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    summary.findings_updated = seen_since as u64;
+    summary.findings_kept = taken.saturating_sub(summary.findings_added + summary.findings_updated);
+    tx.execute(
+        &format!(
+            "INSERT INTO main.knowledge_sightings
+                    (fact_id, device_id, first_seen_at, last_seen_at, session_id)
+             SELECT s.fact_id, s.device_id, s.first_seen_at, s.last_seen_at, s.session_id
+             FROM src.knowledge_sightings s
+             WHERE {whose}
+               AND EXISTS (SELECT 1 FROM main.knowledge_facts f WHERE f.id = s.fact_id)
+             ON CONFLICT(fact_id, device_id) DO UPDATE SET
+                 first_seen_at = CASE
+                     WHEN julianday(excluded.first_seen_at) < julianday(first_seen_at)
+                     THEN excluded.first_seen_at ELSE first_seen_at END,
+                 session_id = CASE
+                     WHEN julianday(excluded.last_seen_at) > julianday(last_seen_at)
+                     THEN excluded.session_id ELSE session_id END,
+                 last_seen_at = CASE
+                     WHEN julianday(excluded.last_seen_at) > julianday(last_seen_at)
+                     THEN excluded.last_seen_at ELSE last_seen_at END"
+        ),
+        [not_as],
+    )
+    .map_err(storage)?;
+
+    let before = count(tx, "knowledge_decisions")?;
+    tx.execute_batch(
+        "INSERT OR IGNORE INTO main.knowledge_decisions
+                (id, vin, subject, action, facts, notes, reason, decided_by, decided_at,
+                 device_id, target)
+             SELECT id, vin, subject, action, facts, notes, reason, decided_by, decided_at,
+                    device_id, target
+             FROM src.knowledge_decisions;
+
+         INSERT INTO main.devices (id, name, updated_at)
+             SELECT id, name, updated_at FROM src.devices
+             WHERE true
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at
+             WHERE julianday(excluded.updated_at) > julianday(devices.updated_at);
+
+         INSERT INTO main.vehicle_merges (from_id, into_id, into_vin, merged_at)
+             SELECT from_id, into_id, into_vin, merged_at FROM src.vehicle_merges
+             WHERE true
+             ON CONFLICT(from_id) DO UPDATE SET
+                 into_id = excluded.into_id, into_vin = excluded.into_vin,
+                 merged_at = excluded.merged_at
+             WHERE julianday(excluded.merged_at) > julianday(vehicle_merges.merged_at);",
+    )
+    .map_err(storage)?;
+    summary.decisions_added = count(tx, "knowledge_decisions")? - before;
+    Ok(())
+}
+
+/// Apply every "that visit was my truck" that either device recorded.
+///
+/// Run after everything else is in, because the empty car and its visits may
+/// both have just arrived. A car that gave a VIN is never folded away, whoever
+/// says so. Repeated, for a car folded into one that was itself folded; each
+/// round removes a car, so it ends.
+fn fold_merged_vehicles(tx: &Connection) -> AimResult<()> {
+    loop {
+        let next: Option<(String, String)> = tx
+            .query_row(
+                "SELECT f.id, t.id
+                 FROM main.vehicle_merges g
+                 JOIN main.vehicles f ON f.id = g.from_id AND COALESCE(f.vin, '') = ''
+                 JOIN main.vehicles t
+                      ON (g.into_vin IS NOT NULL AND t.vin = g.into_vin)
+                      OR (g.into_vin IS NULL AND t.id = g.into_id)
+                 WHERE t.id <> f.id LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(storage)?;
+        let Some((from, into)) = next else { return Ok(()) };
+        for sql in [
+            "UPDATE main.sessions SET vehicle_id = ?2 WHERE vehicle_id = ?1",
+            "UPDATE main.config_captures SET vehicle_id = ?2 WHERE vehicle_id = ?1",
+        ] {
+            tx.execute(sql, params![from, into]).map_err(storage)?;
+        }
+        tx.execute("DELETE FROM main.vehicles WHERE id = ?1", [&from]).map_err(storage)?;
+    }
 }
 
 #[cfg(test)]
@@ -738,6 +939,8 @@ mod tests {
             .unwrap();
         let mut carried: Vec<String> = CARRIED.iter().map(|(t, _)| t.to_string()).collect();
         tables.sort();
+        carried.sort();
+        carried.extend(NOT_CARRIED.iter().map(|t| t.to_string()));
         carried.sort();
         assert_eq!(tables, carried, "a table is missing from the import, or is no longer real");
 

@@ -166,6 +166,7 @@ name = "aim-session"
 version = "0.8.0"
 dependencies = [
  "aim-types",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

@@ -20,7 +20,7 @@ use aim_types::{
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use tokio::sync::broadcast;
 
 /// How many events a slow websocket subscriber may fall behind before it is
@@ -44,7 +44,7 @@ pub struct GarageEntry {
     /// Distinct codes from the newest session with this car that read any,
     /// sorted. Empty when no session read a code.
     pub latest_codes: Vec<String>,
-    /// How many findings are recorded against its VIN. Zero without a VIN.
+    /// How many subjects something is known about, by its VIN. Zero without one.
     pub finding_count: i64,
 }
 
@@ -147,6 +147,7 @@ pub struct SessionStore {
     conn: Arc<Mutex<Connection>>,
     events: broadcast::Sender<SessionEvent>,
     path: Option<String>,
+    device: Arc<RwLock<String>>,
 }
 
 impl std::fmt::Debug for SessionStore {
@@ -204,7 +205,61 @@ impl SessionStore {
         conn.pragma_update(None, "foreign_keys", "ON").map_err(storage)?;
         schema::migrate(&mut conn)?;
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
-        Ok(SessionStore { conn: Arc::new(Mutex::new(conn)), events, path })
+        Ok(SessionStore {
+            conn: Arc::new(Mutex::new(conn)),
+            events,
+            path,
+            device: Arc::new(RwLock::new(String::new())),
+        })
+    }
+
+    /// Say which device this is, so facts recorded from here on say where they
+    /// were seen.
+    ///
+    /// Kept outside the database on purpose. A copy of the database restored
+    /// on another phone would otherwise make two devices with one identity.
+    pub fn set_device(&self, id: &str, name: &str) -> AimResult<()> {
+        self.lock()?
+            .execute(
+                "INSERT INTO devices (id, name, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET
+                     name = excluded.name, updated_at = excluded.updated_at
+                 WHERE name <> excluded.name",
+                params![id, name, aim_types::now().to_rfc3339()],
+            )
+            .map_err(storage)?;
+        // What was recorded before devices had names was recorded here.
+        self.lock()?
+            .execute(
+                "INSERT INTO knowledge_sightings
+                        (fact_id, device_id, first_seen_at, last_seen_at, session_id)
+                 SELECT fact_id, ?1, first_seen_at, last_seen_at, session_id
+                 FROM knowledge_sightings WHERE device_id = ''
+                 ON CONFLICT(fact_id, device_id) DO UPDATE SET
+                     first_seen_at = CASE
+                         WHEN julianday(excluded.first_seen_at) < julianday(first_seen_at)
+                         THEN excluded.first_seen_at ELSE first_seen_at END,
+                     session_id = CASE
+                         WHEN julianday(excluded.last_seen_at) > julianday(last_seen_at)
+                         THEN excluded.session_id ELSE session_id END,
+                     last_seen_at = CASE
+                         WHEN julianday(excluded.last_seen_at) > julianday(last_seen_at)
+                         THEN excluded.last_seen_at ELSE last_seen_at END",
+                [id],
+            )
+            .map_err(storage)?;
+        self.lock()?
+            .execute("DELETE FROM knowledge_sightings WHERE device_id = ''", [])
+            .map_err(storage)?;
+        if let Ok(mut slot) = self.device.write() {
+            *slot = id.to_string();
+        }
+        Ok(())
+    }
+
+    /// Which device this is. Empty until [`SessionStore::set_device`] says.
+    pub fn device_id(&self) -> String {
+        self.device.read().map(|d| d.clone()).unwrap_or_default()
     }
 
     /// Where this database lives, or `None` for in-memory.
@@ -584,7 +639,7 @@ impl SessionStore {
                 "SELECT v.id, v.vin, v.make, v.model, v.year, v.trim, v.engine, v.transmission,
                         v.discovered_at, v.nickname,
                         MIN(s.started_at), MAX(s.started_at), COUNT(*),
-                        (SELECT COUNT(*) FROM vehicle_knowledge k WHERE k.vin = v.vin)
+                        (SELECT COUNT(DISTINCT k.subject) FROM knowledge_facts k WHERE k.vin = v.vin)
                  FROM vehicles v JOIN sessions s ON s.vehicle_id = v.id
                  GROUP BY v.id
                  ORDER BY MAX(s.started_at) DESC",
@@ -640,7 +695,12 @@ impl SessionStore {
         let name = nickname.map(str::trim).filter(|n| !n.is_empty());
         let changed = self
             .lock()?
-            .execute("UPDATE vehicles SET nickname = ?2 WHERE id = ?1", params![id.as_str(), name])
+            .execute(
+                // When it was named, so that a sync takes the newest name and
+                // a cleared one stays cleared.
+                "UPDATE vehicles SET nickname = ?2, nickname_at = ?3 WHERE id = ?1",
+                params![id.as_str(), name, aim_types::now().to_rfc3339()],
+            )
             .map_err(storage)?;
         if changed == 0 {
             return Err(AimError::not_found(format!("no vehicle {id}")));
@@ -671,7 +731,8 @@ impl SessionStore {
         };
         let from_vin =
             vin_of(from)?.ok_or_else(|| AimError::not_found(format!("no vehicle {from}")))?;
-        vin_of(into)?.ok_or_else(|| AimError::not_found(format!("no vehicle {into}")))?;
+        let into_vin =
+            vin_of(into)?.ok_or_else(|| AimError::not_found(format!("no vehicle {into}")))?;
         if from_vin.is_some_and(|v| !v.trim().is_empty()) {
             return Err(AimError::bad_request(
                 "this car reported its VIN, so it is already known for certain",
@@ -684,6 +745,14 @@ impl SessionStore {
             tx.execute(sql, params![from.as_str(), into.as_str()]).map_err(storage)?;
         }
         tx.execute("DELETE FROM vehicles WHERE id = ?1", [from.as_str()]).map_err(storage)?;
+        // Remembered, or the next import from a device that still has the
+        // empty car would bring it back.
+        tx.execute(
+            "INSERT OR REPLACE INTO vehicle_merges (from_id, into_id, into_vin, merged_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![from.as_str(), into.as_str(), into_vin, aim_types::now().to_rfc3339()],
+        )
+        .map_err(storage)?;
         tx.commit().map_err(storage)
     }
 
@@ -998,6 +1067,7 @@ impl SessionStore {
         let n = conn
             .execute("DELETE FROM as_built WHERE vin = ?1", params![vin.to_ascii_uppercase()])
             .map_err(storage)?;
+        remember_forgotten(&conn, "as_built", vin)?;
         Ok(n > 0)
     }
 
@@ -1099,6 +1169,7 @@ impl SessionStore {
         let n = conn
             .execute("DELETE FROM vpic_replies WHERE vin = ?1", params![vin.to_ascii_uppercase()])
             .map_err(storage)?;
+        remember_forgotten(&conn, "vpic", vin)?;
         Ok(n > 0)
     }
 
@@ -2220,12 +2291,11 @@ mod garage_tests {
 
 /// What was concluded about one vehicle, as opposed to what it said.
 ///
-/// See the `vehicle_knowledge` table comment for why this is kept separately
-/// from the evidence that produced it.
+/// See [`crate::ledger`] for how these are kept.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Finding {
-    /// Stable dotted identifier for what this is about. Reused so a later
-    /// finding about the same subject replaces the earlier one.
+    /// Stable dotted identifier for what this is about. Reused, so findings
+    /// about the same thing can be held against each other.
     pub subject: String,
     /// Whether the thing holds, does not hold, or was merely seen.
     pub outcome: FindingOutcome,
@@ -2239,6 +2309,18 @@ pub struct Finding {
     pub observed_at: String,
     /// The session that produced it, when one did.
     pub session_id: Option<String>,
+}
+
+/// Note that something was removed, so a sync does not bring back the copy
+/// another device still has. A newer one is still taken.
+fn remember_forgotten(conn: &Connection, kind: &str, vin: &str) -> AimResult<()> {
+    conn.execute(
+        "INSERT INTO forgotten (kind, key, forgotten_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind, key) DO UPDATE SET forgotten_at = excluded.forgotten_at",
+        params![kind, vin.to_ascii_uppercase(), aim_types::now().to_rfc3339()],
+    )
+    .map_err(storage)?;
+    Ok(())
 }
 
 /// Whether a finding says a thing holds, does not hold, or was just seen.
@@ -2257,7 +2339,8 @@ pub enum FindingOutcome {
 }
 
 impl FindingOutcome {
-    fn as_str(&self) -> &'static str {
+    /// Its name in the database and the API.
+    pub fn as_str(&self) -> &'static str {
         match self {
             FindingOutcome::Established => "established",
             FindingOutcome::RuledOut => "ruled_out",
@@ -2265,102 +2348,11 @@ impl FindingOutcome {
         }
     }
 
-    fn parse(s: &str) -> FindingOutcome {
+    pub(crate) fn parse(s: &str) -> FindingOutcome {
         match s {
             "established" => FindingOutcome::Established,
             "ruled_out" => FindingOutcome::RuledOut,
             _ => FindingOutcome::Observed,
         }
-    }
-}
-
-impl SessionStore {
-    /// Record something established about a vehicle.
-    ///
-    /// Replaces any earlier finding on the same subject for the same VIN: a
-    /// later measurement supersedes an earlier one, and a store that kept both
-    /// would grow until nothing could be put in front of a model.
-    pub fn record_finding(&self, vin: &str, finding: &Finding) -> AimResult<()> {
-        let conn = self.lock()?;
-        conn.execute(
-            "INSERT INTO vehicle_knowledge
-                 (vin, subject, outcome, claim, evidence, authority, observed_at, session_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(vin, subject) DO UPDATE SET
-                 outcome = excluded.outcome,
-                 claim = excluded.claim,
-                 evidence = excluded.evidence,
-                 authority = excluded.authority,
-                 observed_at = excluded.observed_at,
-                 session_id = excluded.session_id",
-            params![
-                vin.to_ascii_uppercase(),
-                finding.subject,
-                finding.outcome.as_str(),
-                finding.claim,
-                finding.evidence,
-                finding.authority,
-                finding.observed_at,
-                finding.session_id,
-            ],
-        )
-        .map_err(storage)?;
-        Ok(())
-    }
-
-    /// Everything known about one vehicle, newest first.
-    pub fn knowledge(&self, vin: &str) -> AimResult<Vec<Finding>> {
-        let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT subject, outcome, claim, evidence, authority, observed_at, session_id
-                 FROM vehicle_knowledge WHERE vin = ?1
-                 ORDER BY observed_at DESC",
-            )
-            .map_err(storage)?;
-        let rows = stmt
-            .query_map(params![vin.to_ascii_uppercase()], |r| {
-                Ok(Finding {
-                    subject: r.get(0)?,
-                    outcome: FindingOutcome::parse(&r.get::<_, String>(1)?),
-                    claim: r.get(2)?,
-                    evidence: r.get(3)?,
-                    authority: r.get(4)?,
-                    observed_at: r.get(5)?,
-                    session_id: r.get(6)?,
-                })
-            })
-            .map_err(storage)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(storage)
-    }
-
-    /// Which vehicles anything is known about.
-    ///
-    /// The list a garage needs: six trucks, six sets of findings, nothing
-    /// leaking between them.
-    pub fn vehicles_with_knowledge(&self) -> AimResult<Vec<(String, usize)>> {
-        let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT vin, COUNT(*) FROM vehicle_knowledge
-                 GROUP BY vin ORDER BY MAX(observed_at) DESC",
-            )
-            .map_err(storage)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))
-            .map_err(storage)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(storage)
-    }
-
-    /// Forget one finding, by subject.
-    pub fn forget_finding(&self, vin: &str, subject: &str) -> AimResult<bool> {
-        let conn = self.lock()?;
-        let n = conn
-            .execute(
-                "DELETE FROM vehicle_knowledge WHERE vin = ?1 AND subject = ?2",
-                params![vin.to_ascii_uppercase(), subject],
-            )
-            .map_err(storage)?;
-        Ok(n > 0)
     }
 }

@@ -326,7 +326,7 @@ fn a_vehicle_both_devices_have_met_is_one_vehicle() {
 }
 
 #[test]
-fn the_newer_finding_wins_wherever_it_was_made() {
+fn the_newer_finding_is_shown_wherever_it_was_made_and_the_older_is_kept() {
     let b = Bench::new();
     a_visit(&b.phone);
     // Known to both, observed later on the phone.
@@ -350,7 +350,8 @@ fn the_newer_finding_wins_wherever_it_was_made() {
 
     assert_eq!(
         (summary.findings_added, summary.findings_updated, summary.findings_kept),
-        (1, 1, 1)
+        (3, 0, 0),
+        "none of the phone's facts was known here, and none was dropped"
     );
     assert_eq!(summary.vehicle_records_taken, 2);
     let claim = |subject: &str| {
@@ -359,6 +360,9 @@ fn the_newer_finding_wins_wherever_it_was_made() {
     };
     assert_eq!(claim("tire.front_left"), "49 psi");
     assert_eq!(claim("def.level"), "41 %");
+    let level =
+        b.laptop.ledger(VIN).unwrap().into_iter().find(|v| v.subject == "def.level").unwrap();
+    assert_eq!(level.earlier[0].fact.finding.claim, "60 %");
     assert_eq!(claim("bus.secondary.rate"), "500 kbit/s");
     assert!(b.laptop.vpic_reply(VIN).unwrap().is_some());
     assert_eq!(b.laptop.as_built(VIN).unwrap().unwrap().source.as_deref(), Some("phone.ab"));
@@ -450,8 +454,8 @@ fn a_file_with_a_view_where_a_table_belongs_is_refused() {
         .execute_batch(
             "DROP TABLE vpic_replies;
              CREATE VIEW vpic_replies AS
-                 SELECT vin, observed_at AS fetched_at, claim AS source_url, evidence AS body
-                 FROM vehicle_knowledge;",
+                 SELECT vin, id AS fetched_at, claim AS source_url, evidence AS body
+                 FROM knowledge_facts;",
         )
         .unwrap();
 
@@ -523,7 +527,9 @@ fn a_real_database_comes_across_complete() {
         "diagnoses",
         "config_captures",
         "as_built",
-        "vehicle_knowledge",
+        "knowledge_facts",
+        "knowledge_sightings",
+        "knowledge_decisions",
         "vpic_replies",
     ] {
         assert_eq!(

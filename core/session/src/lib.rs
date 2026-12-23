@@ -21,12 +21,18 @@
 
 pub mod compare;
 pub mod import;
+pub mod ledger;
 pub mod schema;
+pub mod share;
 pub mod store;
 
 pub use compare::{compare_sessions, FaultChange, FaultDelta, SessionComparison, SignalDelta};
 pub use import::{ImportSummary, SkippedSession};
+pub use ledger::{
+    Action, Decision, EarlierFact, Fact, NewDecision, ShownFact, Sighting, Standing, SubjectView,
+};
 pub use schema::{latest_version, Migration, MIGRATIONS};
+pub use share::{HandledFile, ShareableSession};
 pub use store::{
     measurement_from, Finding, FindingOutcome, GarageEntry, PriorContact, SessionStore,
     SessionSummary, StoredAsBuilt, StoredCapture, StoredVpicReply,
