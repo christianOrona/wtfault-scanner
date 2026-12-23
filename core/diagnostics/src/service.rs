@@ -1386,14 +1386,13 @@ impl DiagnosticService {
         let recorded = self
             .vehicle
             .as_ref()
-            .and_then(|v| self.store.modules_for_vehicle(&v.id).ok())
-            .and_then(|all| all.into_iter().find(|m| m.module_key == module.module_key));
-        let Some(recorded) = recorded.filter(|m| m.identity.uds_identification_read) else {
-            return;
-        };
+            .and_then(|v| self.store.identified_module(&v.id, &module.module_key).ok().flatten());
+        let Some(recorded) = recorded else { return };
         // The software number, or whichever of these it has: a Honda module
         // answers only the last.
-        let Some((did, before)) = [0xF188u16, 0xF195, 0xF181].into_iter().find_map(|did| {
+        // One with no software number at all is still known by its part number.
+        const TELLING: [u16; 5] = [0xF188, 0xF195, 0xF181, 0xF113, 0xF111];
+        let Some((did, before)) = TELLING.into_iter().find_map(|did| {
             Some((did, recorded.identity.identifiers.get(&format!("{did:04X}"))?.clone()))
         }) else {
             return;
@@ -6533,7 +6532,10 @@ impl DiagnosticService {
             }
             self.monitor.asked_one();
             let target = RequestTarget::Physical(request_addr.clone());
-            let answered = match self.adapter.request_pdu(&probe, &target, budget.read) {
+            // As a probe and not a request: a refusal comes from somebody.
+            // Three of this truck's modules answer `7F 3E 12`, and its gateway,
+            // asked as a request, was reported as not there.
+            let answered = match self.adapter.probe_pdu(&probe, &target, budget.read) {
                 Ok(replies) => replies.iter().any(|m| &m.address == response_addr),
                 Err(e) if e.code == ErrorCode::TransportDisconnected => return Err(e),
                 Err(_) => false,
@@ -6551,27 +6553,33 @@ impl DiagnosticService {
             "confirmed the modules already on record before sweeping"
         );
 
+        // The first way of asking works on this bus. That is what the second is
+        // tried for, and on a car whose modules are all on record the search
+        // finding nobody new used to be taken for its failing: every address
+        // was then asked again, for nothing.
+        let first_probe_works = !found.is_empty();
+
         // Known, and quiet when asked. Asked once more, because modules doze.
         // Many of them quiet is a different thing: the car is half asleep, or
         // it is not the car it was, and then the search is worth its time.
         let mut quiet: Vec<(String, String)> =
             known_addresses.iter().filter(|k| !found.contains(k)).cloned().collect();
-        if only_known {
-            for (request_addr, response_addr) in std::mem::take(&mut quiet) {
-                if self.monitor.stop_requested() {
-                    return Err(scan_was_stopped());
-                }
-                let target = RequestTarget::Physical(request_addr.clone());
-                match self.adapter.request_pdu(&fallback_probe(), &target, budget.read) {
-                    Ok(replies) if replies.iter().any(|m| m.address == response_addr) => {
-                        self.monitor.found_one();
-                        addresses.retain(|a| *a != request_addr);
-                        found.push((request_addr, response_addr));
-                    }
-                    Err(e) if e.code == ErrorCode::TransportDisconnected => return Err(e),
-                    _ => quiet.push((request_addr, response_addr)),
-                }
+        for (request_addr, response_addr) in std::mem::take(&mut quiet) {
+            if self.monitor.stop_requested() {
+                return Err(scan_was_stopped());
             }
+            let target = RequestTarget::Physical(request_addr.clone());
+            match self.adapter.probe_pdu(&fallback_probe(), &target, budget.read) {
+                Ok(replies) if replies.iter().any(|m| m.address == response_addr) => {
+                    self.monitor.found_one();
+                    addresses.retain(|a| *a != request_addr);
+                    found.push((request_addr, response_addr));
+                }
+                Err(e) if e.code == ErrorCode::TransportDisconnected => return Err(e),
+                _ => quiet.push((request_addr, response_addr)),
+            }
+        }
+        if only_known {
             only_known = quiet.len() * 4 <= known_addresses.len();
             if only_known {
                 addresses.clear();
@@ -6688,7 +6696,7 @@ impl DiagnosticService {
                 }
                 break;
             }
-            if found.len() > confirmed_from_record {
+            if found.len() > confirmed_from_record || first_probe_works {
                 if attempt == 1 {
                     warnings.push(Warning::info(
                         "discovery_used_the_fallback_probe",

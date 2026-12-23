@@ -50,6 +50,15 @@ thing to do next, with no AI set up and no tab to pick.
 
 ### Changed
 
+- **The weekly check of every computer is about four times faster**, from the
+  second one on. The first visit searches the whole car. After that the app asks
+  the computers it knows are there, and searches again every 90 days, when you
+  press *Check every computer again*, or when many of them are quiet. On a 2019
+  F-250 the search was 100 of 164 seconds. One that does not answer is named.
+- **A sent or exported session explains itself.** It says which car and adapter,
+  whether the engine was running, what was found, and when each question was
+  asked and how long the answer took. It includes the date of the visit. The VIN
+  is replaced as before, and nothing you typed is in it.
 - **Codes no longer says "nothing has gone wrong" about one computer.** It says
   how many computers the car has and offers the whole list.
 - **The AI report is an extra, not the way in.** With no AI set up, the first

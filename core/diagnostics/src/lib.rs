@@ -35,6 +35,7 @@ pub mod procedure;
 pub mod recorder;
 pub mod scorecard;
 pub mod service;
+pub mod session_notes;
 pub mod transcript;
 mod wire;
 

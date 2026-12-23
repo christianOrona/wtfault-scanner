@@ -111,6 +111,17 @@ fn a_second_visit_reads_the_same_computers_without_searching() {
     assert_eq!(named(&second), named(&first));
     assert!(named(&second).iter().any(|(_, name, _)| name == "Driver door module (DDM)"));
 
+    // Not even of the ones this visit had already met before the scan, whose
+    // newest record is still blank.
+    let asked_of_body = asked
+        .iter()
+        .skip_while(|c| *c != "ATSH7A0")
+        .take_while(|c| *c == "ATSH7A0" || !c.starts_with("ATSH"))
+        .filter(|c| c.starts_with("22F1"))
+        .count();
+    let identifying = asked.iter().filter(|c| c.starts_with("22F1")).count();
+    assert!(asked_of_body <= 1 && identifying <= 2 * keys(&known).len(), "{asked:?}");
+
     // The adapter is back on the bus everything else expects.
     assert!(second.read_dtcs(Some("ECU_7E8"), USER).success);
 }

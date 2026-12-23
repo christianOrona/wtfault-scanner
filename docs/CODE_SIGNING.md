@@ -160,8 +160,10 @@ them has to be inferred.
   measured on the connected vehicle, naming it by make, model and model year
   and never by VIN, through the same report address and the same withholding.
 - **One session's transcript, when the person presses Send transcript** on that
-  session: every command sent to the adapter and every reply to it, with the
+  session: every command sent to the adapter and every reply to it, each with its
+  date and time, and a summary of the vehicle and of what was found, with the
   application's version and the operating system, to the same report address.
+  What the person typed is not included.
   That includes the fault codes, readings, module serial and part numbers and
   as-built data read from the vehicle during the session. The VIN's serial
   number is always replaced with zeros, leaving the manufacturer, model year

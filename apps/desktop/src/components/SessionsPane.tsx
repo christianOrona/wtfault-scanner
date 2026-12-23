@@ -177,7 +177,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
       .catch(() => setSavedTo("could not save"));
 
   const TRANSCRIPT_HELP =
-    "Every command sent to the adapter and every reply, with the VIN replaced. Replays without the vehicle.";
+    "What the car is, what was found, and every command and reply with its time. The VIN is replaced. Replays without the vehicle.";
   const IMPORT_HELP =
     "Bring in a database exported from another device. You are shown what it would add first.";
   const EXPORT_HELP =
@@ -190,7 +190,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
   if (view === "detail" && detail) {
     const sendButton = sendTo && (
       <button
-        title="Posts the same text Export transcript saves: every command sent to the adapter and every reply in this session, with the VIN replaced. Export it first to read exactly what is sent."
+        title="Posts the same text Export transcript saves: what the car is, what was found, and every command and reply with its date and time. The VIN is replaced. Export it first to read exactly what is sent."
         onClick={() => void sendTranscript(detail.session.id)}
         disabled={sending}
       >
@@ -199,9 +199,9 @@ export function SessionsPane({ health }: { health: Health | null }) {
     );
     const sendNote = sendTo && (
       <div className="faint small-print" style={{ fontSize: 11, marginBottom: 10 }}>
-        Send transcript posts this session to {sendTo}: every command sent to the
-        adapter and every reply, with the VIN replaced, which is the same text Export
-        transcript saves. Nothing is sent unless you press it.
+        Send transcript posts this session to {sendTo}: what the car is, what was found,
+        and every command and reply with its date and time. The VIN is replaced. It is the
+        same text Export transcript saves. Nothing is sent unless you press it.
         {sendTo.startsWith("http://") && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]?/.test(sendTo)
           ? " It is not encrypted on the way."
           : ""}
