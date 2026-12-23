@@ -74,6 +74,10 @@ thing to do next, with no AI set up and no tab to pick.
   always headed "Pre-purchase inspection" with a buyer's verdict, whatever
   Settings said. The assistant is also sent back once if it advises an owner on
   buying, or gives its explanation again as evidence.
+- **The phone's Connect screen tells an adapter from headphones.** Every paired
+  Bluetooth device said "likely OBD", and the first was picked for you. Only a
+  device named like an adapter says so now, those come first, and if there is
+  none you pick. The row you picked is highlighted again.
 
 ## [0.8.0] — 2026-12-17
 

@@ -83,6 +83,10 @@ impl PortInfo {
     /// Public because the heuristic is part of what the UI shows the user when
     /// it asks them to pick a port, and because it is only a hint: a port is
     /// confirmed to be an adapter by a successful probe, never by its name.
+    ///
+    /// Bluetooth alone counts only when there is no name to go by, as with a
+    /// Windows COM port. A phone lists every paired device by name, and
+    /// headphones are not a likely adapter.
     pub fn classify(mut self) -> Self {
         let haystack = format!(
             "{} {} {}",
@@ -90,10 +94,18 @@ impl PortInfo {
             self.manufacturer.as_deref().unwrap_or("").to_ascii_lowercase(),
             self.product.as_deref().unwrap_or("").to_ascii_lowercase()
         );
-        const HINTS: [&str; 8] =
-            ["obd", "elm", "obdii", "obd2", "vgate", "vlink", "stn", "scantool"];
-        self.likely_obd_adapter =
-            HINTS.iter().any(|h| haystack.contains(h)) || self.kind == PortKind::Bluetooth;
+        const ANYWHERE: [&str; 9] = [
+            "obd", "vgate", "vlink", "v-link", "viecar", "veepeak", "konnwei", "carista",
+            "scantool",
+        ];
+        // Short enough to sit inside ordinary words ("helmet").
+        const WORD_START: [&str; 2] = ["elm", "stn"];
+        let named_like_one = ANYWHERE.iter().any(|h| haystack.contains(h))
+            || haystack
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| WORD_START.iter().any(|h| word.starts_with(h)));
+        let nameless_bluetooth = self.kind == PortKind::Bluetooth && self.product.is_none();
+        self.likely_obd_adapter = named_like_one || nameless_bluetooth;
         self
     }
 }
@@ -225,9 +237,37 @@ mod tests {
     }
 
     #[test]
-    fn bluetooth_ports_are_always_candidates() {
+    fn a_nameless_bluetooth_port_is_a_candidate() {
         // On Windows this is the paired ELM327's outgoing COM port.
         assert!(port("COM5", PortKind::Bluetooth, None).likely_obd_adapter);
+    }
+
+    #[test]
+    fn a_named_bluetooth_device_is_judged_by_its_name() {
+        let paired = |name| port("bt:00:11:22:33:44:55", PortKind::Bluetooth, Some(name));
+        for adapter in [
+            "OBDLink MX+ 53784",
+            "OBDII",
+            "ELM327",
+            "V-LINK",
+            "Android-Vlink",
+            "Viecar",
+            "VEEPEAK",
+            "KONNWEI",
+        ] {
+            assert!(paired(adapter).likely_obd_adapter, "{adapter}");
+        }
+        for other in [
+            "Aeropex by AfterShokz",
+            "smartBox-1234",
+            "MONSTER RR270",
+            "HandsFreeLink",
+            "DESKTOP-PC",
+            "Bike Helmet",
+            "unnamed device",
+        ] {
+            assert!(!paired(other).likely_obd_adapter, "{other}");
+        }
     }
 
     #[test]

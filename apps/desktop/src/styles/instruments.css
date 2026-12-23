@@ -75,6 +75,11 @@
     border-radius: 16px;
     padding: 14px;
   }
+  .app .menu-list .menu-row:is([aria-checked="true"], [aria-selected="true"], [aria-current="true"]),
+  .sheet .menu-list .menu-row:is([aria-checked="true"], [aria-selected="true"], [aria-current="true"]) {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
   .app .menu-list .more-row {
     display: grid;
     grid-template-columns: 44px 1fr;

@@ -60,12 +60,15 @@ export function ConnectDialog({
     try {
       const res = await api.ports(probe);
       setPorts(res);
-      // Preselect the first port that answered like an ELM327, else the first hint.
+      // Preselect the first port that answered like an ELM327, else the first
+      // hint. A phone lists headphones and cars too, so with no hint there the
+      // person picks; an entry saying why the list is empty is still selected,
+      // because that is what shows the reason.
       const first =
         res.ports.find((p) => isProbed(p) && p.identification?.elm327_compatible) ??
         res.ports.find((p) => (isProbed(p) ? p.port : p).likely_obd_adapter) ??
-        res.ports[0];
-      if (first) setPort((isProbed(first) ? first.port : first).name);
+        res.ports.find((p) => !onAndroid || (isProbed(p) ? p.port : p).unusable_because);
+      setPort(first ? (isProbed(first) ? first.port : first).name : "");
     } catch (e) {
       setPortError(describeError(e));
     } finally {
@@ -239,7 +242,7 @@ export function ConnectDialog({
               {onAndroid
                 ? "Adapters paired in Android's Bluetooth settings are listed by name. "
                 : "A paired Bluetooth ELM327 shows up as an outgoing COM port. "}
-              The &quot;likely OBD&quot; hint is name-based only{onAndroid ? "." : " - probe to confirm."}
+              The &quot;likely OBD&quot; hint is name-based only{onAndroid ? ", so tap yours even if it is not marked." : " - probe to confirm."}
             </span>
 
             {ports?.probed && <ProbeResults ports={ports.ports} />}

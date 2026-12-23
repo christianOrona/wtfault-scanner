@@ -565,7 +565,10 @@ machine.** Opening it succeeds and every write then times out, which looks
 exactly like a dead adapter; `unusable_because` says so, so the interface can
 tell the two ports apart. It is `null` on a port worth trying.
 
-`likely_obd_adapter` is a **name-based hint only**. Confirm with a probe.
+`likely_obd_adapter` is a **name-based hint only**. Confirm with a probe. A
+Bluetooth port with no name to go by, such as a COM port on Windows, is marked
+too; on a phone, where every paired device has a name, only one named like an
+adapter is.
 
 ##### `GET /adapters/ports?probe=true`
 
