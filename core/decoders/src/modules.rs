@@ -180,12 +180,19 @@ mod tests {
         assert_eq!(names.name_for_part("JU5T-14B476-AAR"), Some("Body control module (BCM)"));
         assert_eq!(names.name_for_part("KC3T-10849-PB"), Some("Instrument panel cluster (IPC)"));
         assert_eq!(names.name_for_part("KC3C-2C219-AA"), Some("Anti-lock brake module (ABS)"));
+        // Read on 2026-12-21. This one reported C1001-78, and an inspection
+        // that knew it only as 7B9 called that a serious chassis fault.
+        assert_eq!(names.name_for_part("HC3T-19H423-DU"), Some("Parking camera module (IPMB)"));
+        // One part at two addresses, left and right.
+        assert_eq!(names.name_for_part("JC3T-14C689-AC"), Some("Blind spot radar module (SOD)"));
+        assert_eq!(names.name_for_part("JC3T-14C689-BC"), Some("Blind spot radar module (SOD)"));
     }
 
     #[test]
     fn an_unlisted_or_malformed_part_names_nothing() {
         let names = ford();
-        assert_eq!(names.name_for_part("HC3T-19H423-DU"), None);
+        // On the F-250 at 7B2, and public lists do not settle what it is.
+        assert_eq!(names.name_for_part("FL3T-19G468-AA"), None);
         assert_eq!(names.name_for_part("12A650"), None);
         assert_eq!(names.name_for_part("HC3A-12A650"), None);
         assert_eq!(names.name_for_part("HC3A-12A650-JC-X"), None);

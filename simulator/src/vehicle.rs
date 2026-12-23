@@ -435,7 +435,7 @@ impl VirtualVehicle {
                     reports_vin: false,
                     uds_faults: None,
                     // A part number whose base this build does not know.
-                    config_records: BTreeMap::from([(0xF113u16, pad_nul(b"HC3T-19H423-DU", 24))]),
+                    config_records: BTreeMap::from([(0xF113u16, pad_nul(b"FL3T-19G468-AA", 24))]),
                     config_write: ConfigWriteBehaviour::Accept,
                     reads_identifiers: false,
                     no_frame_as_zero_code: false,

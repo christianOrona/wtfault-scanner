@@ -26,7 +26,8 @@ function status(s: string): string {
 
 function describe(d: Dtc): string {
   const meaning = d.description ?? (d.structural_summary ? `not in the catalog; decodes as ${d.structural_summary}` : "not in the catalog");
-  return `- ${d.code}, ${status(d.status)}: ${meaning}`;
+  const how = d.failure_type ? `; how it failed: ${d.failure_type}` : "";
+  return `- ${d.code}, ${status(d.status)}: ${meaning}${how}`;
 }
 
 /**

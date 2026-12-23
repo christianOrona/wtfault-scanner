@@ -624,6 +624,10 @@ pub struct DtcReport {
     pub description: Option<String>,
     /// Structural decoding, always available even for an unlisted code.
     pub structural_summary: String,
+    /// How it failed, from the code's failure type byte, when the module gave
+    /// a standard one. Only three-byte codes (`C1001-78`) carry it.
+    #[serde(default)]
+    pub failure_type: Option<String>,
     /// Whether the description came from a validated entry.
     pub verification: aim_types::VerificationStatus,
     /// Whether this is a generic SAE code rather than manufacturer-specific.
@@ -5697,6 +5701,7 @@ impl DiagnosticService {
                         module: module.module_key.clone(),
                         description: info.description,
                         structural_summary: info.structural_summary,
+                        failure_type: None,
                         verification: info.verification,
                         is_generic: info.is_generic,
                         region: placed.region,
@@ -6730,6 +6735,8 @@ impl DiagnosticService {
                             "base_code": d["code"],
                             "description": d["description"],
                             "structural_summary": d["structural_summary"],
+                            // Two-byte codes have no failure type.
+                            "failure_type": null,
                             "is_generic": d["is_generic"],
                             "region": d["region"],
                             "part": d["part"],
@@ -8072,6 +8079,7 @@ impl DiagnosticService {
                 .as_ref()
                 .map(|i| i.structural_summary.clone())
                 .unwrap_or_default(),
+            failure_type: self.failure_type_of(d),
             verification: info
                 .as_ref()
                 .map(|i| i.verification)
@@ -8080,6 +8088,11 @@ impl DiagnosticService {
             region: placed.region,
             part: placed.part,
         }
+    }
+
+    /// How a UDS fault failed, when its failure type is a standard one.
+    fn failure_type_of(&self, d: &aim_protocols::UdsDtc) -> Option<String> {
+        self.decoders.failure_types.meaning(d.failure_type).map(str::to_string)
     }
 
     /// Roughly where a UDS fault's subject is, and what kind of part.
@@ -8202,6 +8215,9 @@ impl DiagnosticService {
                         "base_code": d.base_code,
                         "description": info.as_ref().and_then(|i| i.description.clone()),
                         "structural_summary": info.as_ref().map(|i| i.structural_summary.clone()),
+                        // The last two digits, which mostly mean the same on
+                        // every make and may be all there is to go on.
+                        "failure_type": self.failure_type_of(d),
                         // An uncatalogued code carries what can be done about
                         // it rather than ending the trail. This is the case
                         // that matters most here: a body or chassis code from

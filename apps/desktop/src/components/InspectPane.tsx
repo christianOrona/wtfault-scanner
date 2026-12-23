@@ -132,7 +132,8 @@ export function InspectPane({
   const timer = useRef<number | null>(null);
   const progress = useAgentProgress(sessionId, running, runId);
   const phone = useIsPhone();
-  const share = useShareReport(result, vin, descriptor);
+  const purpose = agent?.purpose ?? "owner";
+  const share = useShareReport(result, vin, descriptor, purpose);
 
   // A scan is minutes, not seconds. A running clock is the difference between
   // "this is working" and "this has hung".
@@ -269,7 +270,11 @@ export function InspectPane({
       {phone && result && !running && (
         <div className="row pc-report-head">
           <span className="faint">
-            {result.report ? "Send this to a mechanic, or keep it for the seller." : "The run ended without a report."}
+            {!result.report
+              ? "The run ended without a report."
+              : purpose === "buyer"
+                ? "Send this to a mechanic, or keep it for the seller."
+                : "Send this to a mechanic, or keep it for your records."}
           </span>
           <ActionMenu
             title="Report actions"
@@ -337,7 +342,7 @@ export function InspectPane({
             report={result.report}
             meta={result}
             onEvidence={onEvidence}
-            purpose={agent?.purpose ?? "owner"}
+            purpose={purpose}
             phone={phone}
           />
         </>
@@ -411,7 +416,12 @@ function QuickChecks({
 type Share = ReturnType<typeof useShareReport>;
 
 /** Copy, save and show-as-text for a finished report, shared by both layouts. */
-function useShareReport(result: InspectResponse | null, vin: string | null, descriptor: string | null) {
+function useShareReport(
+  result: InspectResponse | null,
+  vin: string | null,
+  descriptor: string | null,
+  purpose: ScanPurpose,
+) {
   const [copied, setCopied] = useState(false);
   const [showText, setShowText] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -426,7 +436,7 @@ function useShareReport(result: InspectResponse | null, vin: string | null, desc
     setSaveError(null);
   }, [result]);
 
-  const text = () => (result ? reportToText(result, { vin, descriptor }) : "");
+  const text = () => (result ? reportToText(result, { vin, descriptor }, purpose) : "");
 
   async function copy() {
     try {
@@ -469,7 +479,7 @@ function ShareReport({ share }: { share: Share }) {
   return (
     <div className="card">
       <div className="row" style={{ justifyContent: "space-between" }}>
-        <span className="faint">Send this to a mechanic, or keep it for the seller.</span>
+        <span className="faint">Send this to a mechanic, or keep it for your records.</span>
         <div className="row">
           <button onClick={() => void copy()}>{copied ? "Copied" : "Copy as text"}</button>
           <button

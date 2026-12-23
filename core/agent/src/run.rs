@@ -20,6 +20,7 @@ use crate::provider::{
     ChatRequest, Content, LlmProvider, Message, Role, StopReason, ToolSpec, Usage,
 };
 use crate::report::{self, Report};
+use crate::settings::ScanPurpose;
 use crate::tools::{summarise_result, ToolExecutor};
 use serde_json::Value;
 
@@ -107,12 +108,18 @@ pub struct Agent<'a> {
     provider: &'a dyn LlmProvider,
     max_steps: usize,
     max_tokens: u32,
+    purpose: ScanPurpose,
 }
 
 impl<'a> Agent<'a> {
     /// Build an agent over a provider.
     pub fn new(provider: &'a dyn LlmProvider) -> Self {
-        Agent { provider, max_steps: DEFAULT_MAX_STEPS, max_tokens: crate::DEFAULT_MAX_TOKENS }
+        Agent {
+            provider,
+            max_steps: DEFAULT_MAX_STEPS,
+            max_tokens: crate::DEFAULT_MAX_TOKENS,
+            purpose: ScanPurpose::default(),
+        }
     }
 
     /// Override the step limit.
@@ -124,6 +131,12 @@ impl<'a> Agent<'a> {
     /// Override the per-turn output ceiling.
     pub fn with_max_tokens(mut self, tokens: u32) -> Self {
         self.max_tokens = tokens;
+        self
+    }
+
+    /// Say who the report is for. The owner by default.
+    pub fn with_purpose(mut self, purpose: ScanPurpose) -> Self {
+        self.purpose = purpose;
         self
     }
 
@@ -153,7 +166,7 @@ impl<'a> Agent<'a> {
                           when you have gathered enough evidence. This is the only way your \
                           findings reach the user."
                 .to_string(),
-            input_schema: report::submit_report_schema(),
+            input_schema: report::submit_report_schema(self.purpose),
         });
         self.drive(system, vec![Message::user(request)], specs, executor, sink, true).await
     }
@@ -190,6 +203,10 @@ impl<'a> Agent<'a> {
         // An answer is handed back for a missing read once. A model that says
         // it again has been told, and a second round would only spend a turn.
         let mut handed_back = false;
+        // The same, for a report written for the wrong reader or engine.
+        let mut misfit_said = false;
+        // Whether a module has said this engine is a diesel.
+        let mut diesel = false;
 
         while steps < self.max_steps {
             steps += 1;
@@ -207,7 +224,7 @@ impl<'a> Agent<'a> {
                 messages.push(Message::user(format!(
                     "You have {left} steps left before you must report. Stop gathering new \
                      evidence unless it would change your conclusion, and do not re-read \
-                     anything you have already read. Start deciding what to tell the buyer."
+                     anything you have already read. Start deciding what to tell the person."
                 )));
             }
 
@@ -333,7 +350,13 @@ impl<'a> Agent<'a> {
                         // incoherent one is handed back once, exactly like a
                         // schema error, so the model can fix it rather than the
                         // user receiving it.
-                        Ok(mut r) => match r.incoherence_against(&codes_found) {
+                        Ok(mut r) => match r.incoherence_against(&codes_found).or_else(|| {
+                            // Once: a model that writes it again has been told,
+                            // and what can be taken out is taken out below.
+                            let misfit = (!misfit_said).then(|| r.misfit(self.purpose, diesel))?;
+                            misfit_said |= misfit.is_some();
+                            misfit
+                        }) {
                             Some(why) if !final_step => {
                                 results.push(Content::ToolResult {
                                     tool_use_id: id,
@@ -350,6 +373,7 @@ impl<'a> Agent<'a> {
                             // says plainly when findings are missing.
                             _ => {
                                 r.normalise();
+                                r.tidy_for(self.purpose);
                                 report = Some(r);
                                 results.push(Content::ToolResult {
                                     tool_use_id: id,
@@ -409,21 +433,16 @@ impl<'a> Agent<'a> {
                 if success {
                     ran_tools.insert(name.clone());
                     fault_reads.note(&name, &raw);
-                    if let Some(list) =
-                        raw.get("data").and_then(|d| d.get("dtcs")).and_then(|d| d.as_array())
-                    {
-                        for d in list {
-                            if let Some(code) = d.get("code").and_then(|c| c.as_str()) {
-                                let status = d.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                                let _ = status;
-                                let up = code.to_ascii_uppercase();
-                                let desc =
-                                    d.get("description").and_then(|x| x.as_str()).map(String::from);
-                                // Keep the first description seen; the same code
-                                // confirmed and permanent carries the same text.
-                                code_details.entry(up.clone()).or_insert(desc);
-                                codes_found.insert(up);
-                            }
+                    diesel |= says_diesel(&raw);
+                    for d in reported_faults(&raw) {
+                        if let Some(code) = d.get("code").and_then(|c| c.as_str()) {
+                            let up = code.to_ascii_uppercase();
+                            let desc =
+                                d.get("description").and_then(|x| x.as_str()).map(String::from);
+                            // Keep the first description seen; the same code
+                            // confirmed and permanent carries the same text.
+                            code_details.entry(up.clone()).or_insert(desc);
+                            codes_found.insert(up);
                         }
                     }
                 }
@@ -473,6 +492,33 @@ impl<'a> Agent<'a> {
         sink.emit(AgentEvent::Finished);
 
         Ok(AgentOutcome { text, report, messages, steps, usage, truncated, fault_reads })
+    }
+}
+
+/// Every fault a tool result reports: `read_dtcs` lists them under `dtcs`, and
+/// `scan_all_modules` under each module it found.
+fn reported_faults(raw: &Value) -> impl Iterator<Item = &Value> {
+    fn list(v: Option<&Value>) -> impl Iterator<Item = &Value> {
+        v.and_then(Value::as_array).into_iter().flatten()
+    }
+    let data = raw.get("data");
+    list(data.and_then(|d| d.get("dtcs")))
+        .chain(list(data.and_then(|d| d.get("modules"))).flat_map(|m| list(m.get("faults"))))
+}
+
+/// Whether a reading in this result says the engine is a diesel: the engine
+/// type bit of the emissions monitors, or the fuel type.
+fn says_diesel(raw: &Value) -> bool {
+    match raw {
+        Value::Object(o) => {
+            let is = |key: &str, want: &str| o.get(key).and_then(Value::as_str) == Some(want);
+            (is("id", "compression_ignition") && o.get("set") == Some(&Value::Bool(true)))
+                || (is("signal_id", "fuel_type")
+                    && o.get("value").is_some_and(|v| v.to_string().contains("Diesel")))
+                || o.values().any(says_diesel)
+        }
+        Value::Array(items) => items.iter().any(says_diesel),
+        _ => false,
     }
 }
 
@@ -653,6 +699,120 @@ mod tests {
             })
         });
         assert!(fed_back, "the failure was not shown to the model");
+    }
+
+    /// A full scan's shape: faults under their modules, three-byte codes.
+    fn full_scan_envelope() -> Value {
+        json!({ "tool":"scan_all_modules", "success":true, "raw_evidence_ref":7, "values":[
+                  { "signal_id":"monitor_status", "value": { "value": [
+                      { "id":"compression_ignition", "label":"Compression ignition (diesel)",
+                        "set": true } ] } } ],
+                "warnings":[],
+                "data":{"dtcs":[], "modules":[{ "module_key":"BUS2_7B9",
+                    "name":"Parking camera module (IPMB)",
+                    "faults":[{"code":"C1001-78","description":null,
+                               "failure_type":"alignment or adjustment incorrect"}]}]} })
+    }
+
+    fn camera_report(evidence: &str, next_step: &str) -> Value {
+        json!({
+            "verdict": "negotiate",
+            "headline": "The parking camera needs calibrating.",
+            "summary": "One fault, in the camera module.",
+            "findings": [{
+                "title": "Parking camera out of adjustment",
+                "severity": "caution",
+                "plain_english": "The parking camera module says a camera is out of adjustment.",
+                "source": "measured",
+                "evidence": [evidence],
+                "evidence_refs": [7]
+            }],
+            "next_steps": [next_step]
+        })
+    }
+
+    async fn inspect_with(
+        reports: Vec<Value>,
+        purpose: crate::settings::ScanPurpose,
+    ) -> AgentOutcome {
+        let mut turns =
+            vec![turn(vec![tool_use("t0", "read_dtcs", json!({}))], StopReason::ToolUse)];
+        turns.extend(reports.into_iter().enumerate().map(|(i, r)| {
+            turn(vec![tool_use(&format!("r{i}"), report::SUBMIT_TOOL, r)], StopReason::ToolUse)
+        }));
+        let provider = ScriptedProvider::new(turns);
+        let mut exec = FakeExecutor { calls: vec![], answer: full_scan_envelope() };
+        Agent::new(&provider)
+            .with_purpose(purpose)
+            .inspect("sys", "check it", &mut exec, &mut NullSink)
+            .await
+            .unwrap()
+    }
+
+    /// The F-250 inspection of 2026-12-21. Every report that cited a code from
+    /// the full scan was refused as citing one the truck never reported: only
+    /// `dtcs` was collected, and `C1001-78` was compared whole with `C1001`.
+    /// The run spent its 14 steps on that and its last draft went out unchecked.
+    #[tokio::test]
+    async fn a_code_from_the_full_scan_is_not_called_invented() {
+        let out = inspect_with(
+            vec![camera_report("C1001-78 on the camera module", "Have it calibrated.")],
+            crate::settings::ScanPurpose::Owner,
+        )
+        .await;
+        assert_eq!(out.steps, 2, "accepted the first time");
+        assert!(!out.truncated);
+        assert_eq!(out.report.unwrap().findings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_owner_is_not_sent_for_a_pre_purchase_inspection() {
+        use crate::settings::ScanPurpose;
+        let bad =
+            || camera_report("C1001-78 on the camera module", "Get a pre-purchase inspection.");
+        let good = camera_report("C1001-78 on the camera module", "Have it calibrated.");
+
+        let out = inspect_with(vec![bad(), good], ScanPurpose::Owner).await;
+        assert_eq!(out.steps, 3, "handed back once");
+        assert_eq!(out.report.unwrap().next_steps, vec!["Have it calibrated."]);
+
+        // A model that says it again is not argued with twice: the step goes.
+        let out = inspect_with(vec![bad(), bad()], ScanPurpose::Owner).await;
+        assert_eq!(out.steps, 3);
+        assert!(out.report.unwrap().next_steps.is_empty());
+
+        // For a buyer it is good advice.
+        let out = inspect_with(vec![bad()], ScanPurpose::Buyer).await;
+        assert_eq!(out.steps, 2);
+        assert_eq!(out.report.unwrap().next_steps.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn evidence_that_repeats_the_explanation_is_handed_back_then_dropped() {
+        let echo = || {
+            camera_report(
+                "The parking camera module says a camera is out of adjustment.",
+                "Have it calibrated.",
+            )
+        };
+        let out = inspect_with(vec![echo(), echo()], crate::settings::ScanPurpose::Owner).await;
+        assert_eq!(out.steps, 3, "handed back once");
+        assert!(out.report.unwrap().findings[0].evidence.is_empty());
+    }
+
+    #[tokio::test]
+    async fn petrol_parts_are_not_reported_healthy_on_a_diesel() {
+        let mut petrol = camera_report("C1001-78 on the camera module", "Have it calibrated.");
+        petrol["findings"].as_array_mut().unwrap().push(json!({
+            "title": "Emissions system is healthy",
+            "severity": "info",
+            "plain_english": "The oxygen sensors and their heaters are working.",
+            "source": "measured", "evidence": ["Monitors complete"], "evidence_refs": [7]
+        }));
+        let good = camera_report("C1001-78 on the camera module", "Have it calibrated.");
+        let out = inspect_with(vec![petrol, good], crate::settings::ScanPurpose::Owner).await;
+        assert_eq!(out.steps, 3, "handed back once");
+        assert_eq!(out.report.unwrap().findings.len(), 1);
     }
 
     #[tokio::test]

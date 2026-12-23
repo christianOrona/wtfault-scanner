@@ -40,6 +40,12 @@ pub struct FlagDef {
     pub id: String,
     /// Human-readable label.
     pub label: String,
+    /// What the same bit means on a diesel, when that is something else.
+    ///
+    /// Used when the reply's own `compression_ignition` bit is set. The id
+    /// stays the same: it names the bit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diesel_label: Option<String>,
     /// Payload byte index.
     pub byte: usize,
     /// Bit position, 0 = least significant.
@@ -407,6 +413,10 @@ impl PidRegistry {
                 ));
             }
             PidKind::Bitfield => {
+                let is_set =
+                    |f: &FlagDef| payload.get(f.byte).is_some_and(|b| b & (1 << f.bit) != 0);
+                let diesel =
+                    c.def.flags.iter().any(|f| f.id == "compression_ignition" && is_set(f));
                 let flags: Vec<aim_types::value::Flag> = c
                     .def
                     .flags
@@ -414,8 +424,11 @@ impl PidRegistry {
                     .filter(|f| f.byte < payload.len())
                     .map(|f| aim_types::value::Flag {
                         id: f.id.clone(),
-                        label: f.label.clone(),
-                        set: payload[f.byte] & (1 << f.bit) != 0,
+                        label: match &f.diesel_label {
+                            Some(label) if diesel => label.clone(),
+                            _ => f.label.clone(),
+                        },
+                        set: is_set(f),
                     })
                     .collect();
                 out.push(DecodedValue::new(

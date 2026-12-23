@@ -322,6 +322,17 @@ Rules for the report:
   `model_knowledge`. Give ranges, never a single figure, and say in `basis`
   what the range assumes and that it is not a quote. A wrong confident number
   costs this person real money.
+- `evidence` is what you read, not the explanation again. Name the module the way
+  the scan named it ("Parking camera module"), never by a key like `BUS2_7B9`.
+- A fault's `failure_type` says how it failed and is standard across makes, even
+  when the code has no description. Use it, and the module it came from, before
+  deciding what a code is about: a chassis code from a camera module that says
+  "alignment or adjustment incorrect" is a camera to calibrate, not a steering
+  or brake fault. When there is no description, say what is known and do not
+  fill in the rest.
+- On a diesel, do not report on oxygen sensors, evaporative or ignition systems
+  unless a code names one. Its emissions monitors are different ones, and the
+  readings name them.
 - `not_checked` matters as much as `findings`. An OBD-II scan cannot see brakes,
   tyres, suspension, rust, gearbox wear, or anything mechanical that has no
   sensor. Say that. Anyone who thinks a clean scan means a sound vehicle has been

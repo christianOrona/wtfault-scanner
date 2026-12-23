@@ -267,6 +267,7 @@ export function CodesPane({
                   </div>
                   <h3>{selected.description??"No catalog description"}</h3>
                   <p className="muted">{selected.structural_summary}</p>
+                  {selected.failure_type&&<p>How it failed: {selected.failure_type}</p>}
                   <hr/><div className="desk-between"><h2>Freeze frame</h2>
                     <button disabled={frameBusy} onClick={readFreezeFrame}><Glyph name="clock" size={16}/>{frameBusy?"Reading…":"Read frame"}</button></div>
                   {frame?.success&&frame.data?.stored&&frame.data.dtc===selected.code
@@ -395,6 +396,7 @@ function DtcCard({ dtc, onAsk }: { dtc: Dtc; onAsk?: () => void }) {
           </span>
         )}
       </div>
+      {dtc.failure_type && <div>How it failed: {dtc.failure_type}</div>}
       <div className="faint pc-small">
         {dtc.is_generic ? "SAE generic" : "manufacturer-specific"}
         {dtc.verification !== "verified" && <span className="tag unverified" style={{ marginLeft: 6 }}>unverified</span>}
