@@ -66,7 +66,7 @@ fn model_knowledge_never_reaches_the_measured_tier() {
 /// The report schema has nowhere for a model to rate itself.
 #[test]
 fn the_schema_offered_to_the_model_has_no_confidence_field() {
-    let schema = aim_agent::report::submit_report_schema();
+    let schema = aim_agent::report::submit_report_schema(aim_agent::settings::ScanPurpose::Owner);
     let text = serde_json::to_string(&schema).expect("serialises");
     assert!(
         !text.contains("\"confidence\""),

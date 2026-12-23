@@ -11,6 +11,7 @@
 //! The second is only worth more than the first if you can still see the first
 //! underneath it.
 
+use crate::settings::ScanPurpose;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -185,6 +186,40 @@ impl Finding {
             }
         }
         out
+    }
+
+    /// Whether a line of evidence only says the explanation again.
+    fn is_echo(&self, evidence: &str) -> bool {
+        let words = |s: &str| -> String {
+            s.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (evidence, said) = (words(evidence), words(&self.plain_english));
+        // A few words can be in both honestly ("coolant 88 C"). A sentence is not.
+        evidence.split(' ').count() >= 6
+            && (said.contains(&evidence) || evidence.contains(&said))
+            && !said.is_empty()
+    }
+
+    /// Whether this names parts a diesel does not have, or does not monitor the
+    /// way a petrol engine does, with no trouble code behind it.
+    ///
+    /// A diesel can have an oxygen sensor and a code about it, so a finding
+    /// that cites a code is never one of these.
+    fn is_petrol_boilerplate(&self) -> bool {
+        const PETROL: [&str; 6] = [
+            "oxygen sensor",
+            "o2 sensor",
+            "spark plug",
+            "ignition coil",
+            "evaporative",
+            "evap system",
+        ];
+        let text = format!("{} {}", self.title, self.plain_english).to_lowercase();
+        self.cited_codes().is_empty() && PETROL.iter().any(|p| text.contains(p))
     }
 
     /// Whether this finding rests on something actually read from the vehicle.
@@ -386,7 +421,12 @@ impl Report {
         // this vehicle reported. Pressure to produce findings turned an
         // omission into an invention, which is far more dangerous: a buyer
         // could walk away over a misfire that does not exist.
-        let invented: Vec<String> = self.cited_codes().difference(codes).cloned().collect();
+        //
+        // Compared without the failure type: a module reports `C1001-78`, and
+        // `C1001` is what the text of a report is read for.
+        let read: std::collections::BTreeSet<String> =
+            codes.iter().map(|c| base_code(c).to_string()).collect();
+        let invented: Vec<String> = self.cited_codes().difference(&read).cloned().collect();
         if !invented.is_empty() {
             let known = if codes.is_empty() {
                 "none were read".to_string()
@@ -438,6 +478,66 @@ impl Report {
         None
     }
 
+    /// What is wrong with how this report is written, for this vehicle and this
+    /// reader. Handed back to the model once; what it leaves in after that is
+    /// taken out by [`Report::tidy_for`] where it can be.
+    ///
+    /// All three were in one inspection of a diesel F-250 for its owner
+    /// (2026-12-21): evidence that was the explanation said again, oxygen
+    /// sensors reported healthy, and advice about a pre-purchase inspection.
+    pub fn misfit(&self, purpose: ScanPurpose, diesel: bool) -> Option<String> {
+        let mut problems = Vec::new();
+        for f in self.findings.iter().filter(|f| f.evidence.iter().any(|e| f.is_echo(e))) {
+            problems.push(format!(
+                "The evidence for \"{}\" repeats its explanation. Evidence is what you read: the \
+                 code and the module that reported it, or a value. If you read nothing, leave it \
+                 empty and set source to model_knowledge.",
+                f.title
+            ));
+        }
+        if diesel {
+            for f in self.findings.iter().filter(|f| f.is_petrol_boilerplate()) {
+                problems.push(format!(
+                    "\"{}\" talks about petrol-engine parts and cites no code, and this engine is \
+                     a diesel. Remove it, or say what the diesel monitors you read actually show.",
+                    f.title
+                ));
+            }
+        }
+        if purpose == ScanPurpose::Owner && self.texts().any(is_buyer_talk) {
+            problems.push(
+                "You are writing for the owner, who is not buying or selling this vehicle. Take \
+                 out anything about a pre-purchase inspection, a seller or negotiating a price."
+                    .to_string(),
+            );
+        }
+        (!problems.is_empty()).then(|| format!("{} Then submit again.", problems.join(" ")))
+    }
+
+    /// Take out what [`Report::misfit`] objects to and can be removed without
+    /// rewriting the model's prose: evidence that is not evidence, and next
+    /// steps meant for somebody else.
+    pub fn tidy_for(&mut self, purpose: ScanPurpose) {
+        for f in &mut self.findings {
+            let kept: Vec<String> = f.evidence.iter().filter(|e| !f.is_echo(e)).cloned().collect();
+            f.evidence = kept;
+        }
+        if purpose == ScanPurpose::Owner {
+            self.next_steps.retain(|step| !is_buyer_talk(step));
+        }
+    }
+
+    /// Every piece of prose in the report.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        let findings = self.findings.iter().chain(&self.watch_items).flat_map(|f| {
+            [f.title.as_str(), f.plain_english.as_str()].into_iter().chain(f.what_to_do.as_deref())
+        });
+        [self.headline.as_str(), self.summary.as_str()]
+            .into_iter()
+            .chain(findings)
+            .chain(self.not_checked.iter().chain(&self.next_steps).map(String::as_str))
+    }
+
     /// Repair anything the model got structurally wrong.
     ///
     /// Models reliably drift on two points, and both are corrected here rather
@@ -465,21 +565,25 @@ pub const SUBMIT_TOOL: &str = "submit_report";
 /// Written out rather than derived: the descriptions are prompt text the model
 /// reads while filling each field, and they are where most of the "explain it
 /// like I am a normal person" instruction actually lands.
-pub fn submit_report_schema() -> Value {
+///
+/// `purpose` words the fields that say who is reading. They were written for a
+/// buyer only, and told the model so in an owner's inspection.
+pub fn submit_report_schema(purpose: ScanPurpose) -> Value {
+    let owner = purpose == ScanPurpose::Owner;
     let finding = json!({
         "type": "object",
         "properties": {
             "title": { "type": "string",
                 "description": "Short, plain words. 'Exhaust filter is clogging', not 'P2463'." },
             "severity": { "type": "string", "enum": ["critical", "serious", "caution", "info"],
-                "description": "critical = do not drive or do not buy. serious = needs attention soon. caution = worth knowing. info = context." },
+                "description": "critical = do not drive. serious = needs attention soon. caution = worth knowing. info = context." },
             "plain_english": { "type": "string",
                 "description": "What this means for whoever drives the car, in two or three sentences. No code numbers, no acronyms, no jargon. Assume the reader has never opened a bonnet." },
             "source": { "type": "string",
                 "enum": ["measured", "indirectly_measured", "profile", "catalog", "model_knowledge", "unknown"],
                 "description": "Where this claim comes from. measured = read from this vehicle in this session, and you must give evidence_refs. indirectly_measured = worked out from measured values, such as comparing a reading against a threshold. profile = a vehicle profile mapping, which is somebody's recorded observation rather than a standard. catalog = the standard description of a code. model_knowledge = your own general automotive knowledge, NOT checked against this vehicle; cost estimates and predictions are ALWAYS this. unknown = you cannot attribute it, in which case reconsider whether to state it at all. Do not rate your own confidence anywhere: it is derived from this field and from evidence_refs, and a rating you supply would be a fact about you rather than about the vehicle." },
             "evidence": { "type": "array", "items": { "type": "string" },
-                "description": "The specific observations behind this, e.g. 'P2463 confirmed on ECU_7E8'." },
+                "description": "The specific observations behind this, naming the module as the scan named it, e.g. 'P2463 confirmed in the engine module'. What you read, never the explanation again." },
             "evidence_refs": { "type": "array", "items": { "type": "integer" },
                 "description": "raw_evidence_ref or evidence_ref values from the tool results this is based on. Required when source is 'measured'." },
             "what_to_do": { "type": "string", "description": "The concrete next action." },
@@ -505,9 +609,17 @@ pub fn submit_report_schema() -> Value {
         "properties": {
             "verdict": { "type": "string",
                 "enum": ["walk_away", "negotiate", "looks_sound", "inconclusive"],
-                "description": "inconclusive is a valid and honest answer when too little could be read. Do not guess." },
+                "description": if owner {
+                    "walk_away = serious faults, shown to the owner as 'Needs serious attention'. negotiate = real problems with a knowable cost, shown as 'Worth booking in'. looks_sound = nothing alarming in what could be checked. inconclusive is a valid and honest answer when too little could be read. Do not guess."
+                } else {
+                    "inconclusive is a valid and honest answer when too little could be read. Do not guess."
+                } },
             "headline": { "type": "string",
-                "description": "One sentence the buyer could say out loud to the seller." },
+                "description": if owner {
+                    "One sentence saying what the owner most needs to know."
+                } else {
+                    "One sentence the buyer could say out loud to the seller."
+                } },
             "summary": { "type": "string",
                 "description": "Two to four sentences. Plain language. Lead with what matters." },
             "findings": { "type": "array", "items": finding,
@@ -515,12 +627,25 @@ pub fn submit_report_schema() -> Value {
             "watch_items": { "type": "array", "items": finding,
                 "description": "Components likely to need attention later. These are predictions, so source is always model_knowledge and evidence_refs must be empty." },
             "not_checked": { "type": "array", "items": { "type": "string" },
-                "description": "What you could NOT check and why. Be explicit: a buyer needs to know the limits of the scan." },
+                "description": "What you could NOT check and why. Be explicit: the reader needs to know the limits of the scan." },
             "next_steps": { "type": "array", "items": { "type": "string" } }
         },
         "required": ["verdict", "headline", "summary", "findings"],
         "additionalProperties": false
     })
+}
+
+/// Whether text is about buying or selling the vehicle.
+fn is_buyer_talk(text: &str) -> bool {
+    const BUYER: [&str; 6] =
+        ["pre-purchase", "prepurchase", "pre purchase", "the seller", "negotiat", "before you buy"];
+    let text = text.to_lowercase();
+    BUYER.iter().any(|b| text.contains(b))
+}
+
+/// A code without its failure type: `C1001-78` is `C1001`.
+fn base_code(code: &str) -> &str {
+    code.split('-').next().unwrap_or(code)
 }
 
 /// Pull SAE-shaped trouble codes out of free text.
@@ -731,6 +856,28 @@ mod tests {
     }
 
     #[test]
+    fn a_diesel_code_about_an_oxygen_sensor_is_a_finding() {
+        // The 6.7 has one. Only talk with no code behind it is boilerplate.
+        let mut f = finding(Source::Measured, None);
+        f.plain_english = "The oxygen sensor reads slowly.".into();
+        f.evidence = vec!["P0133 confirmed".into()];
+        assert!(!f.is_petrol_boilerplate());
+        f.evidence = vec!["Monitors complete".into()];
+        assert!(f.is_petrol_boilerplate());
+    }
+
+    #[test]
+    fn short_evidence_that_shares_words_is_not_an_echo() {
+        let mut f = finding(Source::Measured, None);
+        f.plain_english = "The engine runs at 88 C, which is normal.".into();
+        assert!(!f.is_echo("88 C"));
+        assert!(!f.is_echo("P2463 confirmed in the engine module this morning"));
+        assert!(f.is_echo("the engine runs at 88 C which is normal"));
+        f.plain_english = String::new();
+        assert!(!f.is_echo("P2463 confirmed in the engine module this morning"));
+    }
+
+    #[test]
     fn code_extraction_does_not_fire_on_ordinary_prose() {
         assert!(extract_codes("the filter is clogged and needs attention").is_empty());
         assert!(extract_codes("call 0300 for support").is_empty());
@@ -792,7 +939,7 @@ mod tests {
 
     #[test]
     fn the_schema_forces_a_source_on_every_finding() {
-        let s = submit_report_schema();
+        let s = submit_report_schema(ScanPurpose::Owner);
         let req = s["properties"]["findings"]["items"]["required"].as_array().unwrap();
         assert!(req.iter().any(|v| v == "source"));
         assert!(req.iter().any(|v| v == "plain_english"));

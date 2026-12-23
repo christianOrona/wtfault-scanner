@@ -442,7 +442,7 @@ pub fn active_provider(state: &AppState) -> Result<ActiveProvider, AgentError> {
     })
 }
 
-/// Run a pre-purchase inspection.
+/// Run an inspection, for the owner or a buyer as Settings says.
 pub async fn run_inspection(
     state: &AppState,
     request: &str,
@@ -451,7 +451,7 @@ pub async fn run_inspection(
     let ActiveProvider { provider, max_steps, max_tokens, purpose, tone } = active_provider(state)?;
     let system = prompts::inspection_system_prompt(&describe_context(state).await, purpose, tone);
     let mut executor = CoreExecutor::new(state);
-    let mut agent = Agent::new(provider.as_ref());
+    let mut agent = Agent::new(provider.as_ref()).with_purpose(purpose);
     if let Some(n) = max_steps {
         agent = agent.with_max_steps(n);
     }

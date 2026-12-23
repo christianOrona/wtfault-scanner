@@ -125,13 +125,14 @@ export function FullScanPane({
     void saveFile(
       scanFilename("full-scan", null, "csv"),
       toCsv(
-        ["module", "address", "code", "description", "status", "failing_now"],
+        ["module", "address", "code", "description", "failure_type", "status", "failing_now"],
         modules.flatMap((m) =>
           m.faults.map((f) => [
             m.name,
             m.address,
             f.code,
             f.description ?? "",
+            f.failure_type ?? "",
             f.status_summary,
             f.failing_now,
           ]),
@@ -704,6 +705,7 @@ function FaultRow({ fault: f }: { fault: UdsFault }) {
               structural decoding is what it can honestly say instead. */}
           {f.description ?? f.structural_summary ?? "no description for this code in this build"}
         </div>
+        {f.failure_type && <div>How it failed: {f.failure_type}</div>}
         <div
           className="faint"
           style={{ fontSize: 12, color: f.failing_now ? "var(--serious)" : undefined }}
@@ -747,6 +749,7 @@ function FaultItem({ fault: f }: { fault: UdsFault }) {
             say when this build has no description. */}
         {f.description ?? f.structural_summary ?? "no description for this code in this build"}
       </div>
+      {f.failure_type && <div>How it failed: {f.failure_type}</div>}
       <div className="faint pc-small" style={{ color: f.failing_now ? "var(--serious)" : undefined }}>
         {f.status_summary}
         {f.warning_lamp ? " · the module is asking for a warning light" : ""}

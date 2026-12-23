@@ -309,6 +309,8 @@ export interface Dtc {
   module: string;
   description: string | null;
   structural_summary: string | null;
+  /** How it failed, for a three-byte code with a standard failure type. */
+  failure_type?: string | null;
   verification: Verification;
   is_generic: boolean;
   /** Where it roughly lives, from the SAE subsystem ranges. Often unknown. */
@@ -941,6 +943,8 @@ export interface UdsFault {
   base_code: string;
   description: string | null;
   structural_summary: string | null;
+  /** How it failed, from the code's last two digits, when they are standard. */
+  failure_type?: string | null;
   is_generic: boolean | null;
   status: number;
   status_summary: string;

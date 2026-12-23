@@ -13,7 +13,7 @@
 // them would present a cost guess as a measurement, which is exactly the thing
 // this project refuses to do on screen.
 
-import type { InspectResponse, Report, Finding } from "../api/types";
+import type { InspectResponse, Report, Finding, ScanPurpose } from "../api/types";
 
 const SOURCE_NOTE: Record<string, string> = {
   measured: "measured from this vehicle",
@@ -21,11 +21,27 @@ const SOURCE_NOTE: Record<string, string> = {
   model_knowledge: "AI general knowledge, NOT verified against this vehicle",
 };
 
-const VERDICT_LINE: Record<Report["verdict"], string> = {
-  walk_away: "WALK AWAY - serious faults found",
-  negotiate: "NEGOTIATE - real problems with a knowable cost",
-  looks_sound: "LOOKS SOUND - nothing alarming in what could be checked",
-  inconclusive: "INCONCLUSIVE - too little could be read to say",
+// The same words the screen uses for each reader (verdictCopy in InspectPane).
+// An owner cannot walk away from their own truck, and a shop handed a report
+// headed "pre-purchase" would think it was being asked a different question.
+const VERDICT_LINE: Record<ScanPurpose, Record<Report["verdict"], string>> = {
+  owner: {
+    walk_away: "NEEDS SERIOUS ATTENTION - serious faults found",
+    negotiate: "WORTH BOOKING IN - real problems with a knowable cost",
+    looks_sound: "LOOKS SOUND - nothing alarming in what could be checked",
+    inconclusive: "INCONCLUSIVE - too little could be read to say",
+  },
+  buyer: {
+    walk_away: "WALK AWAY - serious faults found",
+    negotiate: "NEGOTIATE - real problems with a knowable cost",
+    looks_sound: "LOOKS SOUND - nothing alarming in what could be checked",
+    inconclusive: "INCONCLUSIVE - too little could be read to say",
+  },
+};
+
+const TITLE: Record<ScanPurpose, string> = {
+  owner: "WTFAULT - VEHICLE INSPECTION",
+  buyer: "WTFAULT - PRE-PURCHASE INSPECTION",
 };
 
 function finding(f: Finding, i: number): string {
@@ -56,12 +72,13 @@ function finding(f: Finding, i: number): string {
 export function reportToText(
   result: InspectResponse,
   vehicle: { vin?: string | null; descriptor?: string | null } = {},
+  purpose: ScanPurpose = "owner",
 ): string {
   const r = result.report;
   if (!r) return "No report was produced.";
 
   const out: string[] = [];
-  out.push("AI MECHANIC - PRE-PURCHASE INSPECTION");
+  out.push(TITLE[purpose]);
   out.push(new Date().toLocaleString());
   if (vehicle.vin) out.push(`VIN: ${vehicle.vin}`);
   if (vehicle.descriptor) out.push(`Adapter: ${vehicle.descriptor}`);
@@ -74,7 +91,7 @@ export function reportToText(
   out.push(
     r.verdict === "inconclusive" && r.findings?.length
       ? "INCONCLUSIVE - faults found, but not enough of the vehicle could be read to judge it overall"
-      : (VERDICT_LINE[r.verdict] ?? r.verdict),
+      : (VERDICT_LINE[purpose][r.verdict] ?? r.verdict),
   );
   out.push(r.headline);
   out.push("");

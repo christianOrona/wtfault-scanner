@@ -736,6 +736,12 @@ fn a_uds_fault_carries_its_status_and_a_description_when_one_exists() {
     assert_eq!(stored["failing_now"], false);
     assert_eq!(stored["confirmed"], true);
     assert_eq!(stored["status_summary"], "stored, but not failing at the moment");
+
+    // The failure type is said in words when it is a standard one. 00 means
+    // the module gave none, so nothing is said.
+    assert_eq!(f["failure_type"], serde_json::Value::Null);
+    assert_eq!(stored["code"], "U0121-87");
+    assert_eq!(stored["failure_type"], "expected message from another module missing");
 }
 
 #[test]
