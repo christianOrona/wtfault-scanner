@@ -198,7 +198,7 @@ export function SessionsPane({ health }: { health: Health | null }) {
       </button>
     );
     const sendNote = sendTo && (
-      <div className="faint" style={{ fontSize: 11, marginBottom: 10 }}>
+      <div className="faint small-print" style={{ fontSize: 11, marginBottom: 10 }}>
         Send transcript posts this session to {sendTo}: every command sent to the
         adapter and every reply, with the VIN replaced, which is the same text Export
         transcript saves. Nothing is sent unless you press it.

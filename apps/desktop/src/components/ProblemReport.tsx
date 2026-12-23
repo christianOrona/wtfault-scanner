@@ -36,7 +36,7 @@ function reportFilename(): string {
  * anywhere but this machine, which the core accepts only for an address on the
  * person's own network, and only once they have allowed it.
  */
-function sendsUnencrypted(sendTo: string): boolean {
+export function sendsUnencrypted(sendTo: string): boolean {
   try {
     const url = new URL(sendTo);
     return url.protocol === "http:" && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);

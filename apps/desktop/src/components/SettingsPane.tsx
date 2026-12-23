@@ -888,12 +888,18 @@ function ReportAddress({ onChanged }: { onChanged: () => void }) {
         )}
       </div>
       {said && (
-        <div className={said.failed ? "cls-bus_error" : "faint"} style={{ fontSize: 11, marginTop: 8 }}>
-          {said.message}
-        </div>
+        said.failed ? (
+          <div className="banner serious" style={{ marginTop: 10, marginBottom: 0 }}>
+            <span>{said.message}</span>
+          </div>
+        ) : (
+          <div className="faint small-print" style={{ fontSize: 11, marginTop: 8 }}>
+            {said.message}
+          </div>
+        )
       )}
       {settings && !said && (
-        <div className="faint" style={{ fontSize: 11, marginTop: 8 }}>
+        <div className="faint small-print" style={{ fontSize: 11, marginTop: 8 }}>
           {settings.send_to && settings.source
             ? settings.source === "settings"
               ? `Send posts to ${settings.send_to}.`
@@ -904,8 +910,8 @@ function ReportAddress({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
       {settings?.unencrypted && (
-        <div className="cls-bus_error" style={{ fontSize: 11, marginTop: 6 }}>
-          What is sent to this address is not encrypted on the way.
+        <div className="banner caution" style={{ marginTop: 10, marginBottom: 0 }}>
+          <span>What is sent to this address is not encrypted on the way.</span>
         </div>
       )}
     </div>
