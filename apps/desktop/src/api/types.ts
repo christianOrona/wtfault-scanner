@@ -1124,10 +1124,24 @@ export interface SupportReport {
   has_log: boolean;
   /** The whole report as plain text. */
   text: string;
-  /** Where Send posts it, when this build has an address. */
+  /** Where Send posts it, when there is an address. */
   send_to: string | null;
   /** What was taken out of `text`, when identifiers were withheld. */
   withheld: string[];
+}
+
+/** Where problem reports go, and who said so. */
+export interface ReportSettings {
+  /** The address saved in Settings, when there is one. */
+  address: string | null;
+  /** Whether plain http:// is accepted for a machine on your own network. */
+  plain_http_on_your_network: boolean;
+  /** Whether Send would leave this machine without encryption. */
+  unencrypted: boolean;
+  /** Where Send would post right now. `null` means there is no Send. */
+  send_to: string | null;
+  /** Whose word `send_to` is: Settings, or what the app was started or built with. */
+  source: "settings" | "environment" | "build" | null;
 }
 
 /** What became of a Send. A failure is an answer, not an error. */
@@ -1136,6 +1150,12 @@ export interface SendOutcome {
   to: string | null;
   reference: string | null;
   reason: string | null;
+}
+
+/** What became of sending a session's transcript, and how much was sent. */
+export interface TranscriptSent extends SendOutcome {
+  /** The size of the transcript, in bytes. */
+  bytes: number;
 }
 
 export interface UpdateStatus {

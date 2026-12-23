@@ -325,8 +325,9 @@ to a local one is a dropdown, not a rewrite. If you want a diagnostic tool
 whose AI traffic never leaves your network, run Ollama on your own hardware.
 Try that with a paid scan tool.
 
-That is the AI. The app still checks GitHub for updates, and goes online for a
-VIN or a profile only when you ask. The
+That is the AI. The app still checks GitHub for updates, and looks up a car the
+first time you connect it, with the VIN's last six digits left off. Settings has
+a switch for the look-ups. The
 [privacy policy](docs/CODE_SIGNING.md#privacy-policy) lists every case.
 
 ---
@@ -451,7 +452,7 @@ Some of it is a licence obligation to say so; the rest is just true.
   It is what lets this app ask a vehicle a question nobody here had to reverse
   engineer.
 - **[NHTSA vPIC](https://vpic.nhtsa.dot.gov/)**: the US government's free VIN
-  decoder, asked only when you press the button.
+  decoder. Its recall service supplies the recalls for a model.
 
 **Drawn with**
 

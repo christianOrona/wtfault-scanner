@@ -69,7 +69,7 @@ button.primary:hover:not(:disabled) { background: #27608f; }
 button.danger { border-color: #5c2b2b; }
 button.danger:hover:not(:disabled) { background: #3a1d1d; border-color: var(--serious); }
 
-select, input[type="text"], input[type="number"] {
+select, input[type="text"], input[type="number"], input[type="url"] {
   font: inherit;
   color: var(--text);
   background: var(--bg-inset);

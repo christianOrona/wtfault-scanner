@@ -2834,6 +2834,43 @@ and the number is not being shared, so it does not report the VIN as unreadable.
 
 → the same body as `GET`, reflecting the new choice.
 
+#### `GET /settings/reports`
+
+Where **Send** posts a problem report, and whose word that is.
+
+```json
+{
+  "address": "https://reports.example.org",
+  "plain_http_on_your_network": false,
+  "send_to": "https://reports.example.org",
+  "source": "settings",
+  "unencrypted": false
+}
+```
+
+`address` is what is saved in Settings. `send_to` is where Send would post
+right now: the saved address, or without one the address the app was started
+with (`source` `environment`) or built with (`build`). `send_to` of `null`
+means there is no Send. `unencrypted` is `true` when Send would leave this
+machine over plain HTTP, which happens only for an address on the person's
+own network after they allowed it.
+
+#### `POST /settings/reports`
+
+```json
+{ "address": "https://reports.example.org" }
+{ "plain_http_on_your_network": true }
+```
+
+Both fields are optional, and what is left out stays as it was. An empty
+`address` removes the saved one. `https://` is accepted anywhere and `http://`
+to this machine. With `plain_http_on_your_network` on, `http://` is also
+accepted for a private address (`10.x`, `172.16`–`172.31`, `192.168.x`,
+`169.254.x`) or a name ending in `.local`, `.lan` or `.home`. A name with no
+scheme is taken as `https://`, or as `http://` where that is accepted.
+Anything else is `400` and nothing is saved.
+→ the same body as `GET`.
+
 ---
 
 #### `GET /settings/online`, `POST /settings/online`
@@ -2923,6 +2960,20 @@ never removed its marker — a crash or a forced close. `text` is the whole repo
 assembled here so what is copied and what is saved cannot drift apart. It can
 contain VINs, fault codes and paths with the user's name in them: show it before
 anything is done with it.
+
+#### `POST /sessions/{id}/transcript/send`
+
+Post the session's replay transcript to the report address, always with the
+VIN anonymised. No body. A failure to send is an answer, not an error:
+
+```json
+{ "sent": true, "to": "https://reports.example.org", "reference": "1791247692-766-1", "reason": null, "bytes": 263647 }
+{ "sent": false, "to": null, "reference": null, "reason": "there is no address to send reports to; ...", "bytes": 263647 }
+```
+
+`409` when a VIN this app has recorded can still be found in the text after
+anonymising, in which case nothing was sent. `docs/REPORTS.md` says what a
+transcript holds.
 
 #### `POST /support/reveal`
 

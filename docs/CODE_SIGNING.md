@@ -88,6 +88,27 @@ them has to be inferred.
   (`api.github.com/repos/christianOrona/wtfault-scanner/releases/latest`). No
   vehicle data, identifier or setting is sent; GitHub sees an ordinary web
   request from the computer's address.
+- **To NHTSA's vPIC service**, when a car is connected that has not been looked
+  up before: the first eleven characters of its VIN, over HTTPS, to
+  `vpic.nhtsa.dot.gov`, a free public service of the US National Highway Traffic
+  Safety Administration, which answers with the make, model, model year, engine,
+  fuel and body. **The last six characters are the vehicle's serial number and
+  are not sent**, so the request says what kind of vehicle it is and not which
+  one. The reply is kept on the device against the whole VIN, so each vehicle is
+  looked up once.
+- **To GitHub, for OBDb's community signal set**, after that: a request over
+  HTTPS to `raw.githubusercontent.com` for the file OBDb publishes for that make
+  and model (for example `OBDb/Mazda-3`), and for the make when the model has
+  none. It carries no VIN and nothing else about the vehicle or the person.
+  GitHub receives it under its own privacy policy. The file is kept with its
+  CC BY-SA 4.0 attribution and asked for again after 30 days.
+- **To NHTSA's recall service**, after that: a request over HTTPS to
+  `api.nhtsa.gov` with the make, model and model year, and nothing else. The
+  list is kept and asked for again after seven days.
+
+  These three happen by themselves when a car is connected. **Settings >
+  Looking a car up > Only when I ask** turns that off, and then nothing is sent
+  unless the person presses **Look this car up** on the vehicle's card.
 - **During installation only, if the Microsoft Edge WebView2 runtime is missing**
   — it ships with Windows 10 and 11, so this is rare — the installer downloads
   and runs Microsoft's WebView2 bootstrapper, which the application needs to
@@ -125,49 +146,47 @@ them has to be inferred.
   model list (`openrouter.ai/api/v1/models`, no key sent), at most once an hour
   while OpenRouter is in use, and the **Test** button checks the key at
   `openrouter.ai/api/v1/key`.
-- **To NHTSA's vPIC service**, when a car is connected that has not been looked
-  up before: the first eleven characters of its VIN, over HTTPS, to
-  `vpic.nhtsa.dot.gov`, a free public service of the US National Highway Traffic
-  Safety Administration, which answers with the make, model, model year, engine,
-  fuel and body. **The last six characters are the vehicle's serial number and
-  are not sent**, so the request says what kind of vehicle it is and not which
-  one. The reply is kept on the device against the whole VIN, so each vehicle is
-  looked up once.
-- **To GitHub, for OBDb's community signal set**, after that: a request over
-  HTTPS to `raw.githubusercontent.com` for the file OBDb publishes for that make
-  and model (for example `OBDb/Mazda-3`), and for the make when the model has
-  none. It carries no VIN and nothing else about the vehicle or the person.
-  GitHub receives it under its own privacy policy. The file is kept with its
-  CC BY-SA 4.0 attribution and asked for again after 30 days.
-- **To NHTSA's recall service**, after that: a request over HTTPS to
-  `api.nhtsa.gov` with the make, model and model year, and nothing else. The
-  list is kept and asked for again after seven days.
-
-  These three happen by themselves when a car is connected. **Settings >
-  Looking a car up > Only when I ask** turns that off, and then nothing is sent
-  unless the person presses **Look this car up** on the vehicle's card.
 - **To an address the person enters** when importing a vehicle profile from a
   URL: a request for that file, over HTTPS, with nothing attached.
 - **A problem report, when the person presses Send**: the report text exactly
   as it is shown on screen, the application's version and the operating
-  system, posted over HTTPS to the report address the build was given. By
-  default VINs are reduced to manufacturer and model year, and the person's
-  user name and home folder are taken out of file paths; the screen says what
-  was taken out, and the person can turn that off. Nothing is sent
-  automatically, and a build with no report address has no Send button. The
-  endpoint keeps the text, version, platform and time of arrival as one file,
-  and not the address it came from. See `docs/REPORTS.md`.
+  system, posted to the report address described below. By default VINs are
+  reduced to manufacturer and model year, and the person's user name and home
+  folder are taken out of file paths; the screen says what was taken out, and
+  the person can turn that off. Nothing is sent automatically. This project's
+  report endpoint keeps the text, version, platform and time of arrival as one
+  file, and not the address it came from. See `docs/REPORTS.md`.
 - **What a vehicle taught, when the person presses Send** on it: the findings
   measured on the connected vehicle, naming it by make, model and model year
   and never by VIN, through the same report address and the same withholding.
+- **One session's transcript, when the person presses Send transcript** on that
+  session: every command sent to the adapter and every reply to it, with the
+  application's version and the operating system, to the same report address.
+  That includes the fault codes, readings, module serial and part numbers and
+  as-built data read from the vehicle during the session. The VIN's serial
+  number is always replaced with zeros, leaving the manufacturer, model year
+  and plant, and this cannot be turned off; if a VIN the application has
+  recorded is still found in the text, nothing is sent. **Export transcript**
+  saves the same text to a file, to read first.
+
+The last three go to **one report address**: the one the person saved in
+Settings, or otherwise the one the application was started or built with. With
+no address there are no Send buttons. Whoever runs that address receives what
+is sent. It is sent over HTTPS, with two exceptions: an address on the same
+computer, and, only if the person turns on **Allow an address on my own network
+without HTTPS**, an address on their own network. What is sent to the second is
+not encrypted on the way, and the application says so beside the address and
+beside the Send button.
 
 ### What it never sends
 
 - No analytics, telemetry, automatic crash reports or usage statistics, to
   anybody.
-- A problem report leaves only when the person presses Send, as above.
-- Vehicle as-built files, session history and recorded findings stay on the
-  computer.
+- Problem reports, what a vehicle taught and session transcripts leave only
+  when the person presses Send on that one item, as above. Otherwise session
+  history and recorded findings stay on the computer.
+- As-built files imported from the manufacturer are never sent to the report
+  address.
 
 ### What it keeps on the computer
 
@@ -176,7 +195,7 @@ In the user's application data folder (`%APPDATA%\ai-mechanic` on Windows):
 | | |
 |---|---|
 | `data\sessions.sqlite` | Every session: readings, fault codes, the adapter exchange behind them, VINs, recorded findings, imported as-built files, vPIC replies for VINs that were looked up, recall lists by model, the last checkup of each car. |
-| `data\providers.json` | Model provider settings. API keys are stored in the operating system's credential store where one exists; the settings screen states where each key is actually kept. |
+| `data\providers.json` | Model provider settings, and the report address if one was saved. API keys are stored in the operating system's credential store where one exists; the settings screen states where each key is actually kept. |
 | `data\logs\` | Application logs, used when reporting a problem. |
 | `data\profiles\` | Vehicle profile files the person added, and OBDb community signal sets (in `catalog\obdb\`, each with its attribution file). |
 

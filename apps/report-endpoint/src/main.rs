@@ -14,7 +14,7 @@ use std::time::Duration;
 #[derive(Debug, Parser)]
 #[command(
     name = "aim-report-endpoint",
-    about = "Receives WTFault Scanner problem reports",
+    about = "Receives what WTFault Scanner sends: problem reports and session transcripts",
     version
 )]
 struct Args {
@@ -33,6 +33,9 @@ struct Args {
     /// Reports accepted from everybody per day.
     #[arg(long, default_value_t = 1000)]
     per_day: u32,
+    /// Megabytes kept from everybody per day.
+    #[arg(long, default_value_t = 1024)]
+    per_day_megabytes: u64,
     /// Take the client address from X-Forwarded-For (only behind a proxy).
     #[arg(long)]
     trust_forwarded_for: bool,
@@ -58,12 +61,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         per_address: args.per_address,
         window: Duration::from_secs(3600),
         per_day: args.per_day,
+        per_day_bytes: args.per_day_megabytes.saturating_mul(1024 * 1024),
         trust_forwarded_for: args.trust_forwarded_for,
         client_ip_header: args.client_ip_header,
     };
     let addr = SocketAddr::new(args.bind, args.port);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!(%addr, "listening for problem reports");
+    tracing::info!(%addr, "listening for reports and transcripts");
     axum::serve(listener, router(config).into_make_service_with_connect_info::<SocketAddr>())
         .await?;
     Ok(())

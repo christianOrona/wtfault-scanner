@@ -144,7 +144,9 @@ fn host_of(url: &str) -> Option<String> {
 /// anything not recognisably private is treated as somebody else's, because
 /// being wrong in that direction over-warns and being wrong in the other
 /// direction sends a VIN somewhere the owner did not expect.
-fn is_private_network(host: &str) -> bool {
+///
+/// `host` is a host alone, lower-cased and without a port.
+pub fn is_private_network(host: &str) -> bool {
     if host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".home") {
         return true;
     }
