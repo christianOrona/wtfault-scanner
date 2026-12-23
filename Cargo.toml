@@ -8,6 +8,7 @@ members = [
     "core/adapter",
     "core/safety",
     "core/session",
+    "core/sync",
     "core/calibration",
     "core/diagnostics",
     "core/tools",
@@ -33,6 +34,7 @@ aim-decoders = { path = "core/decoders" }
 aim-adapter = { path = "core/adapter" }
 aim-safety = { path = "core/safety" }
 aim-session = { path = "core/session" }
+aim-sync = { path = "core/sync" }
 aim-calibration = { path = "core/calibration" }
 aim-diagnostics = { path = "core/diagnostics" }
 aim-tools = { path = "core/tools" }

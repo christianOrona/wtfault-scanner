@@ -82,6 +82,7 @@ dependencies = [
  "aim-safety",
  "aim-session",
  "aim-simulator",
+ "aim-sync",
  "aim-tools",
  "aim-transport",
  "aim-types",
@@ -164,6 +165,7 @@ name = "aim-session"
 version = "0.8.0"
 dependencies = [
  "aim-types",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
@@ -181,6 +183,22 @@ dependencies = [
  "aim-types",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "aim-sync"
+version = "0.8.0"
+dependencies = [
+ "aim-session",
+ "aim-types",
+ "async-trait",
+ "flate2",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

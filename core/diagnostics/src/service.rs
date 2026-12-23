@@ -7709,18 +7709,21 @@ impl DiagnosticService {
     /// person, through the API, is a statement that the gate is open, and a
     /// statement used to open it: a write to a setting nobody had verified went
     /// ahead on a sentence, with no probe ever sent.
+    ///
+    /// And only what **this device** measured. What another device found
+    /// arrives by sync in a file from a cloud folder; it is shown, and a file
+    /// does not get to open a module to writes. The cost is one probe on each
+    /// device. See [`aim_session::SessionStore::measured_and_holding`].
     fn write_gates_known_open(&self) -> Vec<String> {
         let mut gates: std::collections::BTreeSet<String> = self.write_gate_open.clone();
-        for finding in self.knowledge() {
-            if finding.outcome != aim_session::FindingOutcome::Established
-                || !crate::knowledge::is_measurement_authority(&finding.authority)
-            {
-                continue;
-            }
-            if let Some(address) = finding
-                .subject
-                .strip_prefix("module.")
-                .and_then(|rest| rest.strip_suffix(".write_gate"))
+        let holding = self
+            .identity()
+            .settled("vin")
+            .and_then(|vin| self.store.measured_and_holding(vin).ok())
+            .unwrap_or_default();
+        for subject in holding {
+            if let Some(address) =
+                subject.strip_prefix("module.").and_then(|rest| rest.strip_suffix(".write_gate"))
             {
                 gates.insert(address.to_string());
             }

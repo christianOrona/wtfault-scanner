@@ -390,6 +390,111 @@ CREATE TABLE online_replies (
 );
 "#,
     },
+    Migration {
+        version: 9,
+        name: "keep every fact about a vehicle, and what was decided about them",
+        sql: r#"
+-- --------------------------------------------------------- knowledge ledger
+-- `vehicle_knowledge` kept one row per subject, so a newer finding erased the
+-- older one. A weak adapter that reached 12 modules replaced a scan that had
+-- found 40, and nobody was told. Nothing is erased here: what changes is which
+-- fact is shown first, and that is worked out on reading, by `ledger::resolve`.
+--
+-- All three tables merge by plain union, which is what lets two devices that
+-- exchange them in any order, any number of times, end up holding the same.
+
+-- One row per distinct fact. `id` is a digest of everything else in the row,
+-- so the same fact found on two devices is one row without being compared.
+CREATE TABLE knowledge_facts (
+    id        TEXT PRIMARY KEY,
+    vin       TEXT NOT NULL,
+    subject   TEXT NOT NULL,
+    -- established | ruled_out | observed
+    outcome   TEXT NOT NULL,
+    claim     TEXT NOT NULL,
+    evidence  TEXT NOT NULL,
+    authority TEXT NOT NULL
+);
+CREATE INDEX idx_facts_vehicle ON knowledge_facts(vin, subject);
+
+-- When each device saw it: first, and last. Seeing the same thing again on the
+-- next visit moves `last_seen_at` and adds no row.
+--
+-- `device_id` is empty for what was recorded before devices had names, which
+-- is treated as this device's own.
+CREATE TABLE knowledge_sightings (
+    fact_id       TEXT NOT NULL,
+    device_id     TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at  TEXT NOT NULL,
+    -- The session it was last seen in. Not a foreign key, for the reason
+    -- vehicle_knowledge gave: knowledge outlives the session that taught it.
+    session_id    TEXT,
+    PRIMARY KEY (fact_id, device_id)
+);
+
+-- What was decided about facts on one subject, by a model or a person, and
+-- why. Append only: undoing a decision is another row naming it.
+CREATE TABLE knowledge_decisions (
+    id         TEXT PRIMARY KEY,
+    vin        TEXT NOT NULL,
+    subject    TEXT NOT NULL,
+    -- same | changed | fuller | both | contradiction | unsure | keep | hide | undo
+    action     TEXT NOT NULL,
+    -- JSON array of fact ids. Where one fact is shown over others, it is first.
+    facts      TEXT NOT NULL,
+    -- JSON object, fact id to the condition it holds under. For `both`.
+    notes      TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    -- `person`, or `model:` and the model's name.
+    decided_by TEXT NOT NULL,
+    decided_at TEXT NOT NULL,
+    device_id  TEXT NOT NULL,
+    -- The decision an `undo` takes back.
+    target     TEXT
+);
+CREATE INDEX idx_decisions_vehicle ON knowledge_decisions(vin, subject);
+
+-- ---------------------------------------------------------------- devices
+-- What each device calls itself, so a fact can say where it was seen.
+CREATE TABLE devices (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- ------------------------------------------------------ what a sync must know
+-- An import used to happen once. Repeated, it would bring back the empty car
+-- the owner had folded into another, and the file they had removed.
+ALTER TABLE vehicles ADD COLUMN nickname_at TEXT;
+
+CREATE TABLE vehicle_merges (
+    from_id   TEXT PRIMARY KEY,
+    into_id   TEXT NOT NULL,
+    -- The surviving car by VIN when it has one: its row id differs by device.
+    into_vin  TEXT,
+    merged_at TEXT NOT NULL
+);
+
+CREATE TABLE forgotten (
+    -- as_built | vpic
+    kind         TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    forgotten_at TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+);
+
+-- Which files of the sync folder this device has already taken in, or cannot.
+-- About this device only: an import does not carry it.
+CREATE TABLE sync_files (
+    name       TEXT PRIMARY KEY,
+    revision   TEXT NOT NULL,
+    -- Null when it was taken in; otherwise why it was not.
+    problem    TEXT,
+    handled_at TEXT NOT NULL
+);
+"#,
+    },
 ];
 
 /// Bring `conn` up to the latest schema version, returning that version.
@@ -419,6 +524,10 @@ pub fn migrate(conn: &mut Connection) -> AimResult<i64> {
                 format!("migration {} ({}) failed: {e}", m.version, m.name),
             )
         })?;
+        if m.version == 9 {
+            // The ids are digests, which SQL cannot compute.
+            crate::ledger::adopt_vehicle_knowledge(&tx)?;
+        }
         tx.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
             rusqlite::params![m.version, m.name, aim_types::now().to_rfc3339()],

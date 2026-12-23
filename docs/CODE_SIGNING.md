@@ -171,7 +171,24 @@ them has to be inferred.
   recorded is still found in the text, nothing is sent. **Export transcript**
   saves the same text to a file, to read first.
 
-The last three go to **one report address**: the one the person saved in
+- **To the person's own Google Drive, once they have connected it** in *Settings*
+  → *Your devices*: everything the application has recorded, to a folder named
+  WTFault, over HTTPS to `www.googleapis.com`. That includes **VINs**, what was
+  learned about each vehicle, checkups, names and dashboards, as-built files,
+  and every recorded session. The screen says so before connecting. After that
+  it is sent and fetched by itself: after the application opens, every 15
+  minutes while it is open, and after a vehicle is disconnected. **Sync by
+  itself** in the same place turns that off, and **Disconnect this device** ends
+  it. Google keeps the files under its own privacy policy. Signing in goes to
+  `oauth2.googleapis.com`; the application can reach only the files it made.
+  API keys and settings are never included. See `docs/SYNC.md`.
+- **To the AI model provider, while a Google Drive is connected**: facts recorded
+  about a vehicle that do not agree with each other, with their dates and the
+  devices' names, and **never the VIN**, so that the model can say how they fit
+  together. **Let the AI sort out facts that differ** turns that off. Without a
+  connected Drive it happens only when the person presses **Sort out with AI**.
+
+Problem reports, what a vehicle taught and transcripts go to **one report address**: the one the person saved in
 Settings, or otherwise the one the application was started or built with. With
 no address there are no Send buttons. Whoever runs that address receives what
 is sent. It is sent over HTTPS, with two exceptions: an address on the same
@@ -186,7 +203,8 @@ beside the Send button.
   anybody.
 - Problem reports, what a vehicle taught and session transcripts leave only
   when the person presses Send on that one item, as above. Otherwise session
-  history and recorded findings stay on the computer.
+  history and recorded findings stay on the computer, and in the person's own
+  Google Drive when they have connected it.
 - As-built files imported from the manufacturer are never sent to the report
   address.
 

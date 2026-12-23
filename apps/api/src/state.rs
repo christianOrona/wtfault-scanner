@@ -231,6 +231,8 @@ pub struct AppState {
     pub settings: Arc<aim_agent::SettingsStore>,
     /// The checkup of the connected car, running or finished.
     pub checkup: Arc<Mutex<Option<crate::checkup::Run>>>,
+    /// Keeping this device in step with the person's others.
+    pub sync: Arc<crate::sync::SyncState>,
     /// How far a full scan has got, readable while it holds the service.
     monitor: Arc<Mutex<Option<Arc<aim_diagnostics::ScanMonitor>>>>,
 }
@@ -238,7 +240,10 @@ pub struct AppState {
 impl AppState {
     /// Build the shared state.
     pub fn new(store: SessionStore, decoders: DecoderSet, config: ServerConfig) -> Self {
+        let settings = Arc::new(aim_agent::SettingsStore::new(config.settings_path.clone()));
+        let sync = crate::sync::SyncState::new(&store, &settings);
         AppState {
+            sync: Arc::new(sync),
             service: Arc::new(Mutex::new(None)),
             busy: Arc::new(Mutex::new(None)),
             last_adapter: Arc::new(Mutex::new(None)),
@@ -246,7 +251,7 @@ impl AppState {
             decoders: Arc::new(std::sync::RwLock::new(Arc::new(decoders))),
             tools: Arc::new(ToolRegistry::phase1()),
             approvals: Arc::new(ApprovalDesk::new()),
-            settings: Arc::new(aim_agent::SettingsStore::new(config.settings_path.clone())),
+            settings,
             checkup: Arc::new(Mutex::new(None)),
             monitor: Arc::new(Mutex::new(None)),
             config: Arc::new(config),
@@ -515,7 +520,25 @@ impl AppState {
             }
         })
         .await;
+        // What this visit taught is ready to go to the other devices.
+        self.sync.wake();
         Ok(result)
+    }
+
+    /// A private folder for files on their way in or out: beside the settings,
+    /// where nothing else on the machine looks.
+    pub fn work_dir(&self) -> std::path::PathBuf {
+        self.config.settings_path.with_file_name("sync-work")
+    }
+
+    /// Whether a car is connected, answered without waiting for it.
+    pub fn is_connected(&self) -> bool {
+        match self.service.try_lock() {
+            Ok(guard) => guard.is_some(),
+            // Somebody is using it, so it is there.
+            Err(std::sync::TryLockError::WouldBlock) => true,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().is_some(),
+        }
     }
 }
 

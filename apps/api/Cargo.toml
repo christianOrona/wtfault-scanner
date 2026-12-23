@@ -23,6 +23,7 @@ aim-diagnostics = { version = "0.8.0", path = "../../core/diagnostics", default-
 aim-protocols = { version = "0.8.0", path = "../../core/protocols" }
 aim-safety = { version = "0.8.0", path = "../../core/safety" }
 aim-session = { version = "0.8.0", path = "../../core/session" }
+aim-sync = { version = "0.8.0", path = "../../core/sync" }
 aim-simulator = { version = "0.8.0", path = "../../simulator" }
 aim-tools = { version = "0.8.0", path = "../../core/tools", default-features = false }
 aim-transport = { version = "0.8.0", path = "../../core/transport", default-features = false }
@@ -40,6 +41,7 @@ serde_yaml_ng = "0.10.0"
 ring = "0.17.14"
 
 [dev-dependencies]
+aim-sync = { version = "0.8.0", path = "../../core/sync", features = ["fake-google"] }
 aim-report-endpoint = { version = "0.8.0", path = "../report-endpoint" }
 tokio-tungstenite = "0.30.0"
 futures-util = "0.3.31"

@@ -186,7 +186,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "starting AI Mechanic API"
     );
 
-    let app = routes::router(AppState::new(store, decoders, config));
+    let state = AppState::new(store, decoders, config);
+    tokio::spawn(aim_api::sync::keep_in_step(state.clone()));
+    let app = routes::router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("listening on http://{addr}");
     println!("AI Mechanic API listening on http://{addr}");
