@@ -1000,7 +1000,10 @@ bus, asks every computer on every bus, and tries the community readings a person
 would recognise. Asking every computer takes minutes and holds the adapter, so
 without `everything` it is skipped when that was done in the last seven days or
 when the car is moving; what the last complete checkup found on those computers
-is then shown with its date. `409 no_active_session` when nothing is connected.
+is then shown with its date. When it is done again, only the computers the car is
+known to have are asked, unless `everything` is set, the last search is more than
+90 days old, or fewer are on record than answered last time.
+`409 no_active_session` when nothing is connected.
 
 #### `GET /checkup`
 
@@ -1695,7 +1698,9 @@ which finds the owning module itself. The assistant can reach neither.
 Sweeps the diagnostic address range on the current bus with `TesterPresent` —
 asking again with `DiagnosticSessionControl` if nothing at all answers that —
 then reads every responder's fault memory with UDS `0x19`. Takes a minute or
-more.
+more. `searched` is `false` for the scan a later checkup makes, which asks only
+the modules the car is known to have; `quiet` then names those that did not
+answer.
 
 ```json
 {
@@ -3183,7 +3188,9 @@ same machine from posting a database here: a page on another origin can send
 #### `GET /sessions/{id}/transcript`
 
 A session's adapter exchanges as replay transcript text (`> command`,
-`< line`), the format the simulator replays and CI holds the core to. The VIN
+`< line`), the format the simulator replays and CI holds the core to. `#` lines
+say what the car and the adapter are, what was found, and when each exchange
+happened and how long it took; a replay passes over them (`docs/REPORTS.md`). The VIN
 is replaced with an anonymous one unless `?redact=false`; if the replacement
 cannot be made completely, the request fails instead of returning the real VIN
 labelled as redacted.

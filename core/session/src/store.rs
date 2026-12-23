@@ -1325,6 +1325,34 @@ impl SessionStore {
         rows.into_iter().collect()
     }
 
+    /// The latest record of a module that has said what it is, over every visit
+    /// to a vehicle.
+    ///
+    /// Not the latest record. A visit starts by finding a module and only later
+    /// asks what it is, so the newest one is often still blank.
+    pub fn identified_module(
+        &self,
+        vehicle_id: &VehicleId,
+        module_key: &str,
+    ) -> AimResult<Option<Module>> {
+        let conn = self.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT m.id, m.session_id, m.module_key, m.name, m.address, m.protocol,
+                        m.identity, m.software_version, m.discovered_at, m.request_address
+                 FROM modules m
+                 JOIN sessions s ON s.id = m.session_id
+                 WHERE s.vehicle_id = ?1 AND m.module_key = ?2
+                   AND json_extract(m.identity, '$.uds_identification_read') = 1
+                 ORDER BY m.discovered_at DESC LIMIT 1",
+                params![vehicle_id.as_str(), module_key],
+                row_to_module,
+            )
+            .optional()
+            .map_err(storage)?;
+        row.transpose()
+    }
+
     // ---------------------------------------------------------------- dtcs
 
     /// Record a DTC. Reading the same code twice in a session increments its

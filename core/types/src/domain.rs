@@ -151,6 +151,11 @@ pub struct ModuleIdentity {
     /// asks each module once rather than on every visit.
     #[serde(default)]
     pub uds_identification_read: bool,
+    /// Every identification identifier it answered in text, by identifier
+    /// (`F188`), as it was sent. Kept so that a later visit can tell whether
+    /// anything changed by asking for one of them, and has the rest.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub identifiers: std::collections::BTreeMap<String, String>,
 }
 
 /// Status of a diagnostic trouble code.

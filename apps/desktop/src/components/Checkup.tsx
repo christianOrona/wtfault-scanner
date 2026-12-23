@@ -230,7 +230,7 @@ export function Checkup({
             items={[
               {
                 label: "Check every computer again",
-                detail: "Takes a few minutes. Park the car first.",
+                detail: "Searches the whole car, so it takes a few minutes. Park first.",
                 onSelect: () => void control.start(true),
               },
               {

@@ -32,6 +32,21 @@ app sent the adapter and every line it answered, in order. *Sessions* → a
 session → *Send transcript*, beside *Export transcript*, which saves the same
 text to a file for reading first.
 
+Since 2026-12-23 it also says what a reader used to have to guess, as `#` notes
+that a replay and an older endpoint pass over:
+
+- at the top: when it started and how long it ran, the app's version, the car's
+  year, model and engine, whether the engine was running, the battery voltage,
+  the adapter, every computer with its addresses and part numbers, the fault
+  codes, the last value and range of each reading, and the checkup's result
+  when one finished during the session;
+- after each exchange: when it was sent, how long the answer took and what kind
+  of answer it was, as `# 13.632 s, 262 ms, timeout`;
+- between them: what the app was doing, and for whom.
+
+What a person typed (chat, notes, the session's label) and the Bluetooth address
+of the adapter are left out.
+
 This is the one structured thing the app sends, because the rest is made
 from it. A scan, a recorded drive, the module map and whatever was read from
 a module, as-built blocks included, are all in the transcript, and replaying
@@ -43,6 +58,7 @@ it without the vehicle produces them again. It is how the recordings under
   vehicle sent it in. There is no way to send the real one.
 - If any VIN this app has recorded can still be found in the text, nothing
   is sent and the answer says what was found.
+- The date and time of the visit are in it, and the odometer when it was read.
 - Module serial numbers and part numbers stay, as they do in an exported
   transcript. They describe a module, and are what makes a module map.
 - At most 8 MiB. A first scan of a real vehicle is about a quarter of one.

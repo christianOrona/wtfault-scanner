@@ -1087,6 +1087,9 @@ fn yes() -> bool {
 
 /// Export a session as a replay transcript.
 ///
+/// With notes on what the car and the adapter are, what was found, and when each
+/// exchange happened: see [`aim_diagnostics::session_notes`].
+///
 /// If `redact` is true (default), the VIN is replaced with an anonymous one
 /// that preserves the manufacturer code, model year and plant code but replaces
 /// the serial number with zeros and recomputes the check digit.
@@ -1109,22 +1112,42 @@ async fn session_transcript(
 /// A session's transcript, with the VIN anonymised when `redact` is set.
 fn transcript_text(state: &AppState, id: &SessionId, redact: bool) -> ApiResult<String> {
     let session = state.store.get_session(id)?;
+    let vehicle = match &session.vehicle_id {
+        Some(v) => state.store.get_vehicle(v)?,
+        None => None,
+    };
+    let vin = vehicle.as_ref().and_then(|v| v.vin.clone());
 
-    let mut text =
-        aim_diagnostics::transcript::export_transcript(&state.store, id, &format!("session {id}"))?;
+    let looked_up = vin
+        .as_deref()
+        .and_then(|v| state.store.vpic_reply(v).ok().flatten())
+        .and_then(|r| aim_decoders::vpic::parse_decode_vin_values(&r.body).ok());
+    let name = vehicle.as_ref().map(|v| aim_diagnostics::VehicleName::new(v, looked_up.as_ref()));
+    // Only the last checkup of a car is kept. It belongs here when it finished
+    // while this session was open.
+    let ended = session.ended_at.unwrap_or_else(aim_types::now);
+    let checkup = vin
+        .as_deref()
+        .and_then(|v| state.store.checkup(v).ok().flatten())
+        .filter(|(taken_at, _)| {
+            aim_types::Timestamp::parse_rfc3339(taken_at)
+                .is_some_and(|t| (session.started_at..=ended).contains(&t))
+        })
+        .and_then(|(_, body)| serde_json::from_str::<Value>(&body).ok());
+    let about = aim_diagnostics::session_notes::About {
+        app_version: crate::update::current_version(),
+        platform: &format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        vehicle: name.as_ref(),
+        checkup: checkup.as_ref(),
+    };
+    let text = aim_diagnostics::session_notes::annotated_transcript(&state.store, id, &about)?;
 
-    if redact {
-        if let Some(ref vin_id) = session.vehicle_id {
-            if let Some(vehicle) = state.store.get_vehicle(vin_id)? {
-                if let Some(vin) = vehicle.vin {
-                    // Refuses rather than hand over the real VIN labelled as
-                    // redacted, when a reply layout defeats the replacement.
-                    text = aim_diagnostics::transcript::anonymise(&text, &vin)?;
-                }
-            }
-        }
+    match vin.filter(|_| redact) {
+        // Refuses rather than hand over the real VIN labelled as redacted,
+        // when a reply layout defeats the replacement.
+        Some(vin) => Ok(aim_diagnostics::transcript::anonymise(&text, &vin)?),
+        None => Ok(text),
     }
-    Ok(text)
 }
 
 /// Send a session's replay transcript to the report address.

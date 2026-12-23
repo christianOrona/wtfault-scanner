@@ -242,6 +242,62 @@ async fn a_car_checked_lately_gets_a_short_look() {
     assert!(full["summary"]["issues"].as_array().unwrap().iter().all(|i| i["new"] == false));
 }
 
+/// The next week: every computer again, and only the ones there are. Searching
+/// for others is most of what makes this slow, and it is for the button and for
+/// once in a while.
+#[tokio::test]
+async fn a_later_checkup_asks_the_computers_it_knows() {
+    let h = Harness::start(Setup::default()).await;
+    let first = h.visit().await;
+    h.leave().await;
+    let aged = |days: i64, field: Option<&str>| {
+        let vin = first["identify"]["data"]["vin"].as_str().unwrap();
+        let (taken_at, body) = h.store.checkup(vin).unwrap().unwrap();
+        let then = aim_types::now().unix_millis() - i128::from(days) * 86_400_000;
+        let then = aim_types::Timestamp::from_unix_millis(then).to_rfc3339();
+        let mut body: Value = serde_json::from_str(&body).unwrap();
+        body["summary"]["taken_at"] = json!(then);
+        if let Some(field) = field {
+            body[field] = json!(then);
+        }
+        h.store.store_checkup(vin, &taken_at, &body.to_string()).unwrap();
+    };
+    let reach = || {
+        let session = h.store.list_sessions(1).unwrap()[0].session.id.clone();
+        let events = h.store.events_since(&session, 0, 100_000).unwrap();
+        let mut scans = events.into_iter().rev().filter_map(|e| match e.kind {
+            aim_types::EventKind::ToolInvoked { tool, arguments, .. }
+                if tool == "scan_all_modules" =>
+            {
+                arguments["reach"].as_str().map(String::from)
+            }
+            _ => None,
+        });
+        scans.next().expect("a scan")
+    };
+    assert_eq!(reach(), "everything", "a first visit searches");
+
+    aged(8, None);
+    let run = h.visit().await;
+    assert_eq!(reach(), "known");
+    assert_eq!(step(&run, "computers")["state"], "done", "{run}");
+    assert_eq!(step(&run, "computers")["detail"], step(&first, "computers")["detail"]);
+    assert_eq!(codes(&run), codes(&first), "and it finds the same");
+    assert_eq!(run["summary"]["complete"], true);
+    assert!(run["summary"]["issues"].as_array().unwrap().iter().all(|i| i["new"] == false));
+
+    // Pressed, it searches, whatever is known.
+    h.post("/checkup", json!({ "everything": true })).await;
+    h.until("finished", |s| s["running"] == false).await;
+    assert_eq!(reach(), "everything");
+    h.leave().await;
+
+    // And by itself once the last search is old.
+    aged(91, Some("searched_at"));
+    h.visit().await;
+    assert_eq!(reach(), "everything");
+}
+
 #[tokio::test]
 async fn with_no_network_everything_else_still_works() {
     let h = Harness::start(Setup { online: false, ..Default::default() }).await;

@@ -327,6 +327,27 @@ impl ScanMonitor {
 /// changes what a scan would find.
 const FULL_SCAN_STAYS_FRESH: Duration = Duration::from_secs(30 * 60);
 
+/// How far a full scan looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Every diagnostic address there is.
+    Everything,
+    /// The modules this vehicle is on record as having.
+    Known {
+        /// The second bus was searched before and nobody was there.
+        nothing_on_second_bus: bool,
+    },
+}
+
+impl Reach {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Reach::Everything => "everything",
+            Reach::Known { .. } => "known",
+        }
+    }
+}
+
 /// A full scan this session finished, kept so it is done once and seen
 /// everywhere.
 #[derive(Debug, Clone)]
@@ -1352,6 +1373,67 @@ impl DiagnosticService {
         }
     }
 
+    /// Take what a module said about itself on an earlier visit, when it is
+    /// plainly the same module with the same software.
+    ///
+    /// One question settles that: its software number, which a dealer's update
+    /// changes and a different module would not share. Any other answer, or
+    /// none, leaves the record as it was found and the module is read in full.
+    fn recall_identity(&mut self, module: &mut Module, target: &RequestTarget, timeout: Duration) {
+        if module.identity.uds_identification_read {
+            return;
+        }
+        let recorded = self
+            .vehicle
+            .as_ref()
+            .and_then(|v| self.store.identified_module(&v.id, &module.module_key).ok().flatten());
+        let Some(recorded) = recorded else { return };
+        // The software number, or whichever of these it has: a Honda module
+        // answers only the last.
+        // One with no software number at all is still known by its part number.
+        const TELLING: [u16; 5] = [0xF188, 0xF195, 0xF181, 0xF113, 0xF111];
+        let Some((did, before)) = TELLING.into_iter().find_map(|did| {
+            Some((did, recorded.identity.identifiers.get(&format!("{did:04X}"))?.clone()))
+        }) else {
+            return;
+        };
+        let request = aim_protocols::UdsRequest::read_data_by_identifier(did).to_bytes();
+        let now_says = self
+            .adapter
+            .request_pdu(&request, target, timeout)
+            .ok()
+            .and_then(|replies| replies.into_iter().find(|m| m.address == module.address))
+            .filter(|m| m.payload.starts_with(&[0x62, (did >> 8) as u8, did as u8]))
+            .and_then(|m| aim_protocols::identification_text(&m.payload[3..]));
+        if now_says.as_deref() != Some(before.as_str()) {
+            return;
+        }
+        let known = self.identification.entry(module.module_key.clone()).or_default();
+        for (did, text) in &recorded.identity.identifiers {
+            if let Ok(did) = u16::from_str_radix(did, 16) {
+                known.insert(did, text.clone());
+            }
+        }
+        // What this visit has already read of it stays: the emissions side of
+        // an engine module is read fresh every time.
+        let (ecu_name, calibration_ids, calibration_verification_numbers) = (
+            module.identity.ecu_name.take(),
+            std::mem::take(&mut module.identity.calibration_ids),
+            std::mem::take(&mut module.identity.calibration_verification_numbers),
+        );
+        module.identity = ModuleIdentity {
+            ecu_name,
+            calibration_ids,
+            calibration_verification_numbers,
+            ..recorded.identity
+        };
+        let placeholder =
+            module.name.starts_with("Module at ") || module.name.starts_with("OBD module at ");
+        if placeholder {
+            module.name = recorded.name;
+        }
+    }
+
     /// Read the standard UDS identification identifiers once for a module.
     ///
     /// A module found by address is described by address until it says what it is.
@@ -1460,6 +1542,7 @@ impl DiagnosticService {
         // Store the text representations for later use
         for (did, bytes) in &kept {
             if let Some(text) = aim_protocols::identification_text(bytes) {
+                module.identity.identifiers.insert(format!("{did:04X}"), text.clone());
                 self.identification
                     .entry(module.module_key.clone())
                     .or_default()
@@ -6297,8 +6380,48 @@ impl DiagnosticService {
     ///    legislated range and is only a convention elsewhere.
     /// 2. **Fault memory.** `0x19 0x02 0xFF` to each module that answered.
     pub fn scan_all_modules(&mut self, initiator: &str) -> ToolResult {
+        self.scan_modules_reaching(Reach::Everything, initiator)
+    }
+
+    /// Read the faults of every module this vehicle is already known to have,
+    /// without searching for others.
+    ///
+    /// Searching is nearly all of a full scan. Measured on a 2019 F-250 through
+    /// an OBDLink MX+ over Bluetooth (2026-12-23): 164 s, of which about 100
+    /// went on some 460 addresses where nothing lives, and 30 on asking 31
+    /// modules for part numbers. The modules and their part numbers are the
+    /// same next week.
+    ///
+    /// It gives way to a full search by itself: when fewer modules are on record
+    /// than `expected`, which is how many the last complete checkup had answer;
+    /// and on the bus concerned, when nothing is known there or when more than
+    /// a quarter of what is known does not answer. A checkup can be on record
+    /// without the visit it came from, and then the only modules known are the
+    /// few that every visit finds. `nothing_on_second_bus` is for a caller that knows a search
+    /// of the second bus has been made and found it empty; otherwise a second
+    /// bus with nothing on record is searched, because the last visit may have
+    /// been with an adapter that could not reach it.
+    pub fn scan_known_modules(
+        &mut self,
+        expected: usize,
+        nothing_on_second_bus: bool,
+        initiator: &str,
+    ) -> ToolResult {
+        let on_record: usize = [VehicleBus::Primary, VehicleBus::Secondary]
+            .into_iter()
+            .map(|bus| self.known_addresses_on(bus).len())
+            .sum();
+        let reach = match on_record >= expected.max(1) {
+            true => Reach::Known { nothing_on_second_bus },
+            false => Reach::Everything,
+        };
+        self.scan_modules_reaching(reach, initiator)
+    }
+
+    fn scan_modules_reaching(&mut self, reach: Reach, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
-        self.record_invocation("scan_all_modules", initiator, serde_json::json!({}));
+        let arguments = serde_json::json!({ "reach": reach.as_str() });
+        self.record_invocation("scan_all_modules", initiator, arguments);
 
         // The assistant is handed a scan that is already here. A person who
         // presses the button is asking for a new one, and gets it.
@@ -6346,7 +6469,7 @@ impl DiagnosticService {
         self.monitor.begin();
         let outcome = self
             .authorize(capabilities::SCAN_ALL_MODULES, initiator)
-            .and_then(|_| self.scan_all_inner());
+            .and_then(|_| self.scan_all_inner(reach));
         let stopped = self.monitor.stop_requested();
         self.monitor.finish();
         let result = self.finish("scan_all_modules", capabilities::SCAN_ALL_MODULES, t0, outcome);
@@ -6367,8 +6490,9 @@ impl DiagnosticService {
         self.last_full_scan.as_ref()
     }
 
-    /// Everything that answers on the bus currently selected.
-    fn scan_all_on_current_bus(&mut self) -> AimResult<Payload> {
+    /// Everything that answers on the bus currently selected, or everything
+    /// known to be there.
+    fn scan_all_on_current_bus(&mut self, reach: Reach) -> AimResult<Payload> {
         self.require_usable()?;
         let budget = self.adapter.capabilities().discovery_budget();
 
@@ -6399,14 +6523,19 @@ impl DiagnosticService {
         // dropped. Modules doze, and "we asked once and it was quiet" is not
         // evidence that something has been removed from the vehicle.
         let known_addresses = self.known_addresses_on(self.adapter.current_bus());
-        self.monitor.looking_at(known_addresses.len() + addresses.len());
+        let mut only_known = reach != Reach::Everything && !known_addresses.is_empty();
+        self.monitor
+            .looking_at(known_addresses.len() + if only_known { 0 } else { addresses.len() });
         for (request_addr, response_addr) in &known_addresses {
             if self.monitor.stop_requested() {
                 return Err(scan_was_stopped());
             }
             self.monitor.asked_one();
             let target = RequestTarget::Physical(request_addr.clone());
-            let answered = match self.adapter.request_pdu(&probe, &target, budget.read) {
+            // As a probe and not a request: a refusal comes from somebody.
+            // Three of this truck's modules answer `7F 3E 12`, and its gateway,
+            // asked as a request, was reported as not there.
+            let answered = match self.adapter.probe_pdu(&probe, &target, budget.read) {
                 Ok(replies) => replies.iter().any(|m| &m.address == response_addr),
                 Err(e) if e.code == ErrorCode::TransportDisconnected => return Err(e),
                 Err(_) => false,
@@ -6424,6 +6553,46 @@ impl DiagnosticService {
             "confirmed the modules already on record before sweeping"
         );
 
+        // The first way of asking works on this bus. That is what the second is
+        // tried for, and on a car whose modules are all on record the search
+        // finding nobody new used to be taken for its failing: every address
+        // was then asked again, for nothing.
+        let first_probe_works = !found.is_empty();
+
+        // Known, and quiet when asked. Asked once more, because modules doze.
+        // Many of them quiet is a different thing: the car is half asleep, or
+        // it is not the car it was, and then the search is worth its time.
+        let mut quiet: Vec<(String, String)> =
+            known_addresses.iter().filter(|k| !found.contains(k)).cloned().collect();
+        for (request_addr, response_addr) in std::mem::take(&mut quiet) {
+            if self.monitor.stop_requested() {
+                return Err(scan_was_stopped());
+            }
+            let target = RequestTarget::Physical(request_addr.clone());
+            match self.adapter.probe_pdu(&fallback_probe(), &target, budget.read) {
+                Ok(replies) if replies.iter().any(|m| m.address == response_addr) => {
+                    self.monitor.found_one();
+                    addresses.retain(|a| *a != request_addr);
+                    found.push((request_addr, response_addr));
+                }
+                Err(e) if e.code == ErrorCode::TransportDisconnected => return Err(e),
+                _ => quiet.push((request_addr, response_addr)),
+            }
+        }
+        if only_known {
+            only_known = quiet.len() * 4 <= known_addresses.len();
+            if only_known {
+                addresses.clear();
+            } else {
+                tracing::info!(
+                    quiet = quiet.len(),
+                    known = known_addresses.len(),
+                    "too many known modules are quiet; searching the bus"
+                );
+                self.monitor.looking_at(known_addresses.len() + addresses.len());
+            }
+        }
+
         // Calibrate the deadline against a module already known to be there.
         //
         // The discovery budget is derived from measured OBD-II throughput, and
@@ -6435,7 +6604,11 @@ impl DiagnosticService {
         //
         // Asking a known module how long it actually takes turns that from a
         // constant somebody has to tune into a measurement.
-        let (probe_budget, calibrated_with) = self.calibrate_probe_budget();
+        let (probe_budget, calibrated_with) = match addresses.is_empty() {
+            // Nothing left to search, so nothing to time.
+            true => (budget.read, None),
+            false => self.calibrate_probe_budget(),
+        };
         if let Some(ms) = calibrated_with {
             warnings.push(Warning::info(
                 "discovery_deadline_measured",
@@ -6458,6 +6631,9 @@ impl DiagnosticService {
         let mut bus_carries_nothing = false;
 
         for (attempt, probe) in [(0usize, probe.clone()), (1, fallback_probe())].into_iter() {
+            if addresses.is_empty() {
+                break;
+            }
             let mut answered = 0usize;
             let mut errored = 0usize;
             let mut silent = 0usize;
@@ -6520,7 +6696,7 @@ impl DiagnosticService {
                 }
                 break;
             }
-            if found.len() > confirmed_from_record {
+            if found.len() > confirmed_from_record || first_probe_works {
                 if attempt == 1 {
                     warnings.push(Warning::info(
                         "discovery_used_the_fallback_probe",
@@ -6639,6 +6815,12 @@ impl DiagnosticService {
                 discovered_at: now(),
             });
 
+            // What it said it was on an earlier visit, unless its software has
+            // changed since: one question in place of eight.
+            if only_known {
+                self.recall_identity(&mut record, &target, budget.read);
+            }
+
             // A module found by address is described by address until it says what it is.
             // The standard identification identifiers are that statement, read once per module.
             self.read_uds_identification(&mut record, &target, budget.read);
@@ -6702,8 +6884,32 @@ impl DiagnosticService {
              reported with their raw identifier when this build has no description for them.",
         ));
 
+        // Said by name: a module that is quiet today and was here last week is
+        // worth knowing about, and nothing else on the screen would show it.
+        let quiet: Vec<serde_json::Value> = if only_known {
+            let recorded = self
+                .vehicle
+                .as_ref()
+                .and_then(|v| self.store.modules_for_vehicle(&v.id).ok())
+                .unwrap_or_default();
+            quiet
+                .iter()
+                .map(|(_, response_addr)| {
+                    let key =
+                        format!("{}_{}", self.adapter.current_bus().key_prefix(), response_addr);
+                    let name =
+                        recorded.iter().find(|m| m.module_key == key).map(|m| m.name.clone());
+                    serde_json::json!({ "module_key": key, "name": name })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         Ok(Payload {
             data: Some(serde_json::json!({
+                "searched": !only_known,
+                "quiet": quiet,
                 "modules": modules,
                 "module_count": modules.len(),
                 "fault_count": total_faults,
@@ -6719,7 +6925,7 @@ impl DiagnosticService {
         })
     }
 
-    fn scan_all_inner(&mut self) -> AimResult<Payload> {
+    fn scan_all_inner(&mut self, reach: Reach) -> AimResult<Payload> {
         self.require_usable()?;
         let home = self.adapter.current_bus();
         let mut buses = vec![home];
@@ -6739,8 +6945,18 @@ impl DiagnosticService {
         let mut total_addresses_already_on_record = 0usize;
         let mut all_warnings = Vec::new();
         let mut buses_summary = Vec::new();
+        let mut all_quiet: Vec<serde_json::Value> = Vec::new();
+        let mut searched_everywhere = true;
 
         for (nth, bus) in buses.iter().copied().enumerate() {
+            // Searched before, and nobody was there.
+            if reach == (Reach::Known { nothing_on_second_bus: true })
+                && bus == VehicleBus::Secondary
+                && self.known_addresses_on(bus).is_empty()
+            {
+                searched_everywhere = false;
+                continue;
+            }
             // Stopped on the bus before: what that one gave is kept.
             if self.monitor.stop_requested() && nth > 0 {
                 break;
@@ -6764,7 +6980,7 @@ impl DiagnosticService {
             let legacy =
                 bus == VehicleBus::Primary && legacy_wire(self.adapter.protocol()).is_some();
             let scanned =
-                if legacy { self.scan_all_legacy() } else { self.scan_all_on_current_bus() };
+                if legacy { self.scan_all_legacy() } else { self.scan_all_on_current_bus(reach) };
             let found = match scanned {
                 Ok(found) => found,
                 // Stopped while still looking for computers on this bus.
@@ -6798,6 +7014,9 @@ impl DiagnosticService {
             };
 
             let data = found.data.clone().unwrap_or_else(|| serde_json::json!({}));
+            // A legacy bus has no search to leave out.
+            searched_everywhere &= data["searched"] != serde_json::json!(false);
+            all_quiet.extend(data["quiet"].as_array().cloned().unwrap_or_default());
             total_module_count += data["module_count"].as_u64().unwrap_or(0) as usize;
             total_fault_count += data["fault_count"].as_u64().unwrap_or(0) as usize;
             total_addresses_probed += data["addresses_probed"].as_u64().unwrap_or(0) as usize;
@@ -6858,6 +7077,22 @@ impl DiagnosticService {
                 ),
             ));
         }
+        if !all_quiet.is_empty() {
+            let names: Vec<String> = all_quiet
+                .iter()
+                .filter_map(|q| q["name"].as_str().or(q["module_key"].as_str()))
+                .map(String::from)
+                .collect();
+            all_warnings.push(Warning::info(
+                "known_modules_quiet",
+                format!(
+                    "{} answered on an earlier visit and did not this time: {}. A computer can be \
+                     asleep. If it stays quiet, search for every computer again.",
+                    if names.len() == 1 { "One computer" } else { "Some computers" },
+                    names.join(", ")
+                ),
+            ));
+        }
         if all_modules.is_empty() {
             return Err(if stopped {
                 AimError::new(ErrorCode::Cancelled, "the scan was stopped before it read a module")
@@ -6876,6 +7111,10 @@ impl DiagnosticService {
                 "addresses_already_on_record": total_addresses_already_on_record,
                 "buses": buses_summary,
                 "stopped": stopped,
+                // Whether every address was tried, or only the ones known to
+                // have somebody at them; and which of those said nothing.
+                "searched": searched_everywhere,
+                "quiet": all_quiet,
             })),
             warnings: all_warnings,
             evidence: self.recorder.last_response_event(),
@@ -8613,12 +8852,33 @@ impl DiagnosticService {
         let mut evidence = None;
 
         for module in &modules {
+            // Readiness is emissions data, and only an emissions module has
+            // any. Asking the rest cost a 2019 F-250 (2026-12-23) 116 requests
+            // after a full scan: four each to the 25 modules on its second
+            // bus, sent on the wrong wires because nothing here changes bus,
+            // and to four body modules that refused every one.
+            let elsewhere = !VehicleBus::of_module_key(&module.module_key).answers_obd2();
+            let ruled_out = match Self::request_target(module) {
+                Ok(RequestTarget::Physical(address)) => {
+                    in_legislated_range(&address) == serde_json::json!(false)
+                }
+                _ => false,
+            };
+            if elsewhere || ruled_out {
+                continue;
+            }
             let mut read = Vec::new();
             for signal in SIGNALS {
                 let Ok(pid) = self.resolve_signal(signal) else { continue };
-                if let Ok((decoded, ev)) = self.sample(module, pid) {
-                    evidence = ev.or(evidence);
-                    read.extend(decoded);
+                match self.sample(module, pid) {
+                    Ok((decoded, ev)) => {
+                        evidence = ev.or(evidence);
+                        read.extend(decoded);
+                    }
+                    // The first is the one every module that keeps readiness
+                    // has to answer. No answer to it is the answer to the rest.
+                    Err(_) if read.is_empty() => break,
+                    Err(_) => {}
                 }
             }
             // A module that answers none of them simply does not keep readiness

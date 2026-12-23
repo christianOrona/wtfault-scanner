@@ -26,6 +26,10 @@ use std::sync::Arc;
 
 /// How long a complete checkup counts as recent.
 const FULL_CHECKUP_LASTS_DAYS: i64 = 7;
+/// How long a search for computers holds. A car gets a new one about never, and
+/// searching is most of what makes a checkup slow. Until then, the ones it is
+/// known to have are asked. Pressing the button searches whatever this says.
+const SEARCH_LASTS_DAYS: i64 = 90;
 const BY: &str = "user:checkup";
 
 /// Where one step stands.
@@ -101,6 +105,19 @@ struct Kept {
     summary: Summary,
     #[serde(default)]
     extras: Vec<Value>,
+    /// When every address was last tried. Before this was kept, every complete
+    /// checkup did.
+    #[serde(default)]
+    searched_at: Option<String>,
+    /// That search reached the second bus and found nobody there.
+    #[serde(default)]
+    nothing_on_second_bus: bool,
+}
+
+impl Kept {
+    fn searched_at(&self) -> &str {
+        self.searched_at.as_deref().unwrap_or(&self.summary.taken_at)
+    }
 }
 
 /// The body of `POST /api/v1/checkup`.
@@ -198,6 +215,24 @@ struct Job {
     state: AppState,
     session: String,
     stop: Arc<AtomicBool>,
+}
+
+/// The first module of the bus every car has, which is the engine's.
+fn main_module(s: &DiagnosticService) -> Option<String> {
+    let modules = s.store().modules(s.session_id()).ok()?;
+    modules.into_iter().map(|m| m.module_key).find(|k| k.starts_with("ECU_"))
+}
+
+/// When the car was last searched for computers, and whether its second bus
+/// had any, given the scan just done and the checkup before it.
+fn searched_by(scan: &ToolResult, previous: Option<&Kept>) -> (Option<String>, bool) {
+    let data = scan.data.as_ref();
+    if data.is_none_or(|d| d["searched"] != json!(false)) {
+        let warned = scan.warnings.iter().any(|w| w.code == "second_bus_silent");
+        return (Some(aim_types::now().to_rfc3339()), warned);
+    }
+    // Only the known ones were asked, so the older search still stands.
+    previous.map_or((None, false), |p| (Some(p.searched_at().into()), p.nothing_on_second_bus))
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -326,6 +361,14 @@ impl Job {
         }
         let codes = self.read("reading the main computers", |s| s.read_dtcs(None, BY)).await?;
         let readiness = self.read("reading the engine light", |s| s.read_readiness(BY)).await?;
+        // Running, or only switched on? Half of what is read means something
+        // different in the two, and nothing else in the record says which.
+        self.ask("checking whether the engine runs", |s| {
+            if let Some(key) = main_module(s) {
+                s.read_pid(&key, "engine_rpm", BY);
+            }
+        })
+        .await?;
         let quick = self.summarise(None, &codes, &readiness, previous.as_ref()).await?;
         let found = codes.data.as_ref().and_then(|d| d["dtcs"].as_array()).map_or(0, |list| {
             list.iter().filter_map(|d| d["code"].as_str()).collect::<BTreeSet<_>>().len()
@@ -349,11 +392,27 @@ impl Job {
         // ---- every computer
         let not_now = if everything { None } else { self.why_not_now(previous.as_ref()).await? };
         let mut complete = false;
+        let mut searched = (None, false);
         if let Some(why) = not_now {
             self.step("computers", StepState::Skipped, Some(why));
         } else {
             self.step("computers", StepState::Running, None);
-            let scan = self.read("checking every computer", |s| s.scan_all_modules(BY)).await?;
+            let recent = previous.as_ref().filter(|p| {
+                !everything
+                    && aim_types::days_since(p.searched_at())
+                        .is_some_and(|d| (0..SEARCH_LASTS_DAYS).contains(&d))
+            });
+            let last =
+                recent.map(|p| (p.summary.computers + p.summary.silent, p.nothing_on_second_bus));
+            let scan = match last {
+                Some((expected, nothing_on_second_bus)) => {
+                    let known = move |s: &mut DiagnosticService| {
+                        s.scan_known_modules(expected, nothing_on_second_bus, BY)
+                    };
+                    self.read("checking every computer", known).await?
+                }
+                None => self.read("checking every computer", |s| s.scan_all_modules(BY)).await?,
+            };
             let summary =
                 self.summarise(Some(scan.clone()), &codes, &readiness, previous.as_ref()).await?;
             complete = scan.success && summary.complete;
@@ -362,7 +421,12 @@ impl Job {
                 "computers",
                 if complete { StepState::Done } else { StepState::Failed },
                 Some(match answered {
-                    Some(n) if complete => format!("{n} answered"),
+                    Some(n) if complete => match scan.data.as_ref().map(|d| &d["quiet"]) {
+                        Some(Value::Array(quiet)) if !quiet.is_empty() => {
+                            format!("{n} answered, {} did not this time", quiet.len())
+                        }
+                        _ => format!("{n} answered"),
+                    },
                     Some(n) => format!("Stopped after {n}"),
                     None if self.stopped() => String::from("Stopped"),
                     None => plain_reason(&scan),
@@ -370,6 +434,9 @@ impl Job {
             );
             if scan.success {
                 self.update(|run| run.summary = Some(summary));
+            }
+            if complete {
+                searched = searched_by(&scan, previous.as_ref());
             }
         }
         if self.stopped() {
@@ -409,7 +476,7 @@ impl Job {
         }
 
         if complete {
-            self.keep(vin.as_deref());
+            self.keep(vin.as_deref(), searched);
         }
         Ok(())
     }
@@ -472,13 +539,7 @@ impl Job {
         }
         let speed = self
             .ask("checking that the car is standing still", |s| {
-                let key = s
-                    .store()
-                    .modules(s.session_id())
-                    .ok()?
-                    .into_iter()
-                    .map(|m| m.module_key)
-                    .find(|k| k.starts_with("ECU_"))?;
+                let key = main_module(s)?;
                 let read = s.read_pid(&key, "vehicle_speed", BY);
                 read.values.iter().find(|v| v.signal_id == "vehicle_speed")?.value.as_f64()
             })
@@ -523,13 +584,15 @@ impl Job {
         serde_json::from_str(&body).ok()
     }
 
-    fn keep(&self, vin: Option<&str>) {
+    fn keep(&self, vin: Option<&str>, searched: (Option<String>, bool)) {
         let Some(vin) = vin else { return };
         let Ok(slot) = self.state.checkup.lock() else { return };
         let Some(run) = slot.as_ref().filter(|r| Arc::ptr_eq(&r.stop, &self.stop)) else { return };
         let Some(summary) = run.summary.clone() else { return };
         let taken_at = summary.taken_at.clone();
-        let kept = Kept { summary, extras: run.extras.clone() };
+        let (searched_at, nothing_on_second_bus) = searched;
+        let extras = run.extras.clone();
+        let kept = Kept { summary, extras, searched_at, nothing_on_second_bus };
         // Losing the copy loses the comparison next time, not this result.
         if let Ok(body) = serde_json::to_string(&kept) {
             if let Err(e) = self.state.store.store_checkup(vin, &taken_at, &body) {
