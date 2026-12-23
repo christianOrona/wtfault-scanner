@@ -84,8 +84,13 @@ impl<'a> Outbox<'a> {
 
     /// Write `content` as `name` and deliver it.
     pub fn deliver_text(&self, name: &str, content: &str) -> ApiResult<Delivered> {
+        self.deliver_bytes(name, content.as_bytes())
+    }
+
+    /// Write `content` as `name` and deliver it.
+    pub fn deliver_bytes(&self, name: &str, content: &[u8]) -> ApiResult<Delivered> {
         let path = self.path(name)?;
-        std::fs::write(&path, content.as_bytes())
+        std::fs::write(&path, content)
             .map_err(|e| ApiError::internal(format!("cannot write {}: {e}", path.display())))?;
         self.deliver(&path)
     }
@@ -137,6 +142,7 @@ fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()) {
         Some("csv") => "text/csv",
         Some("txt" | "transcript") => "text/plain",
+        Some("png") => "image/png",
         _ => "application/octet-stream",
     }
 }
@@ -240,6 +246,7 @@ mod tests {
         assert_eq!(mime_for(Path::new("a.csv")), "text/csv");
         assert_eq!(mime_for(Path::new("a.txt")), "text/plain");
         assert_eq!(mime_for(Path::new("a.transcript")), "text/plain");
+        assert_eq!(mime_for(Path::new("a.png")), "image/png");
         assert_eq!(mime_for(Path::new("a.sqlite")), "application/octet-stream");
         assert_eq!(mime_for(Path::new("a")), "application/octet-stream");
     }

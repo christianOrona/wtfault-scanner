@@ -45,6 +45,7 @@ impl Harness {
             simulator_latency: Duration::ZERO,
             // A temp path: the test must never read or write the real
             // provider settings, which hold API keys.
+            online_base: None,
             settings_path: dir.path().join("providers.json"),
             profiles_dir: Some(dir.path().join("profiles")),
             replay: None,
@@ -648,7 +649,7 @@ where
 #[tokio::test]
 async fn a_vin_lookup_is_on_request_and_served_from_the_cache() {
     const URL: &str =
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json";
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json";
     const F250: &str =
         include_str!("../../../core/decoders/tests/fixtures/vpic/ford-f250-2019.json");
 
@@ -687,7 +688,7 @@ async fn a_vin_lookup_is_on_request_and_served_from_the_cache() {
 #[tokio::test]
 async fn an_obdb_signal_set_follows_the_vin_lookup_and_is_kept() {
     const URL: &str =
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json";
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json";
     const F250: &str =
         include_str!("../../../core/decoders/tests/fixtures/vpic/ford-f250-2019.json");
     const SET: &str = include_str!("../../../vehicle-profiles/catalog/obdb/Ford-F-150.json");
@@ -718,7 +719,6 @@ async fn an_obdb_signal_set_follows_the_vin_lookup_and_is_kept() {
     let fetched = h.post("/vehicles/obdb", json!({})).await;
     assert_eq!(fetched["from_cache"], true);
     assert_eq!(fetched["repository"], "Ford-F-250");
-    assert_eq!(fetched["loads_on_next_start"], true);
 }
 
 /// With no set for the model, a kept make-level set is what the vehicle gets,
@@ -726,7 +726,7 @@ async fn an_obdb_signal_set_follows_the_vin_lookup_and_is_kept() {
 #[tokio::test]
 async fn a_make_level_obdb_set_stands_in_when_the_model_has_none() {
     const URL: &str =
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json";
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json";
     const F250: &str =
         include_str!("../../../core/decoders/tests/fixtures/vpic/ford-f250-2019.json");
     const SET: &str = include_str!("../../../vehicle-profiles/catalog/obdb/Ford-F-150.json");

@@ -155,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         personality,
         bind: addr.to_string(),
         simulator_latency: Duration::from_millis(args.simulator_latency_ms),
+        online_base: None,
         settings_path: args
             .settings
             .clone()

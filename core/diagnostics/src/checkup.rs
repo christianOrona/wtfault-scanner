@@ -9,7 +9,7 @@
 //! the computers that answered", and the ones that did not answer are counted
 //! beside it.
 
-use crate::service::{capabilities, DiagnosticService};
+use crate::service::DiagnosticService;
 use aim_decoders::next_steps::{Advice, NextSteps};
 use aim_types::{ToolResult, Warning};
 use serde::{Deserialize, Serialize};
@@ -525,21 +525,8 @@ const EXTRA_REQUESTS: usize = 30;
 const EXTRA_TIME: Duration = Duration::from_secs(45);
 
 impl DiagnosticService {
-    /// Try the community readings a person would recognise, and return the ones
-    /// this car answered sensibly.
-    ///
-    /// Only computers already known to be on this car are asked, so an
-    /// address from another model costs nothing.
-    pub fn read_extras(&mut self, initiator: &str) -> ToolResult {
-        self.run_named(
-            "read_extras",
-            capabilities::READ_CATALOG_SIGNAL,
-            initiator,
-            Self::read_extras_inner,
-        )
-    }
-
-    fn read_extras_inner(&mut self) -> Vec<Value> {
+    /// What [`DiagnosticService::read_extras`] does once it is allowed to.
+    pub(crate) fn read_extras_inner(&mut self, only: Option<&BTreeSet<String>>) -> Vec<Value> {
         if !self.capabilities_are_can() {
             return Vec::new();
         }
@@ -557,6 +544,7 @@ impl DiagnosticService {
                     .signals
                     .iter()
                     .find(|s| s.suggested_metric.as_deref() == Some(extra.metric))
+                    .filter(|s| only.is_none_or(|o| o.contains(&s.id)))
                 else {
                     continue;
                 };

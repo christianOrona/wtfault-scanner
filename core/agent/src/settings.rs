@@ -394,6 +394,11 @@ pub struct ProviderSettings {
     /// Whether Ask is answered by several models together.
     #[serde(default)]
     pub council: CouncilSettings,
+    /// A checkup may not look the car up online by itself. Nothing to do with
+    /// a model, and kept here because this is the app's one settings file.
+    /// Said the wrong way round so that a file from before it means "allowed".
+    #[serde(default)]
+    pub lookups_off: bool,
 }
 
 /// Most members a council may have besides its lead.

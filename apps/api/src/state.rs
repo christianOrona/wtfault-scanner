@@ -99,6 +99,9 @@ pub struct ServerConfig {
     /// How an export reaches the person on a shell with no Downloads folder,
     /// which is a phone. `None` writes exports to Downloads.
     pub handoff: Option<Arc<dyn crate::handoff::FileHandoff>>,
+    /// Where the outside look-ups go instead of their real addresses, so a
+    /// test can answer them itself. `None` everywhere else.
+    pub online_base: Option<String>,
 }
 
 /// The vehicles the simulator can be.
@@ -226,6 +229,10 @@ pub struct AppState {
     /// that file holds VINs and vehicle history, and an API key has no business
     /// travelling with it.
     pub settings: Arc<aim_agent::SettingsStore>,
+    /// The checkup of the connected car, running or finished.
+    pub checkup: Arc<Mutex<Option<crate::checkup::Run>>>,
+    /// How far a full scan has got, readable while it holds the service.
+    monitor: Arc<Mutex<Option<Arc<aim_diagnostics::ScanMonitor>>>>,
 }
 
 impl AppState {
@@ -240,6 +247,8 @@ impl AppState {
             tools: Arc::new(ToolRegistry::phase1()),
             approvals: Arc::new(ApprovalDesk::new()),
             settings: Arc::new(aim_agent::SettingsStore::new(config.settings_path.clone())),
+            checkup: Arc::new(Mutex::new(None)),
+            monitor: Arc::new(Mutex::new(None)),
             config: Arc::new(config),
         }
     }
@@ -378,6 +387,34 @@ impl AppState {
         .map_err(|e| ApiError::internal(format!("diagnostic task failed: {e}")))?
     }
 
+    /// How far a full scan has got, or `None` when none is running. Never
+    /// waits for the scan.
+    pub fn scan_progress(&self) -> Option<aim_diagnostics::ScanProgress> {
+        self.monitor.lock().ok()?.as_ref()?.progress()
+    }
+
+    /// Stop a checkup and any full scan, whoever started it. The adapter is
+    /// free once the request on the wire has been answered.
+    pub fn stop_checkup(&self) {
+        if let Ok(slot) = self.checkup.lock() {
+            if let Some(run) = slot.as_ref() {
+                run.request_stop();
+            }
+        }
+        if let Ok(slot) = self.monitor.lock() {
+            if let Some(monitor) = slot.as_ref() {
+                monitor.stop();
+            }
+        }
+    }
+
+    /// The session the last adapter snapshot belonged to: which one is
+    /// connected, for a caller that cannot wait for the service to say.
+    pub fn last_session(&self) -> Option<String> {
+        let slot = self.last_adapter.lock().ok()?;
+        slot.as_ref()?["session_id"].as_str().map(String::from)
+    }
+
     /// Open an adapter, start a session and connect.
     ///
     /// Refuses when something is already connected: silently dropping a live
@@ -437,12 +474,20 @@ impl AppState {
         // through the tool and a person asking on screen search one place.
         let calibrations = self.config.calibration_library();
 
+        // Whatever was found belongs to the car that was connected before.
+        if let Ok(mut slot) = self.checkup.lock() {
+            *slot = None;
+        }
+        let monitor_slot = Arc::clone(&self.monitor);
         let service_slot = Arc::clone(&self.service);
         let gate = SafetyGate::phase1().trusting(&self.approvals);
         tokio::task::spawn_blocking(move || {
             let mut service = DiagnosticService::start(adapter, store, decoders, gate, label)
                 .map_err(ApiError::new)?;
             service.set_calibration_library(calibrations);
+            if let Ok(mut slot) = monitor_slot.lock() {
+                *slot = Some(service.scan_monitor());
+            }
             let result = service.connect("user:api");
             let mut guard = service_slot
                 .lock()
@@ -459,6 +504,8 @@ impl AppState {
 
     /// Disconnect and end the session.
     pub async fn disconnect(&self) -> ApiResult<aim_types::ToolResult> {
+        // A scan in progress would keep somebody waiting minutes to unplug.
+        self.stop_checkup();
         let result = self.with_service(|s| s.disconnect("user:api")).await?;
         let _ = self.with_service(|s| s.end_session()).await;
         let service = Arc::clone(&self.service);

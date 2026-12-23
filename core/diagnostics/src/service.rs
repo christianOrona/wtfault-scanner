@@ -4546,12 +4546,18 @@ impl DiagnosticService {
     /// and it is how that vehicle's one verified configuration write worked
     /// before anything here could change bus at all.
     fn bus_for_request_address(&self, address: &str) -> Option<VehicleBus> {
-        let modules = self.store.modules(&self.session.id).ok()?;
-        let buses: Vec<VehicleBus> = modules
-            .iter()
-            .filter(|m| m.request_address.as_deref() == Some(address))
-            .map(|m| VehicleBus::of_module_key(&m.module_key))
-            .collect();
+        let on = |modules: Vec<Module>| -> Vec<VehicleBus> {
+            modules
+                .iter()
+                .filter(|m| m.request_address.as_deref() == Some(address))
+                .map(|m| VehicleBus::of_module_key(&m.module_key))
+                .collect()
+        };
+        let mut buses = on(self.store.modules(&self.session.id).ok()?);
+        // Not heard from yet this time, but this car has answered here before.
+        if buses.is_empty() {
+            buses = on(self.modules_on_record());
+        }
 
         match buses.contains(&VehicleBus::Primary) {
             true => Some(VehicleBus::Primary),
@@ -8108,22 +8114,21 @@ impl DiagnosticService {
         })
     }
 
-    /// Run one read under its capability and return its list, recorded like
-    /// every other operation.
-    pub(crate) fn run_named(
-        &mut self,
-        tool: &'static str,
-        capability: &'static str,
-        initiator: &str,
-        read: fn(&mut Self) -> Vec<serde_json::Value>,
-    ) -> ToolResult {
+    /// Try the community readings a person would recognise, and return the ones
+    /// this car answered sensibly.
+    ///
+    /// Only computers already known to be on this car are asked, so an address
+    /// from another model costs nothing. `only` limits it to these definitions,
+    /// such as the ones that answered last time.
+    pub fn read_extras(&mut self, only: Option<BTreeSet<String>>, initiator: &str) -> ToolResult {
         let t0 = Instant::now();
-        self.record_invocation(tool, initiator, serde_json::json!({}));
-        let outcome = self.authorize(capability, initiator).and_then(|_| {
+        self.record_invocation("read_extras", initiator, serde_json::json!({ "only": only }));
+        let outcome = self.authorize(capabilities::READ_CATALOG_SIGNAL, initiator).and_then(|_| {
             self.require_usable()?;
-            Ok(Payload::with_data(serde_json::json!({ "readings": read(self) })))
+            let readings = self.read_extras_inner(only.as_ref());
+            Ok(Payload::with_data(serde_json::json!({ "readings": readings })))
         });
-        self.finish(tool, capability, t0, outcome)
+        self.finish("read_extras", capabilities::READ_CATALOG_SIGNAL, t0, outcome)
     }
 
     /// Whether this vehicle speaks CAN, which community definitions assume.
@@ -8136,11 +8141,18 @@ impl DiagnosticService {
         self.adapter.protocol().is_29_bit()
     }
 
-    /// Where a request to each module found this session is sent.
-    pub(crate) fn request_addresses(&self) -> BTreeSet<String> {
-        self.store
-            .modules(&self.session.id)
+    /// Every module this car has ever answered from.
+    fn modules_on_record(&self) -> Vec<Module> {
+        self.vehicle
+            .as_ref()
+            .and_then(|v| self.store.modules_for_vehicle(&v.id).ok())
+            .or_else(|| self.store.modules(&self.session.id).ok())
             .unwrap_or_default()
+    }
+
+    /// Where a request to each module this car has is sent.
+    pub(crate) fn request_addresses(&self) -> BTreeSet<String> {
+        self.modules_on_record()
             .iter()
             .filter_map(|m| match Self::request_target(m) {
                 Ok(RequestTarget::Physical(address)) => Some(address),

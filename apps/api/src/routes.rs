@@ -18,7 +18,7 @@
 use crate::error::{ApiError, ApiResult};
 use crate::state::{AppState, ConnectRequest};
 use crate::ws;
-use aim_types::{AimError, ErrorCode, SessionId, ToolResult};
+use aim_types::{AimError, SessionId, ToolResult};
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -70,8 +70,19 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/vehicles/as-built",
             get(as_built_status).post(import_as_built).delete(forget_as_built),
         )
-        .route("/api/v1/vehicles/vpic", get(vpic_status).post(lookup_vpic))
-        .route("/api/v1/vehicles/obdb", get(obdb_status).post(fetch_obdb))
+        .route(
+            "/api/v1/vehicles/vpic",
+            get(crate::lookup::vpic_status).post(crate::lookup::lookup_vpic),
+        )
+        .route(
+            "/api/v1/vehicles/obdb",
+            get(crate::lookup::obdb_status).post(crate::lookup::fetch_obdb),
+        )
+        .route("/api/v1/vehicles/recalls", get(crate::lookup::recall_status))
+        .route(
+            "/api/v1/checkup",
+            get(crate::checkup::status).post(crate::checkup::start).delete(crate::checkup::stop),
+        )
         // ---- modules, live ----
         .route("/api/v1/modules", get(list_modules).post(scan_modules))
         .route("/api/v1/modules/{key}", get(module_identity))
@@ -100,6 +111,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/modules/scan-all", post(scan_all_modules).get(last_full_scan))
         .route("/api/v1/export", post(export_file))
         .route("/api/v1/export/database", post(export_database))
+        .route(
+            "/api/v1/export/image",
+            post(export_image).layer(axum::extract::DefaultBodyLimit::max(MAX_IMAGE_BYTES)),
+        )
         .route(
             "/api/v1/import/database",
             post(import_database).layer(axum::extract::DefaultBodyLimit::max(MAX_IMPORT_BYTES)),
@@ -136,6 +151,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/sessions/{id}/measurements", get(session_measurements))
         .route("/api/v1/sessions/{id}/stream", get(ws::session_events_ws))
         .route("/api/v1/sessions/{before}/compare/{after}", get(compare_sessions))
+        .route(
+            "/api/v1/settings/online",
+            get(crate::lookup::online_setting).post(crate::lookup::set_online_setting),
+        )
         // ---- agent seam ----
         .route("/api/v1/agent", get(crate::agent_routes::agent_status))
         .route("/api/v1/agent/messages", post(crate::agent_routes::messages))
@@ -617,6 +636,9 @@ async fn adapter(State(state): State<AppState>) -> ApiResult<Json<Value>> {
                 "fitness": aim_types::AdapterFitness::assess(&s.health(), &s.capabilities()),
                 "session_id": s.session_id(),
                 "vehicle": s.vehicle(),
+                // What to call it on screen. The record above keeps what the
+                // VIN alone says, which is a manufacturer and not a name.
+                "vehicle_name": s.vehicle_name(),
             })
         })
         .await;
@@ -739,304 +761,6 @@ async fn import_as_built(
 /// Forget the as-built file held for this vehicle.
 async fn forget_as_built(State(state): State<AppState>) -> ApiResult<Json<ToolResult>> {
     Ok(Json(state.with_service(|s| s.forget_as_built("user:api")).await?))
-}
-
-/// The cached vPIC reply, if any.
-///
-/// Never touches the network. A 200 OK with a null `cached` field means no
-/// VIN has been read yet.
-async fn vpic_status(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let cached = state.with_service(|s| s.cached_vpic()).await?;
-    Ok(Json(json!({ "cached": cached.as_ref().map(cached_json) })))
-}
-
-/// Request a vPIC lookup.
-///
-/// If `refresh` is false (the default), and a reply is already cached, it is
-/// returned without touching the network. Otherwise, the lookup proceeds.
-#[derive(Debug, Default, Deserialize)]
-struct VpicBody {
-    /// If true, force a fresh lookup even if a reply is cached.
-    #[serde(default)]
-    refresh: bool,
-}
-
-/// Perform a vPIC lookup for the VIN of the connected vehicle.
-///
-/// The lookup is performed only if no cached reply exists or `refresh` is true.
-/// Returns the decoded vehicle information.
-async fn lookup_vpic(
-    State(state): State<AppState>,
-    Json(body): Json<VpicBody>,
-) -> ApiResult<Json<Value>> {
-    let (cached, request) = state.with_service(|s| (s.cached_vpic(), s.vpic_request())).await?;
-    let url = request?;
-
-    // Each VIN is looked up once. Asking again goes to the network only when
-    // somebody explicitly asks for a refresh.
-    if let (false, Some(reply)) = (body.refresh, &cached) {
-        let mut held = cached_json(reply);
-        held["from_cache"] = json!(true);
-        return Ok(Json(held));
-    }
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| ApiError::bad_request(format!("could not build an http client: {e}")))?;
-    let response = client.get(&url).send().await.map_err(|e| {
-        ApiError::bad_request(format!("could not reach NHTSA vPIC: {e}. Nothing was changed."))
-    })?;
-    if !response.status().is_success() {
-        return Err(ApiError::bad_request(format!(
-            "NHTSA vPIC answered {} rather than the vehicle information",
-            response.status()
-        )));
-    }
-    // Checked against the declared length first where there is one, and again
-    // after reading, because a declared length is a claim by the server.
-    if response.content_length().is_some_and(|n| n as usize > 512 * 1024) {
-        return Err(ApiError::bad_request("NHTSA vPIC reply is too large"));
-    }
-    let text = response
-        .text()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("could not read NHTSA vPIC reply: {e}")))?;
-    if text.len() > 512 * 1024 {
-        return Err(ApiError::bad_request("NHTSA vPIC reply is too large"));
-    }
-
-    let url_for_service = url.clone();
-    let decode =
-        state.with_service(move |s| s.record_vpic_reply(&text, &url_for_service)).await??;
-    let held = state.with_service(|s| s.cached_vpic()).await?;
-    Ok(Json(json!({
-        "from_cache": false,
-        "vin": held.as_ref().map(|r| r.vin.clone()),
-        "fetched_at": held.as_ref().map(|r| r.fetched_at.clone()),
-        "source_url": url,
-        "decode": decode,
-    })))
-}
-
-/// Which OBDb signal set belongs to the connected vehicle, and whether it is kept.
-///
-/// Never touches the network.
-async fn obdb_status(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let repo = match obdb_repository(&state).await? {
-        Err(why) => return Ok(Json(json!({ "repository": null, "why_not": why }))),
-        Ok(repo) => repo,
-    };
-    // A kept make-level set counts: it is what the fetch falls back to.
-    let make = aim_decoders::obdb::make_repository(&repo);
-    let kept = state.config.profiles_dir.as_deref().and_then(|d| {
-        std::iter::once(repo.clone())
-            .chain(make)
-            .find(|r| aim_decoders::obdb::cached_signalset(d, r).is_some())
-    });
-    Ok(Json(json!({
-        "repository": repo,
-        "kept": kept.is_some(),
-        "kept_repository": kept,
-        "source": aim_decoders::obdb::repository_url(&repo),
-    })))
-}
-
-/// Ask for the connected vehicle's OBDb signal set.
-#[derive(Debug, Default, Deserialize)]
-struct ObdbBody {
-    /// Fetch again even when a copy is kept.
-    #[serde(default)]
-    refresh: bool,
-}
-
-/// Fetch the connected vehicle's OBDb signal set, on request, and keep it.
-///
-/// OBDb is organised by make and model, which come from the NHTSA vPIC lookup,
-/// so that has to have happened first. A kept set loads on the next start.
-async fn fetch_obdb(
-    State(state): State<AppState>,
-    Json(body): Json<ObdbBody>,
-) -> ApiResult<Json<Value>> {
-    let repo = match obdb_repository(&state).await? {
-        Ok(r) => r,
-        Err(why) => return Err(ApiError::from(AimError::new(ErrorCode::PreconditionFailed, why))),
-    };
-
-    let Some(dir) = state.config.profiles_dir.clone() else {
-        return Err(ApiError::bad_request(
-            "this build has no profiles directory, so there is nowhere to keep a signal set",
-        ));
-    };
-
-    // The model's own set first, then the make's. OBDb keeps a make-level set
-    // (`Ford`, 280 commands) beside the model ones, and a model's set is often
-    // still empty: Ford-F-250's was on 2026-09-28, while 74 of the make-level
-    // definitions decoded on a 2019 F-250 that same day.
-    let make = aim_decoders::obdb::make_repository(&repo);
-    let tried: Vec<String> = std::iter::once(repo.clone()).chain(make).collect();
-
-    if !body.refresh {
-        if let Some((kept, path)) = tried
-            .iter()
-            .find_map(|r| aim_decoders::obdb::cached_signalset(&dir, r).map(|p| (r.clone(), p)))
-        {
-            return Ok(Json(json!({
-                "from_cache": true,
-                "repository": kept,
-                "make_level": kept != repo,
-                "path": path.display().to_string(),
-                "source": aim_decoders::obdb::repository_url(&kept),
-                "loads_on_next_start": true
-            })));
-        }
-    }
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| ApiError::bad_request(format!("could not build an http client: {e}")))?;
-
-    let mut found = None;
-    for candidate in &tried {
-        if let Some((text, commands)) = download_signalset(&client, candidate).await? {
-            found = Some((candidate.clone(), text, commands));
-            break;
-        }
-    }
-    // OBDb has a repository for many models whose signal set is still empty.
-    // Keeping that would look like a vehicle with nothing to offer, so it is
-    // said plainly instead and nothing is kept.
-    let Some((repo_kept, text, commands)) = found else {
-        return Err(ApiError::from(AimError::not_found(format!(
-            "OBDb has no signals recorded for {} yet. Nothing was changed.",
-            tried.join(" or ")
-        ))));
-    };
-    let make_level = repo_kept != repo;
-    let repo = repo_kept;
-
-    // Refuses anything that is not a signal set, with its own error code, before writing.
-    let path = aim_decoders::obdb::cache_signalset(&dir, &repo, &text)?;
-
-    // Recorded here rather than in the service because the fetch itself lives
-    // here. The result is deliberately dropped: a set that was kept must never
-    // be reported as a failure because the note about it did not land. This is
-    // what puts the gain on the scorecard (#56), so the next visit starts
-    // ahead of this one.
-    let (subject, claim) = aim_decoders::obdb::signalset_finding(&repo, commands);
-    let source = aim_decoders::obdb::repository_url(&repo);
-    let _ = state
-        .with_service(move |s| {
-            s.record_finding(
-                &subject,
-                aim_session::FindingOutcome::Observed,
-                &claim,
-                &source,
-                "fetched_from_obdb",
-            )
-        })
-        .await;
-
-    Ok(Json(json!({
-        "from_cache": false,
-        "commands": commands,
-        "repository": repo,
-        "make_level": make_level,
-        "path": path.display().to_string(),
-        "source": aim_decoders::obdb::repository_url(&repo),
-        "loads_on_next_start": true
-    })))
-}
-
-/// One OBDb signal set and how many commands it holds, or `None` when OBDb has
-/// no set for that repository or the set is empty.
-async fn download_signalset(
-    client: &reqwest::Client,
-    repo: &str,
-) -> ApiResult<Option<(String, usize)>> {
-    let response =
-        client.get(aim_decoders::obdb::signalset_url(repo)).send().await.map_err(|e| {
-            ApiError::bad_request(format!("could not reach OBDb: {e}. Nothing was changed."))
-        })?;
-
-    if response.status() == 404 {
-        return Ok(None);
-    }
-
-    if !response.status().is_success() {
-        return Err(ApiError::bad_request(format!(
-            "OBDb answered {} rather than the signal set. Nothing was changed.",
-            response.status()
-        )));
-    }
-
-    // Checked against the declared length first where there is one, and again
-    // after reading, because a declared length is a claim by the server.
-    if response
-        .content_length()
-        .is_some_and(|n| n as usize > aim_decoders::obdb::MAX_SIGNALSET_BYTES)
-    {
-        return Err(ApiError::bad_request("OBDb signal set reply is too large"));
-    }
-
-    let text = response
-        .text()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("could not read OBDb signal set reply: {e}")))?;
-
-    if text.len() > aim_decoders::obdb::MAX_SIGNALSET_BYTES {
-        return Err(ApiError::bad_request("OBDb signal set reply is too large"));
-    }
-
-    // Anything that does not parse is passed on, so the keeping step can
-    // refuse it with its own error rather than it passing for an empty set.
-    match aim_decoders::signalset::SignalSet::from_json(&text).map(|s| s.commands.len()) {
-        Ok(0) => Ok(None),
-        Ok(n) => Ok(Some((text, n))),
-        Err(_) => Ok(Some((text, 0))),
-    }
-}
-
-/// Helper to determine the OBDb repository name for the connected vehicle.
-async fn obdb_repository(state: &AppState) -> ApiResult<Result<String, String>> {
-    let cached = state.with_service(|s| s.cached_vpic()).await?;
-
-    let reply = match cached {
-        Some(r) => r,
-        None => {
-            return Ok(Err(
-                "look the vehicle up with NHTSA first: OBDb is organised by make and model"
-                    .to_string(),
-            ))
-        }
-    };
-
-    let Ok(decode) = aim_decoders::parse_decode_vin_values(&reply.body) else {
-        return Ok(Err(String::from(
-            "the kept NHTSA reply for this VIN no longer reads; look the vehicle up again",
-        )));
-    };
-
-    let repo = aim_decoders::obdb::repository_name(
-        decode.make.as_deref().unwrap_or(""),
-        decode.model.as_deref().unwrap_or(""),
-    );
-
-    match repo {
-        Some(r) => Ok(Ok(r)),
-        None => Ok(Err("NHTSA did not give a make and model for this VIN, so there is no OBDb signal set to look for".to_string())),
-    }
-}
-
-/// Helper to format a cached vPIC reply for JSON output.
-fn cached_json(reply: &aim_session::StoredVpicReply) -> Value {
-    json!({
-        "vin": reply.vin,
-        "fetched_at": reply.fetched_at,
-        "source_url": reply.source_url,
-        "decode": aim_decoders::parse_decode_vin_values(&reply.body).ok()
-    })
 }
 
 // ----------------------------------------------------------------- modules
@@ -1489,6 +1213,41 @@ async fn export_file(
 
     let outbox = crate::handoff::Outbox::open(state.config.handoff.as_deref())?;
     Ok(Json(outbox.deliver_text(&body.filename, &body.content)?))
+}
+
+/// The largest picture `POST /export/image` accepts.
+const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+
+/// What to call an exported picture.
+#[derive(Debug, Deserialize)]
+struct ImageQuery {
+    /// Base file name; see [`crate::handoff::safe_name`].
+    filename: String,
+}
+
+/// Write a picture the screen drew and hand it to the person.
+///
+/// The body is the PNG itself. The type is insisted on for the reason
+/// `POST /import/database` gives: a page on another origin may not send
+/// `image/png` here unasked, and a bare upload has no other protection.
+async fn export_image(
+    State(state): State<AppState>,
+    Query(q): Query<ImageQuery>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<crate::handoff::Delivered>> {
+    let content_type = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if content_type != "image/png" || !body.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(ApiError::bad_request("send a PNG as the body, with Content-Type: image/png"));
+    }
+    if !q.filename.to_ascii_lowercase().ends_with(".png") {
+        return Err(ApiError::bad_request("the file name has to end in .png"));
+    }
+    let outbox = crate::handoff::Outbox::open(state.config.handoff.as_deref())?;
+    Ok(Json(outbox.deliver_bytes(&q.filename, &body)?))
 }
 
 /// A database copy to keep as a file.

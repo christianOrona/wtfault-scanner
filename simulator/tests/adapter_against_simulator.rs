@@ -207,6 +207,8 @@ fn an_ecu_negative_response_reaches_the_caller_intact() {
     // Service 0x22 is UDS ReadDataByIdentifier, which this vehicle does not
     // implement; the engine controller answers 7F 22 11.
     let request = ObdRequest { service: Service::CurrentData, pid: None, extra: Vec::new() };
+    // Asked by itself: broadcast, the other modules answer in their own words.
+    adapter.raw_command("ATSH7E0").unwrap();
     let raw = adapter.raw_command("22F190").unwrap();
     assert!(raw.class.is_success(), "the adapter itself succeeded");
     let _ = request;

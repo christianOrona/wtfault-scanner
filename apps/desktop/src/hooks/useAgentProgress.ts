@@ -60,6 +60,7 @@ const PLAIN: Record<string, string> = {
   read_pid: "Reading one sensor",
   read_feature: "Looking up one setting",
   read_catalog_signal: "Reading a value from the catalogue",
+  read_extras: "Trying the extra readings other owners recorded",
   check_procedure: "Checking whether the car is in the right state",
   run_procedure: "Taking a measurement under held conditions",
   capture_configuration: "Recording a module's current configuration",

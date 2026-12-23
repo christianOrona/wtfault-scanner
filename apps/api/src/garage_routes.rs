@@ -30,12 +30,17 @@ pub const MAX_TILES: usize = 24;
 /// here.
 pub async fn garage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let entries = state.store.garage().map_err(ApiError::from)?;
-    let current = state
-        .peek_service(|s| s.vehicle().map(|v| v.id.as_str().to_string()))
-        .await
-        .ok()
-        .flatten()
-        .flatten();
+    // Without waiting: a checkup can hold the car for minutes, and this list is
+    // on screen meanwhile. The last snapshot says the same thing.
+    let current =
+        match state.peek_service_now(|s| s.vehicle().map(|v| v.id.as_str().to_string())).await {
+            Ok(connected) => connected.flatten(),
+            Err(_) => state
+                .last_adapter
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref()?["vehicle"]["id"].as_str().map(String::from)),
+        };
 
     let cars = entries
         .into_iter()

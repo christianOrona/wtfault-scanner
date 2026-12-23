@@ -40,6 +40,7 @@ async fn the_truck_after_an_inspection() -> (AppState, tempfile::TempDir) {
         bind: String::from("127.0.0.1:0"),
         simulator_latency: Duration::ZERO,
         // A temp path: the test must never read the real provider settings.
+        online_base: None,
         settings_path: dir.path().join("providers.json"),
         profiles_dir: Some(dir.path().join("profiles")),
         replay: None,

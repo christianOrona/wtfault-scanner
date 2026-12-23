@@ -57,6 +57,7 @@ impl Bench {
             personality: PersonalityChoice::Genuine,
             bind: addr.to_string(),
             simulator_latency: Duration::ZERO,
+            online_base: None,
             settings_path: dir.path().join("providers.json"),
             profiles_dir: Some(profiles.clone()),
             replay: None,
