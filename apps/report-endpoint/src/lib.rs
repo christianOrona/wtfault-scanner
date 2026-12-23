@@ -27,27 +27,34 @@
 //!   or a reply, so the larger limit is not a place to put any file at all.
 //! - **A rate limit per address**, and ceilings per day across everybody on
 //!   how many and on how many bytes, so a loop in somebody's client or a
-//!   deliberate flood fills nothing.
+//!   deliberate flood fills nothing. A ceiling on everything kept, too: a
+//!   day's worth every day still fills a disk.
+//! - **A few uploads at a time, each with a time limit**, because an upload is
+//!   held in memory while it is read.
 //! - **Files, not a database.** Each report is one text file under a dated
 //!   folder. There is nothing to migrate, nothing to inject into, and nothing
 //!   to run it beside.
 //! - **Nothing it receives is executed, interpreted or fetched.** The text is
-//!   written as it arrived. No field names a path: the file name is made here.
+//!   written as it arrived, less any control characters, which could otherwise
+//!   drive the terminal of whoever reads the file. No field names a path: the
+//!   file name is made here.
 //! - **It keeps no more than it needs**: the report, the version and platform
 //!   the app says it is, and when it arrived. Not the address it came from,
 //!   which is only held in memory for the rate limit.
 
-use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 /// The most report text accepted, in bytes. The app's report is a header and
 /// the last few hundred log lines; this is several times that.
@@ -69,6 +76,10 @@ pub const MAX_TRANSCRIPT_BYTES: usize = 8 * 1024 * 1024;
 /// newline escapes to two bytes, so twice the text is generous.
 pub const MAX_TRANSCRIPT_BODY_BYTES: usize = 2 * MAX_TRANSCRIPT_BYTES + 4 * 1024;
 
+/// How long to go on refusing for want of space before looking again at what
+/// is on disk, in case somebody has made room.
+const RECOUNT_AFTER: Duration = Duration::from_secs(60);
+
 /// How long `version` and `platform` may be.
 const MAX_LABEL_CHARS: usize = 64;
 
@@ -86,6 +97,16 @@ pub struct Config {
     /// Bytes kept from everybody per day. The count alone stopped bounding the
     /// disk once a transcript could be megabytes.
     pub per_day_bytes: u64,
+    /// Bytes kept altogether, whatever day they came. Counted from the files
+    /// in [`Config::dir`], so clearing some out makes room again.
+    pub total_bytes: u64,
+    /// Uploads read at once. Each is held in memory until it is written.
+    pub max_uploads: usize,
+    /// The longest one upload may take, so a slow one cannot hold its place.
+    pub upload_time: Duration,
+    /// Refuse a request the proxy in front says arrived over plain HTTP
+    /// (`X-Forwarded-Proto: http`).
+    pub https_only: bool,
     /// Take the client address from `X-Forwarded-For`. Only behind a proxy
     /// that sets it; anywhere else a client could name any address it liked.
     pub trust_forwarded_for: bool,
@@ -146,28 +167,66 @@ struct Counters {
     today: u32,
     today_bytes: u64,
     sequence: u64,
+    /// Bytes on disk and when they were counted; `None` until the first upload.
+    kept: Option<(Instant, u64)>,
 }
 
 #[derive(Clone)]
 struct AppState {
     config: Arc<Config>,
     counters: Arc<Mutex<Counters>>,
+    uploads: Arc<Semaphore>,
 }
 
 /// The routes, ready to serve.
 pub fn router(config: Config) -> Router {
-    let state =
-        AppState { config: Arc::new(config), counters: Arc::new(Mutex::new(Counters::default())) };
-    Router::new()
-        .route("/v1/health", get(|| async { "ok" }))
+    let state = AppState {
+        uploads: Arc::new(Semaphore::new(config.max_uploads)),
+        config: Arc::new(config),
+        counters: Arc::new(Mutex::new(Counters::default())),
+    };
+    let uploads = Router::new()
         .route("/v1/reports", post(receive).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)))
         .route(
             "/v1/transcripts",
             post(receive_transcript).layer(DefaultBodyLimit::max(MAX_TRANSCRIPT_BODY_BYTES)),
         )
+        .route_layer(from_fn_with_state(state.clone(), a_few_at_a_time));
+    Router::new()
+        .route("/v1/health", get(|| async { "ok" }))
+        .merge(uploads)
         // Anything else that grows a body gets the small limit, not axum's.
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(from_fn_with_state(state.clone(), over_https))
         .with_state(state)
+}
+
+/// Turn away what came over plain HTTP, when the endpoint is run that way.
+async fn over_https(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let plain = request
+        .headers()
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"http"));
+    if state.config.https_only && plain {
+        return (StatusCode::FORBIDDEN, Json(Receipt::refused("use https"))).into_response();
+    }
+    next.run(request).await
+}
+
+/// Hold uploads to a number at once and a time each, before any body is read.
+async fn a_few_at_a_time(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let Ok(_place) = state.uploads.try_acquire() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(Receipt::refused("busy with other reports; please try again in a minute")),
+        )
+            .into_response();
+    };
+    match tokio::time::timeout(state.config.upload_time, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (StatusCode::REQUEST_TIMEOUT, Json(Receipt::refused("the upload took too long")))
+            .into_response(),
+    }
 }
 
 fn unix_now() -> Duration {
@@ -218,6 +277,45 @@ fn looks_like_a_transcript(text: &str) -> bool {
         }
     }
     exchanged
+}
+
+/// Text safe to open in a terminal: control characters other than line breaks
+/// and tabs become the replacement character.
+fn readable(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => c,
+            c if c.is_control() => char::REPLACEMENT_CHARACTER,
+            c => c,
+        })
+        .collect()
+}
+
+/// What the rate limit counts as one sender.
+///
+/// One IPv6 customer is given at least a /64, which is more addresses than
+/// could ever be counted, so those are counted by network.
+fn sender(address: IpAddr) -> IpAddr {
+    match address.to_canonical() {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
+}
+
+/// Bytes in the files under a folder. What cannot be read counts as nothing.
+fn bytes_under(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => bytes_under(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 /// Who sent this, for the rate limit.
@@ -295,7 +393,7 @@ async fn receive(
             report.version,
             report.platform,
             stamp.as_secs(),
-            report.text
+            readable(&report.text)
         )
     };
     keep(&state, address, "txt", report.text.len(), contents).await
@@ -374,6 +472,7 @@ async fn keep(
     contents: impl FnOnce(Duration) -> String,
 ) -> (StatusCode, Json<Receipt>) {
     let now = Instant::now();
+    let address = sender(address);
     let today = unix_now().as_secs() / 86_400;
     let sequence = {
         let mut c = state.counters.lock().await;
@@ -394,6 +493,23 @@ async fn keep(
                 Json(Receipt::refused("too much received today; please try again tomorrow")),
             );
         }
+        let total = state.config.total_bytes;
+        let no_room = |kept: u64| kept.saturating_add(bytes as u64) > total;
+        let stale = c
+            .kept
+            .is_none_or(|(at, kept)| no_room(kept) && now.duration_since(at) >= RECOUNT_AFTER);
+        if stale {
+            let dir = state.config.dir.clone();
+            let kept = tokio::task::spawn_blocking(move || bytes_under(&dir)).await.unwrap_or(0);
+            c.kept = Some((now, kept));
+        }
+        if c.kept.is_some_and(|(_, kept)| no_room(kept)) {
+            tracing::warn!("refusing uploads: the space for them is full");
+            return (
+                StatusCode::INSUFFICIENT_STORAGE,
+                Json(Receipt::refused("there is no room for more reports at the moment")),
+            );
+        }
         let window = state.config.window;
         // Forget addresses whose window has passed, so the map stays small.
         c.by_address.retain(|_, (since, _)| now.duration_since(*since) < window);
@@ -407,6 +523,9 @@ async fn keep(
         entry.1 += 1;
         c.today += 1;
         c.today_bytes += bytes as u64;
+        if let Some((_, kept)) = &mut c.kept {
+            *kept += bytes as u64;
+        }
         c.sequence += 1;
         c.sequence
     };
@@ -448,6 +567,21 @@ mod tests {
         assert_eq!(date_of(0), "1970-01-01");
         assert_eq!(date_of(20_727), "2026-10-01");
         assert_eq!(date_of(11_016), "2000-02-29");
+    }
+
+    #[test]
+    fn an_ipv6_sender_is_its_network() {
+        let of = |s: &str| sender(s.parse().unwrap());
+        assert_eq!(of("2001:db8:1:2:3:4:5:6"), of("2001:db8:1:2:ffff::1"));
+        assert_ne!(of("2001:db8:1:2::1"), of("2001:db8:1:3::1"));
+        assert_ne!(of("203.0.113.7"), of("203.0.113.8"));
+        assert_eq!(of("::ffff:203.0.113.7"), of("203.0.113.7"));
+    }
+
+    #[test]
+    fn kept_text_cannot_drive_a_terminal() {
+        assert_eq!(readable("a\tb\r\nc é"), "a\tb\r\nc é");
+        assert_eq!(readable("\u{1b}]0;title\u{7}\u{9b}2J"), "\u{fffd}]0;title\u{fffd}\u{fffd}2J");
     }
 
     #[test]

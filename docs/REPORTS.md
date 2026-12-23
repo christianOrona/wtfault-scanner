@@ -112,14 +112,18 @@ cargo run --release -p aim-report-endpoint -- --dir /var/lib/wtfault-reports --p
 Put it behind a proxy that terminates TLS, and pass `--trust-forwarded-for`
 only then. Behind Cloudflare Tunnel, pass `--client-ip-header CF-Connecting-IP`
 instead: every request arrives from the tunnel's connector, so without it all
-senders would share one rate limit. What it promises:
+senders would share one rate limit. Add `--https-only` as well: Cloudflare also
+answers plain HTTP for the name, and this turns those requests away. What it
+promises:
 
 | | |
 |---|---|
 | Body | At most 256 KiB of report text, or 8 MiB of transcript. Larger is refused before it is parsed. |
-| Rate | 5 uploads per address per hour, and 1,000 per day and 1 GiB per day across everybody (`--per-address`, `--per-day`, `--per-day-megabytes`). |
+| Rate | 5 uploads per address per hour, and 1,000 per day and 1 GiB per day across everybody (`--per-address`, `--per-day`, `--per-day-megabytes`). IPv6 senders are counted by their /64 network. |
+| Space | 5 GiB altogether (`--total-megabytes`), counted from the files that are there: clearing some out makes room. |
+| Load | 4 uploads at once (`--max-uploads`), 2 minutes each (`--upload-seconds`). |
 | Storage | One file per upload under a folder per day: a report as `.txt` with its version, platform and time of arrival, a transcript as `.transcript` with those in a note on its first line, so it replays as it stands. The sender's address is held in memory for the rate limit only. |
-| Input | A report is `version`, `platform` and `text`; a transcript is `version`, `platform` and `transcript`, and every line of it must be a `#` note, a `>` command or a `<` reply. Anything else is refused. Nothing received is executed, fetched or used as a path. |
+| Input | A report is `version`, `platform` and `text`; a transcript is `version`, `platform` and `transcript`, and every line of it must be a `#` note, a `>` command or a `<` reply. Anything else is refused. Nothing received is executed, fetched or used as a path. Control characters in a report are replaced, so reading one cannot drive a terminal. |
 
 `GET /v1/health` answers `ok`. Reports arrive at `POST /v1/reports` and
 transcripts at `POST /v1/transcripts`.

@@ -54,6 +54,9 @@ thing to do next, with no AI set up and no tab to pick.
   how many computers the car has and offers the whole list.
 - **The AI report is an extra, not the way in.** With no AI set up, the first
   screen used to say "No model is set up yet" and offer Settings.
+- **The report endpoint is ready to face the internet.** It has a ceiling on
+  everything it keeps, takes a few uploads at a time with a time limit on each,
+  counts IPv6 senders by network, and can refuse plain HTTP (`--https-only`).
 
 ### Fixed
 
