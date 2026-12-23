@@ -166,6 +166,7 @@
   input[type="text"],
   input[type="number"],
   input[type="search"],
+  input[type="url"],
   textarea {
     min-height: 44px;
     font-size: 16px; /* under 16 px Android zooms the page on focus */

@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Contribution, VehicleFinding } from "../api/types";
+import { sendsUnencrypted } from "./ProblemReport";
 
 /** Order: what was ruled out, then what holds, then what was merely seen. */
 const RANK: Record<string, number> = { ruled_out: 0, established: 1, observed: 2 };
@@ -184,6 +185,11 @@ export function VehicleKnowledgePanel({
               Copy
             </button>
           </div>
+          {sharing.send_to && sharing.findings > 0 && sendsUnencrypted(sharing.send_to) && (
+            <div className="faint vk-small" style={{ fontSize: 11, marginTop: 4 }}>
+              What is sent to {sharing.send_to} is not encrypted on the way.
+            </div>
+          )}
           {shareSaid && <div className="faint vk-small" style={{ fontSize: 11, marginTop: 4 }}>{shareSaid}</div>}
           <pre className="report-text">{sharing.text}</pre>
         </div>

@@ -489,7 +489,7 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
   first ran on 2026-12-21. Rotation and the daily cap are still tested only
   against a fake OpenRouter.
 - #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
-  ready in `apps/report-endpoint/`), then set the `AIM_REPORT_ENDPOINT`
+  ready in `apps/report-endpoint/`), then save the address in Settings or set the `AIM_REPORT_ENDPOINT`
   repository variable and build a release.
 - A way to sign releases, then #48's unattended install. The SignPath
   Foundation route did not go ahead (#62 is closed), and none is chosen yet.

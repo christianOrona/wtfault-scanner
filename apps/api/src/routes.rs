@@ -131,6 +131,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/sessions/{id}/transcript",
             get(session_transcript).post(export_session_transcript),
         )
+        .route("/api/v1/sessions/{id}/transcript/send", post(send_session_transcript))
         .route("/api/v1/sessions/{id}/modules", get(session_modules))
         .route("/api/v1/sessions/{id}/dtcs", get(session_dtcs))
         .route("/api/v1/sessions/{id}/measurements", get(session_measurements))
@@ -157,6 +158,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/v1/settings/privacy",
             get(crate::agent_routes::privacy).post(crate::agent_routes::set_privacy),
+        )
+        .route(
+            "/api/v1/settings/reports",
+            get(crate::agent_routes::reports).post(crate::agent_routes::set_reports),
         )
         // ---- live data websocket ----
         .route("/api/v1/live", get(ws::live_data_ws))
@@ -1384,6 +1389,39 @@ fn transcript_text(state: &AppState, id: &SessionId, redact: bool) -> ApiResult<
     Ok(text)
 }
 
+/// Send a session's replay transcript to the report address.
+///
+/// Always the anonymised one: there is no way to ask this for the real VIN.
+/// Beyond the session's own vehicle, every VIN this app has recorded is looked
+/// for too, so a session that was never tied to a vehicle cannot carry one
+/// out. A failure to send is an answer, never an error, as for a report: the
+/// transcript can still be exported to a file.
+async fn send_session_transcript(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let text = transcript_text(&state, &SessionId::from_string(id), true)?;
+    for vin in state.store.known_vins().unwrap_or_default() {
+        // One that is already anonymous identifies nobody, and is what the
+        // transcript is meant to contain.
+        if aim_diagnostics::transcript::anonymous_vin(&vin).is_ok_and(|a| a == vin) {
+            continue;
+        }
+        if let Some(residue) = aim_diagnostics::transcript::vin_residue(&text, &vin) {
+            return Err(aim_types::AimError::new(
+                aim_types::ErrorCode::PreconditionFailed,
+                format!("the transcript was not sent: {residue}"),
+            )
+            .into());
+        }
+    }
+    let choice = crate::support::ReportChoice::saved(&state.settings);
+    let outcome = crate::support::send_transcript(&text, &choice).await;
+    let mut answer = serde_json::to_value(outcome).unwrap_or(Value::Null);
+    answer["bytes"] = json!(text.len());
+    Ok(Json(answer))
+}
+
 /// A transcript to keep as a file.
 #[derive(Debug, Deserialize)]
 struct TranscriptExportBody {
@@ -1761,7 +1799,9 @@ async fn vehicle_contribution(State(state): State<AppState>) -> ApiResult<Json<V
             .map(|p| json!({ "subject": p.finding.subject, "claim": p.finding.claim, "source": p.source }))
             .collect::<Vec<_>>(),
         "withheld": withheld,
-        "send_to": crate::support::report_endpoint(),
+        "send_to": crate::support::report_endpoint(&crate::support::ReportChoice::saved(
+            &state.settings,
+        )),
     })))
 }
 
@@ -1959,7 +1999,7 @@ async fn support_report(
     State(state): State<AppState>,
     Query(q): Query<SupportReportQuery>,
 ) -> Json<Value> {
-    let mut report = crate::support::report();
+    let mut report = crate::support::report(&crate::support::ReportChoice::saved(&state.settings));
     if q.withhold {
         let vins = state.store.known_vins().unwrap_or_default();
         let (text, withheld) = crate::support::withhold_identifiers(&report.text, &vins);
@@ -1984,13 +2024,18 @@ struct SupportSendBody {
     text: String,
 }
 
-/// Send a problem report to the address this build was given (#50).
+/// Send a problem report to the address in Settings, or failing that the one
+/// this build was given (#50).
 ///
 /// Posts the text it is handed, which is the text on screen, so what leaves
 /// is what was read. A failure is an answer, never an error: the report can
 /// still be copied or saved.
-async fn support_send(Json(body): Json<SupportSendBody>) -> Json<Value> {
-    let outcome = crate::support::send(&body.text).await;
+async fn support_send(
+    State(state): State<AppState>,
+    Json(body): Json<SupportSendBody>,
+) -> Json<Value> {
+    let choice = crate::support::ReportChoice::saved(&state.settings);
+    let outcome = crate::support::send(&body.text, &choice).await;
     Json(serde_json::to_value(outcome).unwrap_or(Value::Null))
 }
 

@@ -154,5 +154,6 @@ needs touching while the vehicle moves.
 - **Signing** is not decided: the SignPath Foundation route did not go ahead
   (#62, closed). #48's unattended install waits on whichever is chosen.
 - **The report endpoint (#50)** is built (`apps/report-endpoint`, see
-  `docs/REPORTS.md`) and needs somewhere to run. A release then needs
-  `AIM_REPORT_ENDPOINT` set to its address.
+  `docs/REPORTS.md`) and needs somewhere to run. Its address then goes in
+  *Settings* → *Sending what you share*, or into a release through
+  `AIM_REPORT_ENDPOINT`.
