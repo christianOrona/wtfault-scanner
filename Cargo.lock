@@ -62,6 +62,7 @@ dependencies = [
  "aim-safety",
  "aim-session",
  "aim-simulator",
+ "aim-sync",
  "aim-tools",
  "aim-transport",
  "aim-types",

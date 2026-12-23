@@ -44,6 +44,48 @@ fn depends_on_the_look(subject: &str) -> bool {
     subject == "bus.secondary.modules" || subject.ends_with(".supported_pids")
 }
 
+/// How much a look at one of those covered, from the sentence this application
+/// writes for it. `None` for words it does not write.
+///
+/// Read from the words because the words are all that is kept, and safe to
+/// because only measurements are read this way and nothing else writes those.
+#[derive(Debug, PartialEq, Eq)]
+enum Extent {
+    /// Modules that answered, on the second bus and on the first.
+    Modules(u32, u32),
+    /// The readings a module offers.
+    Readings(BTreeSet<String>),
+}
+
+fn extent(subject: &str, claim: &str) -> Option<Extent> {
+    if subject == "bus.secondary.modules" {
+        // "28 modules answer on the secondary bus and 12 on the primary."
+        let rest = claim.strip_suffix(" on the primary.")?;
+        let (second, first) = rest.split_once(" modules answer on the secondary bus and ")?;
+        return Some(Extent::Modules(second.parse().ok()?, first.parse().ok()?));
+    }
+    if subject.ends_with(".supported_pids") {
+        // "ECU_7E8 supports mode 01 PIDs 01, 03, 04."
+        let (_, list) = claim.strip_suffix('.')?.split_once(" supports mode 01 PIDs ")?;
+        let read: BTreeSet<String> =
+            list.split([',', ' ']).filter(|p| !p.is_empty()).map(String::from).collect();
+        let all_hex = read.iter().all(|p| u8::from_str_radix(p, 16).is_ok());
+        return (all_hex && !read.is_empty()).then_some(Extent::Readings(read));
+    }
+    None
+}
+
+impl Extent {
+    /// Whether this look covered everything the other one did.
+    fn covers(&self, other: &Extent) -> bool {
+        match (self, other) {
+            (Extent::Modules(a, b), Extent::Modules(c, d)) => a >= c && b >= d,
+            (Extent::Readings(a), Extent::Readings(b)) => a.is_superset(b),
+            _ => false,
+        }
+    }
+}
+
 /// The id of a fact: a digest of everything that makes it that fact.
 ///
 /// Not when or where it was seen. Those are sightings, and the point of the id
@@ -331,6 +373,32 @@ pub fn resolve(subject: &str, facts: &[Fact], decisions: &[Decision]) -> Subject
             for f in measured.iter().skip(1) {
                 let why = "Measured again since, with a different result.".to_string();
                 behind.insert(&f.id, Behind { why, decision: None });
+            }
+        }
+    }
+
+    // A look that covers all of another one is the fuller, whichever was
+    // first. A weak adapter's count does not replace a good one's.
+    if depends_on_the_look(subject) {
+        let looks: Vec<(&Fact, Extent)> = distinct
+            .iter()
+            .filter(|f| f.measured)
+            .filter_map(|f| Some((*f, extent(subject, &f.finding.claim)?)))
+            .collect();
+        for (f, seen) in &looks {
+            let fuller = looks.iter().find(|(o, all)| {
+                // Of two that saw the same, the later one stands.
+                o.id != f.id
+                    && all.covers(seen)
+                    && (!seen.covers(all) || best_first(o, f) == std::cmp::Ordering::Less)
+            });
+            if let Some((o, _)) = fuller {
+                let later = moment(&f.finding.observed_at) > moment(&o.finding.observed_at);
+                let why = match later {
+                    true => "A later look that reached less.",
+                    false => "An earlier look that reached less.",
+                };
+                behind.insert(&f.id, Behind { why: why.into(), decision: None });
             }
         }
     }
@@ -829,12 +897,13 @@ impl SessionStore {
         write_decision(&conn, &vin, &new, Some(id), &device)
     }
 
-    /// The vehicle a decision is about, so a caller can show it again.
-    pub fn decision_vin(&self, id: &str) -> AimResult<Option<String>> {
-        self.lock()?
-            .query_row("SELECT vin FROM knowledge_decisions WHERE id = ?1", [id], |r| r.get(0))
-            .optional()
-            .map_err(storage)
+    /// Every device that has said what it is called, by id.
+    pub fn devices(&self) -> AimResult<Vec<(String, String)>> {
+        let conn = self.lock()?;
+        let mut stmt =
+            conn.prepare("SELECT id, name FROM devices ORDER BY name, id").map_err(storage)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage)?;
+        rows.collect::<Result<_, _>>().map_err(storage)
     }
 }
 

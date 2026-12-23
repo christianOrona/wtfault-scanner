@@ -131,6 +131,33 @@ fn a_poorer_look_later_does_not_erase_the_better_one() {
     assert_eq!(view(&d.desk, MODULES), view(&d.phone, MODULES));
 }
 
+/// The same case in the words the app writes. No model is needed for it, which
+/// matters: one that was asked said the car had lost nineteen modules.
+#[test]
+fn a_fuller_look_stands_by_rule_whichever_came_first() {
+    let store = SessionStore::open_in_memory().unwrap();
+    let say =
+        |b: u32, a: u32| format!("{b} modules answer on the secondary bus and {a} on the primary.");
+    store.record_finding(VIN, &measured(MODULES, &say(28, 12), "2026-12-01T10:00:00Z")).unwrap();
+    store.record_finding(VIN, &measured(MODULES, &say(9, 3), "2026-12-20T10:00:00Z")).unwrap();
+    let v = view(&store, MODULES);
+    assert_eq!((claims(&v), v.standing), (vec![say(28, 12).as_str()], Standing::Settled));
+    assert_eq!(v.earlier[0].why, "A later look that reached less.");
+
+    // More on one bus and fewer on the other is not plainly either.
+    store.record_finding(VIN, &measured(MODULES, &say(30, 8), "2026-12-21T10:00:00Z")).unwrap();
+    let v = view(&store, MODULES);
+    assert_eq!((v.shown.len(), v.standing), (2, Standing::Open));
+
+    let s = "module.ECU_7E8.supported_pids";
+    let say = |l: &str| format!("ECU_7E8 supports mode 01 PIDs {l}.");
+    store.record_finding(VIN, &measured(s, &say("01, 03, 0C"), "2026-12-01T10:00:00Z")).unwrap();
+    store.record_finding(VIN, &measured(s, &say("01, 0C"), "2026-12-20T10:00:00Z")).unwrap();
+    assert_eq!(claims(&view(&store, s)), [say("01, 03, 0C")]);
+    store.record_finding(VIN, &measured(s, &say("01, 0D"), "2026-12-21T10:00:00Z")).unwrap();
+    assert_eq!(view(&store, s).standing, Standing::Open);
+}
+
 /// Something that changed: the newest measurement is how it is now, and what
 /// it was before is still there.
 #[test]

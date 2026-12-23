@@ -54,7 +54,9 @@ pub use provider::{
 };
 pub use report::{Finding, Report, Severity, Source, Verdict};
 pub use run::{Agent, AgentEvent, AgentOutcome, EventSink, NullSink};
-pub use settings::{ProviderConfig, ProviderKind, ProviderSettings, ProviderView, SettingsStore};
+pub use settings::{
+    ProviderConfig, ProviderKind, ProviderSettings, ProviderView, SettingsStore, SyncSettings,
+};
 pub use tools::ToolExecutor;
 
 /// Default ceiling on a single model turn.
