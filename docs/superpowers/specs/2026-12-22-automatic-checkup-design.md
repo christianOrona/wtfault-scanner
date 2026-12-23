@@ -67,8 +67,8 @@ N computers that answered", and computers that did not report are counted.
 by how the part failed. They are checks a person can do or take to a shop. They
 never tell anybody to clear a code.
 
-**Extra readings** are OBDb signals with one of a dozen plain meanings: odometer,
-tire pressures, transmission and oil temperature, battery, fuel. For each, up to
+**Extra readings** are OBDb signals with one of ten plain meanings: odometer, the
+four tires, transmission and oil temperature, battery charge and voltage, range. For each, up to
 three definitions are tried, this model's before the maker's. One is shown only
 if it decodes inside its own stated range and a plausible one. They are marked
 "unverified", as every community reading is.
@@ -100,8 +100,7 @@ Rules: `docs/PHONE-UI.md`. The existing tokens, `Glyph`, `Sheet`,
 
 1. `core/decoders`: shortened VIN, `recalls.rs`, `next_steps.rs`, `DecoderSet`
    takes a new signal set without a restart.
-2. `core/session`: migration 8, `checkups` (per VIN) and `online_replies`;
-   a looked-up name on the vehicle row.
+2. `core/session`: migration 8, `checkups` (per VIN) and `online_replies`.
 3. `core/diagnostics/checkup.rs`: ranking, headline, extra readings, scan
    progress and stop, emissions-only module scan.
 4. `apps/api`: `checkup.rs` runs it; `GET/POST/DELETE /checkup`,

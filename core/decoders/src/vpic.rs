@@ -20,6 +20,10 @@ pub struct VpicDecode {
     pub engine: Option<String>,
     /// The vehicle fuel type(s).
     pub fuel: Option<String>,
+    /// The body, as NHTSA files it, e.g. `Pickup`.
+    pub body: Option<String>,
+    /// Which wheels are driven, e.g. `4WD`.
+    pub drive: Option<String>,
     /// A warning message if the decode had issues.
     pub warning: Option<String>,
 }
@@ -48,6 +52,10 @@ struct VpicResult {
     fuel_type_primary: Option<String>,
     #[serde(rename = "FuelTypeSecondary")]
     fuel_type_secondary: Option<String>,
+    #[serde(rename = "BodyClass")]
+    body_class: Option<String>,
+    #[serde(rename = "DriveType")]
+    drive_type: Option<String>,
     #[serde(rename = "ErrorCode")]
     error_code: Option<String>,
     #[serde(rename = "ErrorText")]
@@ -140,12 +148,28 @@ fn parse_fuel(
     }
 }
 
+/// A field as text, when NHTSA filled it in.
+fn stated(field: &Option<String>) -> Option<&str> {
+    field.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "Not Applicable")
+}
+
+/// Without the "6 - Incomplete VIN" note. The VIN is sent without its serial
+/// number on purpose, so being told it is incomplete is no warning.
+fn without_incomplete(text: &str) -> Option<String> {
+    let kept: Vec<&str> =
+        text.split(';').map(str::trim).filter(|p| !p.is_empty() && !p.starts_with("6 -")).collect();
+    (!kept.is_empty()).then(|| kept.join("; "))
+}
+
 fn parse_warning(error_code: &Option<String>, error_text: &Option<String>) -> Option<String> {
+    if stated(error_code) == Some("6") {
+        return None;
+    }
     if let Some(code) = error_code {
         if code != "0" && !code.is_empty() {
             if let Some(text) = error_text {
                 if !text.is_empty() {
-                    Some(text.trim().to_string())
+                    without_incomplete(text)
                 } else {
                     Some(code.trim().to_string())
                 }
@@ -227,16 +251,52 @@ pub fn parse_decode_vin_values(json: &str) -> AimResult<VpicDecode> {
         model_year,
         engine,
         fuel,
+        body: stated(&result.body_class).map(String::from),
+        // "4WD/4-Wheel Drive/4x4" says one thing three times.
+        drive: stated(&result.drive_type)
+            .and_then(|d| d.split('/').next())
+            .map(|d| d.trim().to_string()),
         warning,
     })
 }
 
-/// The vPIC request that decodes one VIN, e.g.
-/// `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KEF78036?format=json`.
+/// A make as people write it: NHTSA says `FORD`, a person says Ford.
 ///
-/// Building it validates the VIN first, so nothing malformed is ever sent.
+/// Three letters or fewer are initials on every make sold (BMW, GMC, RAM, KIA)
+/// and stay as they are. A hyphenated name is two words.
+pub fn make_name(make: &str) -> String {
+    let word = |w: &str| {
+        if w.len() <= 3 {
+            return w.to_ascii_uppercase();
+        }
+        let mut chars = w.chars();
+        chars.next().map_or_else(String::new, |f| {
+            f.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+        })
+    };
+    make.split_whitespace()
+        .map(|part| part.split('-').map(word).collect::<Vec<_>>().join("-"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// How much of a VIN is sent: everything but the six-digit serial number that
+/// makes it one particular vehicle.
+///
+/// The first eleven characters carry all of what is asked for: maker, model,
+/// body, engine, year and plant. NHTSA answered the virtual truck's invented
+/// VIN with the same 63 fields either way (2026-12-22).
+const SENT_CHARACTERS: usize = 11;
+
+/// The vPIC request for the kind of vehicle a VIN names, e.g.
+/// `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KE?format=json`.
+///
+/// The serial number is left out, so what is sent names a kind of vehicle and
+/// not this one. Building it validates the whole VIN first, so nothing
+/// malformed is ever sent.
 pub fn decode_vin_values_url(vin: &str) -> AimResult<String> {
     let vin = crate::vin::validate(vin)?;
+    let vin = &vin[..SENT_CHARACTERS];
 
     Ok(format!("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{vin}?format=json"))
 }
@@ -244,6 +304,31 @@ pub fn decode_vin_values_url(vin: &str) -> AimResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortened_vin_is_not_a_warning_and_a_real_one_is_kept() {
+        let s = |t: &str| Some(t.to_string());
+        assert_eq!(parse_warning(&s("6"), &s("6 - Incomplete VIN")), None);
+        assert_eq!(
+            parse_warning(&s("6,8"), &s("6 - Incomplete VIN; 8 - No detailed data available")),
+            s("8 - No detailed data available")
+        );
+        assert_eq!(parse_warning(&s("0"), &s("0 - VIN decoded clean")), None);
+    }
+
+    #[test]
+    fn a_make_is_written_the_way_people_write_it() {
+        for (given, wanted) in [
+            ("FORD", "Ford"),
+            ("BMW", "BMW"),
+            ("GMC", "GMC"),
+            ("MERCEDES-BENZ", "Mercedes-Benz"),
+            ("LAND ROVER", "Land Rover"),
+            ("Honda", "Honda"),
+        ] {
+            assert_eq!(make_name(given), wanted);
+        }
+    }
 
     #[test]
     fn test_ford_f250_2019() {
@@ -254,6 +339,8 @@ mod tests {
         assert_eq!(result.model_year, Some(2019));
         assert_eq!(result.engine, Some("6.7 L V8".to_string()));
         assert_eq!(result.fuel, Some("Diesel".to_string()));
+        assert_eq!(result.body, Some("Pickup".to_string()));
+        assert_eq!(result.drive, Some("4WD".to_string()));
         assert_eq!(result.warning, None);
     }
 

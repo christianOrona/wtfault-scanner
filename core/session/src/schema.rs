@@ -364,6 +364,32 @@ CREATE TABLE dashboard_layouts (
 );
 "#,
     },
+    Migration {
+        version: 8,
+        name: "the last checkup of each car, and kept answers from outside",
+        sql: r#"
+-- --------------------------------------------------------------- checkups
+-- The last complete checkup of each car: what the app shows on connecting to
+-- it again, and how it knows whether every computer was asked lately. One row
+-- per VIN, upper case. `body` is the result as the API gave it.
+CREATE TABLE checkups (
+    vin      TEXT PRIMARY KEY,
+    taken_at TEXT NOT NULL,
+    body     TEXT NOT NULL
+);
+
+-- --------------------------------------------------------- online_replies
+-- Answers fetched from outside about a KIND of car (recalls for a make, model
+-- and year), so each is asked for once in a while and is there without a
+-- network. Never keyed on a VIN: nothing asked this way names a vehicle.
+CREATE TABLE online_replies (
+    subject    TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    body       TEXT NOT NULL
+);
+"#,
+    },
 ];
 
 /// Bring `conn` up to the latest schema version, returning that version.

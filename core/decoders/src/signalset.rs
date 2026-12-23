@@ -66,6 +66,15 @@ pub struct CommandDef {
     /// Response address to match, when the catalogue states one.
     #[serde(default)]
     pub rax: Option<String>,
+    /// Extended address, when the module sits behind one. This build does not
+    /// speak extended addressing, so such an entry is never asked: without the
+    /// extra byte the question reaches a different module.
+    #[serde(default)]
+    pub eax: Option<String>,
+    /// Diagnostic session the module must be put in first. Never asked either:
+    /// a reading is not a reason to open a session.
+    #[serde(default)]
+    pub din: Option<String>,
     /// Service and parameter, as hex strings: `{"22": "F40C"}`.
     ///
     /// A map because that is the shape OBDb uses. In practice it holds exactly
@@ -83,7 +92,11 @@ pub struct CommandDef {
 }
 
 /// Model years a definition applies to. Absent bounds are open.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Read the way OBDb's own tools read it: `from` below `to` is a range, `from`
+/// above `to` is everything outside the gap between them, and `years` adds
+/// single years. A 2019 F-250 is inside `{"to": 2010, "from": 2017}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct YearFilter {
     /// First model year, inclusive.
     #[serde(default)]
@@ -91,12 +104,22 @@ pub struct YearFilter {
     /// Last model year, inclusive.
     #[serde(default)]
     pub to: Option<u16>,
+    /// Single model years included as well.
+    #[serde(default)]
+    pub years: Vec<u16>,
 }
 
 impl YearFilter {
     /// Whether `year` falls inside this filter.
     pub fn contains(&self, year: u16) -> bool {
-        self.from.is_none_or(|f| year >= f) && self.to.is_none_or(|t| year <= t)
+        let in_range = match (self.from, self.to) {
+            (Some(from), Some(to)) if from > to => year >= from || year <= to,
+            (Some(from), Some(to)) => (from..=to).contains(&year),
+            (Some(from), None) => year >= from,
+            (None, Some(to)) => year <= to,
+            (None, None) => self.years.is_empty(),
+        };
+        in_range || self.years.contains(&year)
     }
 }
 
@@ -126,9 +149,13 @@ pub struct Fmt {
     /// Width in bits.
     #[serde(default)]
     pub len: u32,
-    /// Bit index of a single-bit field, counted from the start of the payload.
+    /// Bit index where the value starts, counted from the start of the
+    /// payload. Absent means it starts at the beginning.
     #[serde(default)]
     pub bix: Option<u32>,
+    /// Least significant byte first.
+    #[serde(default)]
+    pub blsb: bool,
     /// Two's-complement when true.
     #[serde(default)]
     pub sign: bool,
@@ -150,6 +177,12 @@ pub struct Fmt {
     /// Highest plausible value.
     #[serde(default)]
     pub max: Option<f64>,
+    /// A value at or below this means the module has none to give.
+    #[serde(default)]
+    pub nullmin: Option<f64>,
+    /// A value at or above this means the module has none to give.
+    #[serde(default)]
+    pub nullmax: Option<f64>,
     /// Enumerated meanings, keyed by raw value.
     #[serde(default)]
     pub map: Option<BTreeMap<String, MapEntry>>,
@@ -184,6 +217,9 @@ pub struct CatalogReading {
     /// A strong hint that this definition does not fit this vehicle, and the
     /// reason a catalogue reading is never promoted to measured on its own.
     pub out_of_stated_range: bool,
+    /// True when the catalogue says this value means "nothing to report", such
+    /// as the 0 psi of a tire sensor that is asleep.
+    pub no_data: bool,
 }
 
 impl CommandDef {
@@ -194,7 +230,7 @@ impl CommandDef {
     /// definition applies to the whole model, which is what the catalogue means
     /// by omitting the filter.
     pub fn applies_to_year(&self, year: Option<u16>) -> bool {
-        match (self.filter, year) {
+        match (&self.filter, year) {
             (None, _) => true,
             // A scoped definition and no known model year is not a match. We
             // cannot tell whether it applies, and offering it anyway is how a
@@ -202,6 +238,29 @@ impl CommandDef {
             // vehicle.
             (Some(_), None) => false,
             (Some(f), Some(y)) => f.contains(y),
+        }
+    }
+
+    /// The address to send this to on a vehicle that uses 11-bit or 29-bit
+    /// identifiers, in the form the adapter takes.
+    ///
+    /// OBDb writes a 29-bit header without the parts every one shares: `DA10`
+    /// is `18DA10F1`. `None` when the entry is for the other kind of vehicle,
+    /// or needs something this build does not do (see [`CommandDef::eax`]).
+    pub fn request_address(&self, is_29_bit: bool) -> Option<String> {
+        if self.eax.is_some() || self.din.is_some() {
+            return None;
+        }
+        let hdr = self.hdr.trim().to_ascii_uppercase();
+        if !hdr.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        match (is_29_bit, hdr.len()) {
+            (false, 3) => Some(hdr),
+            (true, 4) if hdr.starts_with("DA") => Some(format!("18{hdr}F1")),
+            (true, 6) if hdr.starts_with("DA") => Some(format!("18{hdr}")),
+            (true, 8) => Some(hdr),
+            _ => None,
         }
     }
 
@@ -254,14 +313,22 @@ impl SignalDef {
     /// Returns `None` when the payload is too short for the definition, which
     /// is itself informative: it means this definition does not describe what
     /// this vehicle actually returned.
+    ///
+    /// `bix` is where the value starts, not a one-bit field. It was read as
+    /// one, which turned the front left tire of an Odyssey (`bix` 80, `len` 16)
+    /// into 0 or 1 kPa, and did the same to 102 of the 110 signals in that set.
     pub fn decode(&self, payload: &[u8], bit_offset: u32) -> Option<CatalogReading> {
-        let raw = if let Some(bix) = self.fmt.bix {
-            u64::from(bit_at(payload, bix)?)
-        } else {
-            bits_at(payload, bit_offset, self.fmt.len.max(1))?
-        };
+        let len = self.fmt.len.max(1);
+        let mut raw = bits_at(payload, self.fmt.bix.unwrap_or(bit_offset), len)?;
+        if self.fmt.blsb {
+            // Only whole bytes can be in another order.
+            if len % 8 != 0 {
+                return None;
+            }
+            raw = raw.swap_bytes() >> (64 - len);
+        }
 
-        let signed = if self.fmt.sign { sign_extend(raw, self.fmt.len.max(1)) } else { raw as i64 };
+        let signed = if self.fmt.sign { sign_extend(raw, len) } else { raw as i64 };
         let mut value = signed as f64;
         if let Some(mul) = self.fmt.mul {
             value *= mul;
@@ -288,6 +355,8 @@ impl SignalDef {
         // definition and the vehicle disagree, and that has to be visible.
         let out_of_stated_range = self.fmt.min.is_some_and(|min| value < min)
             || self.fmt.max.is_some_and(|max| value > max);
+        let no_data = self.fmt.nullmin.is_some_and(|min| value <= min)
+            || self.fmt.nullmax.is_some_and(|max| value >= max);
 
         Some(CatalogReading {
             id: self.id.clone(),
@@ -296,6 +365,7 @@ impl SignalDef {
             unit: self.fmt.unit.clone(),
             label,
             out_of_stated_range,
+            no_data,
         })
     }
 
@@ -526,6 +596,88 @@ mod tests {
         // 0b0001_0000: bit 3 counted from the top is set.
         assert_eq!(def.decode(&[0b0001_0000], 0).unwrap().value, 1.0);
         assert_eq!(def.decode(&[0b0000_0000], 0).unwrap().value, 0.0);
+    }
+
+    fn signal(json: &str) -> SignalDef {
+        serde_json::from_str(json).unwrap()
+    }
+
+    /// Quoted from OBDb's Honda-Odyssey set: four tires in one reply.
+    #[test]
+    fn a_value_part_way_through_a_reply_is_read_whole() {
+        let fl = signal(
+            r#"{"id":"ODYSSEY_TP_FL","name":"Front left tire pressure",
+                "fmt":{"bix":80,"len":16,"max":65535,"unit":"kilopascal"}}"#,
+        );
+        let mut reply = [0u8; 16];
+        reply[10] = 0x00;
+        reply[11] = 0xEB;
+        assert_eq!(fl.decode(&reply, 0).unwrap().value, 235.0);
+        assert!(fl.decode(&reply[..11], 0).is_none(), "too short for this definition");
+    }
+
+    #[test]
+    fn a_value_sent_low_byte_first_is_turned_round() {
+        let s = signal(r#"{"id":"X","name":"X","fmt":{"len":16,"blsb":true}}"#);
+        assert_eq!(s.decode(&[0x34, 0x12], 0).unwrap().value, f64::from(0x1234));
+        let odd = signal(r#"{"id":"X","name":"X","fmt":{"len":12,"blsb":true}}"#);
+        assert!(odd.decode(&[0x34, 0x12], 0).is_none());
+    }
+
+    /// Quoted from OBDb's Ford-F-250 set: a sensor that is asleep sends 0.
+    #[test]
+    fn a_value_that_means_there_is_none_says_so() {
+        let tire = signal(
+            r#"{"id":"F250_TP_FL","name":"Front left tire pressure",
+                "fmt":{"len":16,"max":150,"div":20,"nullmin":0,"nullmax":150,"unit":"psi"}}"#,
+        );
+        assert!(tire.decode(&[0x00, 0x00], 0).unwrap().no_data);
+        assert!(tire.decode(&[0x0B, 0xB8], 0).unwrap().no_data);
+        let real = tire.decode(&[0x04, 0x20], 0).unwrap();
+        assert!(!real.no_data);
+        assert!((real.value - 52.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn year_filters_are_read_as_obdb_reads_them() {
+        let f = |json: &str| serde_json::from_str::<YearFilter>(json).unwrap();
+        let gap = f(r#"{"to":2010,"from":2017}"#);
+        assert!(gap.contains(2010) && gap.contains(2017) && gap.contains(2019));
+        assert!(!gap.contains(2011) && !gap.contains(2016));
+        let one = f(r#"{"from":2018,"to":2018}"#);
+        assert!(one.contains(2018) && !one.contains(2019));
+        let listed = f(r#"{"years":[2012,2014]}"#);
+        assert!(listed.contains(2014) && !listed.contains(2013));
+        let both = f(r#"{"from":2020,"years":[2012]}"#);
+        assert!(both.contains(2012) && both.contains(2021) && !both.contains(2019));
+        assert!(f("{}").contains(1999));
+    }
+
+    #[test]
+    fn a_short_29_bit_header_becomes_the_whole_address() {
+        let to = |hdr: &str, wide: bool| {
+            let json = format!(r#"{{"hdr":"{hdr}","cmd":{{"22":"6001"}}}}"#);
+            serde_json::from_str::<CommandDef>(&json).unwrap().request_address(wide)
+        };
+        assert_eq!(to("DA26", true).as_deref(), Some("18DA26F1"));
+        assert_eq!(to("DA26F1", true).as_deref(), Some("18DA26F1"));
+        assert_eq!(to("18DA10F1", true).as_deref(), Some("18DA10F1"));
+        assert_eq!(to("726", false).as_deref(), Some("726"));
+        // Written for the other kind of vehicle.
+        assert_eq!(to("DA26", false), None);
+        assert_eq!(to("726", true), None);
+        assert_eq!(to("ZZZ", false), None);
+    }
+
+    /// Asked without its extended address, a Toyota tire command reaches
+    /// whatever else listens at 750.
+    #[test]
+    fn an_entry_that_needs_more_than_a_header_is_not_asked() {
+        for extra in [r#""eax":"2A""#, r#""din":"03""#] {
+            let json = format!(r#"{{"hdr":"750",{extra},"cmd":{{"21":"30"}}}}"#);
+            let c: CommandDef = serde_json::from_str(&json).unwrap();
+            assert_eq!(c.request_address(false), None, "{extra}");
+        }
     }
 
     /// A definition longer than the reply describes a different vehicle. Saying

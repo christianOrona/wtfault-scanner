@@ -24,11 +24,13 @@
 
 pub mod approvals;
 pub mod capture;
+pub mod checkup;
 pub mod config;
 pub mod contribution;
 pub mod identity;
 pub mod knowledge;
 mod lookup;
+
 pub mod procedure;
 pub mod recorder;
 pub mod scorecard;
@@ -38,7 +40,10 @@ mod wire;
 
 pub use config::{plan_change, ChangeContext, ChangePlan, ChangeRequest, Check, DesiredValue};
 pub use identity::{Candidate, Evidence, EvidenceSource, IdentityField, VehicleIdentity};
+pub use lookup::VehicleName;
 pub use procedure::{ConditionCheck, Precondition, Procedure, ProcedureRun, ProcedureState};
 pub use recorder::SessionRecorder;
 pub use scorecard::{Scorecard, ScorecardDiff, SectionDiff};
-pub use service::{capabilities, DiagnosticService, DtcReport, FinishedScan};
+pub use service::{
+    capabilities, DiagnosticService, DtcReport, FinishedScan, ScanMonitor, ScanProgress,
+};

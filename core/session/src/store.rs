@@ -1037,6 +1037,61 @@ impl SessionStore {
         Ok(Some(StoredVpicReply { vin, fetched_at, source_url, body }))
     }
 
+    /// Keep the last complete checkup of a car, replacing the one before.
+    pub fn store_checkup(&self, vin: &str, taken_at: &str, body: &str) -> AimResult<()> {
+        self.lock()?
+            .execute(
+                "INSERT INTO checkups (vin, taken_at, body) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(vin) DO UPDATE SET
+                     taken_at = excluded.taken_at,
+                     body = excluded.body",
+                params![vin.trim().to_ascii_uppercase(), taken_at, body],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// The last complete checkup of a car: when it was, and its result.
+    pub fn checkup(&self, vin: &str) -> AimResult<Option<(String, String)>> {
+        self.lock()?
+            .query_row(
+                "SELECT taken_at, body FROM checkups WHERE vin = ?1",
+                [vin.trim().to_ascii_uppercase()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
+    /// Keep an answer from outside about a kind of car. `subject` says what was
+    /// asked, and must never hold a VIN.
+    pub fn store_online_reply(&self, subject: &str, url: &str, body: &str) -> AimResult<()> {
+        self.lock()?
+            .execute(
+                "INSERT INTO online_replies (subject, fetched_at, source_url, body)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(subject) DO UPDATE SET
+                     fetched_at = excluded.fetched_at,
+                     source_url = excluded.source_url,
+                     body = excluded.body",
+                params![subject, aim_types::now().to_rfc3339(), url, body],
+            )
+            .map_err(storage)?;
+        Ok(())
+    }
+
+    /// A kept answer from outside: when it was fetched, and what it said.
+    pub fn online_reply(&self, subject: &str) -> AimResult<Option<(String, String)>> {
+        self.lock()?
+            .query_row(
+                "SELECT fetched_at, body FROM online_replies WHERE subject = ?1",
+                [subject],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(storage)
+    }
+
     /// Forget the NHTSA vPIC reply held for one VIN, so the next lookup asks
     /// again. Returns whether one was there.
     pub fn forget_vpic_reply(&self, vin: &str) -> AimResult<bool> {
