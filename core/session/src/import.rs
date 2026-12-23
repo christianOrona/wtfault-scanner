@@ -177,6 +177,8 @@ const CARRIED: &[(&str, &[&str])] = &[
     ),
     ("vpic_replies", &["vin", "fetched_at", "source_url", "body"]),
     ("dashboard_layouts", &["vehicle_key", "tiles", "updated_at"]),
+    ("checkups", &["vin", "taken_at", "body"]),
+    ("online_replies", &["subject", "fetched_at", "source_url", "body"]),
 ];
 
 /// What an import added, or would add.
@@ -674,6 +676,24 @@ fn merge(conn: &Connection, dry_run: bool) -> AimResult<ImportSummary> {
                  tiles      = excluded.tiles,
                  updated_at = excluded.updated_at
              WHERE julianday(excluded.updated_at) > julianday(dashboard_layouts.updated_at);
+
+         -- The last checkup of a car, wherever it was done last.
+         INSERT INTO main.checkups (vin, taken_at, body)
+             SELECT vin, taken_at, body FROM src.checkups
+             WHERE true
+             ON CONFLICT(vin) DO UPDATE SET
+                 taken_at = excluded.taken_at,
+                 body     = excluded.body
+             WHERE julianday(excluded.taken_at) > julianday(checkups.taken_at);
+
+         INSERT INTO main.online_replies (subject, fetched_at, source_url, body)
+             SELECT subject, fetched_at, source_url, body FROM src.online_replies
+             WHERE true
+             ON CONFLICT(subject) DO UPDATE SET
+                 fetched_at = excluded.fetched_at,
+                 source_url = excluded.source_url,
+                 body       = excluded.body
+             WHERE julianday(excluded.fetched_at) > julianday(online_replies.fetched_at);
 
          DROP TABLE temp.import_vehicle;
          DROP TABLE temp.import_take;",

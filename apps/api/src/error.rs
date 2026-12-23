@@ -42,6 +42,16 @@ impl ApiError {
         ))
     }
 
+    /// Which kind of failure this is.
+    pub fn code(&self) -> ErrorCode {
+        self.0.code
+    }
+
+    /// What went wrong, for a person.
+    pub fn message(&self) -> &str {
+        &self.0.message
+    }
+
     /// The caller sent something malformed.
     pub fn bad_request(message: impl Into<String>) -> Self {
         ApiError(AimError::bad_request(message))

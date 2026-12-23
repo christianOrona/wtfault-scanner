@@ -27,10 +27,12 @@ pub mod import;
 pub mod knowledge;
 pub mod modules;
 pub mod monitors;
+pub mod next_steps;
 pub mod obdb;
 pub mod parts;
 pub mod pids;
 pub mod profiles;
+pub mod recalls;
 pub mod regions;
 pub mod signalset;
 pub mod vin;
@@ -82,6 +84,8 @@ pub struct DecoderSet {
     pub gateways: gateways::GatewayCatalog,
     /// What the failure type byte of a three-byte code says.
     pub failure_types: failure_types::FailureTypes,
+    /// What a person can do about a fault, by how the part failed.
+    pub next_steps: next_steps::NextSteps,
     /// The kinds of part a finding can be about, and what each looks like.
     pub parts: PartCatalog,
     /// FORScan community as-built notes the owner keeps on this machine.
@@ -103,6 +107,7 @@ impl DecoderSet {
             module_names: modules::ModuleNames::embedded()?,
             gateways: gateways::GatewayCatalog::shipped()?,
             failure_types: failure_types::FailureTypes::standard()?,
+            next_steps: next_steps::NextSteps::standard()?,
             parts: PartCatalog::generic_obd()?,
             forscan: forscan::ForscanNotes::default(),
         })

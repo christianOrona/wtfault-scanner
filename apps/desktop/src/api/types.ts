@@ -119,6 +119,8 @@ export interface AdapterStatus {
   fitness?: AdapterFitness | null;
   capabilities?: AdapterCapabilities | null;
   vehicle?: Vehicle | null;
+  /** What to call it on screen: the looked-up make and model when there is one. */
+  vehicle_name?: VehicleName | null;
   /** What the adapter is mid-way through, or null when it is free. */
   busy?: AdapterBusy | null;
   /** True when this snapshot was read before the current request started. */
@@ -1221,7 +1223,109 @@ export interface ObdbFetch {
   make_level?: boolean;
   path: string;
   source: string;
-  loads_on_next_start: boolean;
+}
+
+/** What a car is called on screen, from its VIN and what was looked up. */
+export interface VehicleName {
+  /** Year, make and model, as far as they are known. */
+  text: string;
+  /** Engine, fuel and driven wheels. */
+  detail: string | null;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  /** The body, as NHTSA files it, e.g. `Pickup`. */
+  body: string | null;
+  looked_up: boolean;
+}
+
+export interface CheckupStep {
+  id: "identify" | "lookup" | "codes" | "computers" | "extras";
+  label: string;
+  state: "waiting" | "running" | "done" | "skipped" | "failed";
+  detail: string | null;
+}
+
+/** One problem, ranked and worded by the core. */
+export interface CheckupIssue {
+  code: string;
+  module: string;
+  module_name: string;
+  title: string;
+  failure_type: string | null;
+  standing: "active" | "pending" | "stored";
+  area: "safety" | "drive" | "comfort" | "network";
+  warning_light: boolean;
+  /** Not there at the checkup before this one. */
+  new: boolean;
+  /** When it was read, if that was at an earlier checkup. */
+  read_earlier: string | null;
+  advice: { means: string; steps: string[] };
+  region: Region | null;
+  part: Part | null;
+}
+
+export interface CheckupSummary {
+  taken_at: string;
+  /** Whether every computer was asked. */
+  complete: boolean;
+  headline: { tone: "ok" | "info" | "caution" | "serious"; text: string; detail: string };
+  /** The one to look at first is first. */
+  issues: CheckupIssue[];
+  computers: number;
+  silent: number;
+  engine_light: boolean | null;
+  /** Codes from the checkup before that are no longer there. */
+  gone: string[];
+}
+
+/** A community reading this car answered. Never verified. */
+export interface CheckupExtra {
+  id: string;
+  name: string;
+  value: number;
+  unit: string;
+  module: string;
+  signal_id: string;
+  from_catalog: string;
+}
+
+export interface Recall {
+  campaign: string;
+  component: string;
+  summary: string;
+  consequence: string;
+  remedy: string;
+  reported: string | null;
+  do_not_drive: boolean;
+  park_outside: boolean;
+}
+
+/** How far a full scan has got. */
+export interface ScanProgress {
+  /** Reading fault lists, rather than still looking for computers. */
+  reading: boolean;
+  bus: number;
+  buses: number;
+  asked: number;
+  to_ask: number;
+  found: number;
+}
+
+/** The checkup that runs on connecting. See docs/API.md. */
+export interface CheckupRun {
+  running: boolean;
+  steps: CheckupStep[];
+  name?: VehicleName | null;
+  identify?: ToolResult<IdentifyData> | null;
+  summary: CheckupSummary | null;
+  extras: CheckupExtra[];
+  /** Recalls of cars like this one, never of this one. */
+  recalls?: { filed_under: string[]; recalls: Recall[]; fetched_at: string } | null;
+  last_full?: string | null;
+  problem?: string | null;
+  scan: ScanProgress | null;
+  lookup_allowed: boolean;
 }
 
 export interface AsBuiltStatus {

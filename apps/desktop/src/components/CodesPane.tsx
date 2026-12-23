@@ -24,12 +24,18 @@ import { useIsPhone } from "../hooks/useIsPhone";
 
 export function CodesPane({
   fromCar,onCount,
+  onWholeCar,
+  computers,
   moduleKey,
   onEvidence,
   onAskMechanic,
   vehicle,
 }: {
   onCount:(n:number)=>void;
+  /** Open the list of every computer. */
+  onWholeCar?: () => void;
+  /** How many computers this car is known to have. */
+  computers?: number;
   fromCar?: boolean;
   moduleKey: string | null;
   onEvidence: (ref: number) => void;
@@ -241,7 +247,18 @@ export function CodesPane({
             </h2>
             {dtcs.length === 0 ? (
               <div className="card muted">
-                {easy ? "This computer has no fault codes stored. Nothing has gone wrong that it thought was worth writing down." : "No stored, pending or permanent codes on this module."}
+                {easy ? "This computer has no fault codes stored." : "No stored, pending or permanent codes on this module."}
+                {/* One clean computer is not a clean car. This said "nothing has
+                    gone wrong" while a full scan of the same truck found two. */}
+                {onWholeCar && (
+                  <>
+                    <p>
+                      It is one of {computers && computers > 1 ? computers : "several"} in this car, and
+                      each keeps its own list.
+                    </p>
+                    <button onClick={onWholeCar}>See the whole car</button>
+                  </>
+                )}
               </div>
             ) : phone ? (
               // A card per code: a table of four columns does not fit a phone,

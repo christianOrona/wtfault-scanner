@@ -1,0 +1,113 @@
+/* The checkup (components/Checkup.tsx). Tokens only, so it follows both the
+   phone's and the desktop's palette. Phone rules sit in the phone query at the
+   end; see docs/PHONE-UI.md. */
+
+.ck { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+.ck > .card, .ck > .card + .card, .ck > .banner, .ck > .disclosure { margin: 0; }
+.ck > button { align-self: flex-start; }
+.ck h2, .ck h3, .ck-sheet h3 { margin: 0; text-transform: none; letter-spacing: 0; color: var(--text); }
+.ck h3, .ck-sheet h3 { font-size: 17px; font-weight: 600; line-height: 1.35; }
+.ck p { margin: 8px 0 0; }
+
+.ck-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ck-head h2 { font-size: 24px; font-weight: 650; line-height: 1.2; }
+.ck-head p { margin: 2px 0 0; }
+
+/* ---------- running ---------- */
+.ck-bar { height: 6px; margin: 12px 0; border-radius: 3px; background: var(--bg-inset); overflow: hidden; }
+.ck-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 500ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .ck-bar > span { transition: none; } }
+.ck-steps { list-style: none; margin: 0; padding: 0; }
+.ck-step { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; color: var(--text); }
+.ck-step + .ck-step { border-top: 1px solid var(--line-soft); }
+.ck-step > svg, .ck-step > .spin { flex: 0 0 20px; width: 20px; height: 20px; margin-top: 1px; color: var(--text-faint); }
+.ck-step.done > svg { color: var(--ok); }
+.ck-step.failed > svg { color: var(--caution); }
+.ck-step.waiting { color: var(--text-dim); }
+.ck-step small { display: block; color: var(--text-dim); font-size: 13px; }
+.ck-running > button { margin-top: 10px; }
+.ck-start > button, .ck-top > button { margin-top: 14px; }
+
+/* ---------- the answer ---------- */
+.ck-answer {
+  --tone: var(--info);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tone) 12%, var(--bg-raised));
+}
+.ck-answer.ok, .ck-answer.ok svg { --tone: var(--ok); }
+.ck-answer.caution { --tone: var(--caution); }
+.ck-answer.serious { --tone: var(--serious); }
+.ck-answer > svg { flex: 0 0 auto; color: var(--tone); }
+.ck-answer strong { display: block; font-size: 19px; line-height: 1.3; }
+.ck-answer small { font-size: 14px; color: var(--text-dim); }
+
+.ck-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--text-dim); }
+.ck-rest > h3 { margin-bottom: 4px; }
+.ck-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; }
+.ck-rest > .ck-row {
+  padding: 12px 0;
+  border: none;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: none;
+}
+.ck-row-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ck-row-text > strong { display: block; font-weight: 600; }
+.ck-row-text > small { display: block; font-size: 14px; font-weight: 400; color: var(--text-dim); }
+.ck-row > svg { flex: 0 0 auto; color: var(--text-dim); }
+.ck-recalls.card { align-self: stretch; }
+.ck-recalls > svg:first-child { color: var(--caution); }
+.ck-recalls.serious { border-color: var(--serious); }
+.ck-recalls.serious > svg:first-child { color: var(--serious); }
+
+.ck-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 18px; margin: 12px 0 0; }
+.ck-values dt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); }
+.ck-values dt > svg { color: var(--accent); }
+.ck-values dd { margin: 2px 0 0; font-size: 21px; font-weight: 600; }
+.ck-values dd small { font-size: 14px; font-weight: 400; color: var(--text-dim); }
+
+/* ---------- sheets ---------- */
+.ck-sheet > * + * { margin-top: 12px; }
+.ck-sheet p { margin-bottom: 0; line-height: 1.5; }
+.ck-todo { margin: 12px 0 0; padding-left: 24px; line-height: 1.5; }
+.ck-todo li + li { margin-top: 10px; }
+.ck-recall > * + * { margin-top: 6px; display: block; }
+.ck-recall.serious { border-color: var(--serious); }
+.ck-urgent { color: var(--serious); }
+.ck-picture { display: block; width: 100%; max-width: 440px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; }
+.sheet-foot > .button-link {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: 13px;
+  background: var(--accent);
+  color: #042233;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .ck { margin-bottom: 8px; }
+  .ck-head h2 { font-size: 22px; }
+  .ck p, .ck-sheet p, .ck-todo { font-size: 16px; }
+  .ck-top > button { width: 100%; }
+  .pc-ai-run { margin: 12px 0 8px; }
+  .ck-rest > .ck-row { min-height: 56px; }
+  .ck-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

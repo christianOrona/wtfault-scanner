@@ -44,7 +44,10 @@ What the guidance agrees on, and what each point means here:
   the connection sheet (vehicle, adapter, assistant, Easy/Advanced, Rescan,
   and Disconnect last).
 - **Bottom bar**:
-  - **Check**: the inspection. The quick checks (readiness, monitor tests,
+  - **Check**: the checkup. It runs by itself on connecting, shows its steps,
+    and ends in one answer whose top problem is the sticky button ("What to
+    do"). Everything else about it is a row or a sheet. The AI report is a card
+    under it, never the way in. The quick checks (readiness, monitor tests,
     calibration, module probe) are folded cards.
   - **Codes**: "This module" (the codes as cards, Re-read at the bottom) and
     "Whole car" (the full scan, with one verdict line first).

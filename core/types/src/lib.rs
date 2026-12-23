@@ -43,6 +43,13 @@ pub fn now() -> Timestamp {
     Timestamp(time::OffsetDateTime::now_utc())
 }
 
+/// Whole days from an RFC 3339 timestamp until now, or `None` when it is not
+/// one. Negative for a time still to come.
+pub fn days_since(rfc3339: &str) -> Option<i64> {
+    let then = Timestamp::parse_rfc3339(rfc3339)?;
+    Some((now().0 - then.0).whole_days())
+}
+
 /// An RFC 3339 UTC timestamp.
 ///
 /// Wrapped in a newtype so that every serialized timestamp in the API and the

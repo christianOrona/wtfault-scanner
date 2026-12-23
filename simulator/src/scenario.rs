@@ -95,6 +95,9 @@ pub enum ScenarioId {
     /// truck, from the interface, without one. That is how the change flow
     /// shipped with no screen that could apply anything.
     Parked,
+    /// On the road at a steady speed, nothing stored: what the app must not get
+    /// in the way of.
+    Driving,
 }
 
 impl ScenarioId {
@@ -105,6 +108,7 @@ impl ScenarioId {
             "dpf-regen" | "dpf" | "regen" => Some(ScenarioId::DpfRegen),
             "bus-silent" | "silent" | "no-vehicle" => Some(ScenarioId::BusSilent),
             "parked" | "engine-off" | "key-on" => Some(ScenarioId::Parked),
+            "driving" => Some(ScenarioId::Driving),
             _ => None,
         }
     }
@@ -116,12 +120,19 @@ impl ScenarioId {
             ScenarioId::DpfRegen => "dpf-regen",
             ScenarioId::BusSilent => "bus-silent",
             ScenarioId::Parked => "parked",
+            ScenarioId::Driving => "driving",
         }
     }
 
     /// Every scenario, for `--list-scenarios` and the API.
-    pub fn all() -> [ScenarioId; 4] {
-        [ScenarioId::Healthy, ScenarioId::DpfRegen, ScenarioId::BusSilent, ScenarioId::Parked]
+    pub fn all() -> [ScenarioId; 5] {
+        [
+            ScenarioId::Healthy,
+            ScenarioId::DpfRegen,
+            ScenarioId::BusSilent,
+            ScenarioId::Parked,
+            ScenarioId::Driving,
+        ]
     }
 }
 
@@ -215,6 +226,14 @@ impl Scenario {
                 freeze_frame: None,
                 monitor_tests: Vec::new(),
             },
+            ScenarioId::Driving => Scenario {
+                id,
+                description: String::from("On the road at about 88 km/h (55 mph), no stored codes"),
+                dtcs: Vec::new(),
+                vehicle_answers: true,
+                freeze_frame: None,
+                monitor_tests: Vec::new(),
+            },
             ScenarioId::BusSilent => Scenario {
                 id,
                 description: String::from(
@@ -257,7 +276,7 @@ impl Scenario {
                 s.map_kpa = 101.0;
                 s.battery_v = 12.62 + 0.02 * wobble(t, 0.05, 0.011);
             }
-            ScenarioId::Healthy | ScenarioId::BusSilent => {
+            ScenarioId::Healthy | ScenarioId::BusSilent | ScenarioId::Driving => {
                 // A warm truck idling in a workshop bay.
                 s.rpm = 712.0 + 22.0 * wobble(t, 0.21, 0.043);
                 s.coolant_c = approach(64.0, 88.0, t, 140.0) + 0.8 * wobble(t, 0.017, 0.0061);
@@ -281,6 +300,13 @@ impl Scenario {
                 s.demand_torque_pct = 8.0 + 1.5 * wobble(t, 0.17, 0.039);
                 s.distance_cleared_km = 4821;
                 s.warmups = 41;
+                if id == ScenarioId::Driving {
+                    // Top gear on a level road.
+                    s.speed_kph = 88.0 + 2.0 * wobble(t, 0.03, 0.007);
+                    s.rpm = 1580.0 + 30.0 * wobble(t, 0.03, 0.007);
+                    s.pedal_pct = 18.0;
+                    s.load_pct = 34.0;
+                }
             }
             ScenarioId::DpfRegen => {
                 // Active regeneration: the controller raises idle speed and

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "./api/client";
 import type {
-  AdapterStatus, AgentStatus, Health, IdentifyData, ModuleRecord, ToolResult,
+  AdapterStatus, AgentStatus, CheckupIssue, Dtc, Health, IdentifyData, ModuleRecord, ToolResult,
 } from "./api/types";
+import { mechanicPrompt } from "./components/mechanicPrompt";
 import { DesktopRail, DesktopDialog, PageHeading } from "./components/shell/DesktopShell";
 import { Glyph } from "./components/Instruments";
 import { ConnectDialog } from "./components/ConnectDialog";
@@ -25,6 +26,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { BusyBar } from "./components/BusyBar";
 import { ErrorBanner, FailedResult, Pill, Spinner, Warnings } from "./components/primitives";
 import { useFlightRecorder } from "./hooks/useFlightRecorder";
+import { useCheckup } from "./hooks/useCheckup";
 import { Explain, ExplainToggle, useExplain } from "./explain";
 import { useIsPhone } from "./hooks/useIsPhone";
 import { useBackHandler } from "./hooks/useBackHandler";
@@ -42,6 +44,20 @@ const WORKING_NOTE =
   "Sweeping both networks takes a minute or two. Most of what it finds is body and comfort " +
   "modules, which have to be asked one address at a time, so the list behind the module chip " +
   "at the top fills in as they answer.";
+
+/**
+ * The computer to open on: the engine's, which is the one with readings,
+ * self-tests and codes. By address a brake module came first, and the quick
+ * checks said "not offered on this vehicle".
+ *
+ * It is the one that gave the VIN when that is known. Otherwise the addresses
+ * the emissions standard gives the engine, on 11-bit and 29-bit cars.
+ */
+function engineOf(modules: ModuleRecord[], gaveVin?: string | null): ModuleRecord | undefined {
+  return modules.find((m) => m.address === gaveVin)
+    ?? modules.find((m) => m.address === "7E8" || m.address === "18DAF110")
+    ?? modules[0];
+}
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
@@ -199,7 +215,7 @@ export default function App() {
         const res = await api.modules();
         if (cancelled) return;
         setModules(res.modules);
-        setSelectedModule((cur) => cur ?? res.modules[0]?.module_key ?? null);
+        setSelectedModule((cur) => cur ?? engineOf(res.modules)?.module_key ?? null);
       } catch {
         /* No stored modules yet; Rescan is one click away in the header. */
       } finally {
@@ -212,13 +228,13 @@ export default function App() {
   }, [refresh, finishBootStep]);
 
   /** Re-read what the agent may have discovered while it worked. */
-  const refreshAfterAgent = useCallback(async () => {
+  const refreshAfterAgent = useCallback(async (engine?: string | null) => {
     const a = await refresh();
     if (!a?.connected) return;
     try {
       const res = await api.modules();
       setModules(res.modules);
-      setSelectedModule((cur) => cur ?? res.modules[0]?.module_key ?? null);
+      setSelectedModule((cur) => cur ?? engineOf(res.modules, engine)?.module_key ?? null);
     } catch {
       /* Nothing stored yet; the sidebar stays as it was. */
     }
@@ -250,27 +266,23 @@ export default function App() {
     return () => clearInterval(t);
   }, [adapter?.connected, working]);
 
-  /** After connecting: identify the vehicle, then scan for modules. */
+  /** The checkup the core runs on connecting. The car is its own until it
+   *  ends, so the list of computers is asked for then and not before: asked
+   *  earlier, that question waits behind the sweep with everything after it. */
+  const checkup = useCheckup(!!adapter?.connected, sessionId, (run) => {
+    void refreshAfterAgent(run.identify?.data?.reported_by);
+  });
+  const startCheckup = checkup.start;
   const runInitialScan = useCallback(async () => {
     await refresh();
-    setBusy("Reading the VIN");
-    try {
-      setIdentify(await api.identify());
-    } catch (e) {
-      setError(describeError(e));
-    }
-    setBusy("Scanning for modules");
-    try {
-      const res = await api.scanModules();
-      setScan(res);
-      const found = res.data?.modules ?? [];
-      setModules(found);
-      setSelectedModule(found[0]?.module_key ?? null);
-    } catch (e) {
-      setError(describeError(e));
-    }
-    setBusy(null);
-  }, [refresh]);
+    await startCheckup();
+  }, [refresh, startCheckup]);
+  // What the checkup read about the car itself, for the screens that name it.
+  const checkedIdentity = checkup.run?.identify;
+  useEffect(() => {
+    if (checkedIdentity) setIdentify(checkedIdentity);
+  }, [checkedIdentity?.timestamp]);
+  const checking = !!checkup.run?.running;
 
   async function rescan() {
     setBusy("Scanning for modules");
@@ -318,6 +330,8 @@ export default function App() {
   const vin = identify?.data?.vin ?? adapter?.vehicle?.vin ?? null;
   /** How the car is named in text sent on the person's behalf. */
   const vehicleName = (() => {
+    const known = checkup.run?.name ?? adapter?.vehicle_name;
+    if (known?.looked_up) return known.text;
     const d = identify?.data?.vin_decoded;
     const words = [d?.model_year, d?.manufacturer].filter(Boolean).join(" ");
     return words || null;
@@ -328,6 +342,18 @@ export default function App() {
     setAskSeed({ id: Date.now(), text });
     goTab("ask");
   }, [goTab]);
+  /** The same question from the checkup, about one problem it found. */
+  const askAboutIssue = useCallback((i: CheckupIssue) => {
+    askMechanic(mechanicPrompt([{
+      code: i.code,
+      status: i.standing === "pending" ? "pending" : "confirmed",
+      module: i.module,
+      description: i.title,
+      failure_type: i.failure_type,
+      region: i.region,
+      part: i.part,
+    } as Dtc], { vehicle: vehicleName }));
+  }, [askMechanic, vehicleName]);
   const vinDecoded = identify?.data?.vin_decoded;
 
   /** What the splash reports, in the order it actually happens.
@@ -355,7 +381,7 @@ export default function App() {
     (error ? 1 : 0) + (identify?.success === false ? 1 : 0) + (scan?.success === false ? 1 : 0);
   /** True only while the module list is actually being filled in, not while
    *  some other step (disconnecting) is busy. */
-  const scanningModules = busy === "Reading the VIN" || busy === "Scanning for modules";
+  const scanningModules = checking || busy === "Scanning for modules";
   const hasIssues = connected && (failureCount > 0 || warningCount > 0 || degraded);
   // A sheet whose reason has gone closes for good, rather than staying "open"
   // underneath and popping up by itself when the reason comes back.
@@ -371,8 +397,7 @@ export default function App() {
   ].filter(Boolean).join(" · ");
   /** The sweep explanation, only while the app's own scan is what is running
    *  (not while disconnecting, say). */
-  const scanNote =
-    busy === "Reading the VIN" || busy === "Scanning for modules" ? WORKING_NOTE : undefined;
+  const scanNote = busy === "Scanning for modules" ? WORKING_NOTE : undefined;
   const showModuleChip =
     phone && connected && !moreList && (tab === "inspect" || tab === "codes" || tab === "live");
   /** Whether a tab's pane is the one on screen. On a phone the More list
@@ -411,7 +436,9 @@ export default function App() {
     />
     <div className="app" data-screen={moreList?"more":tab}>
       <UpdateBanner coreUp={coreUp} />
-      <BusyBar busy={adapter?.busy} phoneNote={scanNote} />
+      {/* The checkup shows its own progress on its own screen. Everywhere else
+          this strip is the only sign that the car is being asked. */}
+      {!(checking && shown("inspect")) && <BusyBar busy={adapter?.busy} phoneNote={scanNote} />}
       <ProblemBanner coreUp={coreUp} />
       {/* The phone's app bar. It is placed first by CSS order, above the
           strips, because it takes the status-bar inset. */}
@@ -441,7 +468,7 @@ export default function App() {
       <div className="topbar desktop-bar">
         <button className="desk-vehicle" disabled={!connected} onClick={()=>setModuleOpen(true)} title={vin??"Vehicle and modules"}>
           <span className="desk-icon"><Glyph name="car"/></span>
-          <span><strong>{[adapter?.vehicle?.year,adapter?.vehicle?.make,adapter?.vehicle?.model].filter(Boolean).join(" ")||vehicleName||(connected?"Connected vehicle":"Offline")}</strong>
+          <span><strong>{vehicleName||[adapter?.vehicle?.year,adapter?.vehicle?.make,adapter?.vehicle?.model].filter(Boolean).join(" ")||(connected?"Connected vehicle":"Offline")}</strong>
           <small>{adapter?.descriptor??"Browse saved records"}</small></span>
           {connected && <Glyph name="down" size={16}/>}
         </button>
@@ -460,11 +487,11 @@ export default function App() {
           title={
             agent?.ready
               ? `Assistant ready: ${agent.provider?.label ?? "model"} (${agent.provider?.model ?? "?"})`
-              : agent?.reason ?? "No model provider is set up. Settings > Model providers."
+              : "The assistant needs an AI model. Settings > Model providers."
           }
         >
           <span className={`dot ${agent?.ready ? "ready" : "failed"}`} />
-          {agent?.ready ? "assistant" : "no model"}
+          {agent?.ready ? "assistant" : "AI not set up"}
         </span>
         {busy && <Spinner label={busy} />}
         <ExplainToggle />
@@ -725,6 +752,8 @@ export default function App() {
                   these two do not. */}
               <div className="tab-panel" hidden={!shown("inspect")}>
                 <InspectPane
+                  checkup={checkup}
+                  onAskIssue={askAboutIssue}
                   onNavigate={goTab}
                   onCount={setFaultCount}
                   canRead={selected?.answers_obd2!==false}
@@ -736,7 +765,7 @@ export default function App() {
                   moduleKey={selectedModule}
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
-                  onFinished={refreshAfterAgent}
+                  onFinished={() => void refreshAfterAgent()}
                 />
               </div>
               {/* Live data stays mounted for the same reason the agent panes do,
@@ -763,13 +792,15 @@ export default function App() {
                   connected={connected}
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
-                  onFinished={refreshAfterAgent}
+                  onFinished={() => void refreshAfterAgent()}
                   seed={askSeed}
                 />
               </div>
               {shown("settings") && <SettingsPane onChanged={refreshAgent} health={health} />}
               {shown("codes") && (
                 <CodesPane
+                  onWholeCar={() => goTab("fullscan")}
+                  computers={modules.length}
                   onCount={setFaultCount}
                   key={JSON.stringify([adapter?.session_id,selectedModule,review?.id])}
                   fromCar={!!review && review.module===selectedModule && review.session===adapter?.session_id}

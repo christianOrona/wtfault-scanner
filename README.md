@@ -158,6 +158,13 @@ Four rules it will not break:
 
 ### Diagnose
 
+**Plug in, and it checks the car by itself.** It names the car, asks every
+computer in it for its faults, and ends in one answer: what matters first, in
+plain words, and what to do about it. No AI needed. It also lists the recalls
+for that model and shows readings your dash may not, such as each tire's
+pressure, where other owners have worked out how to ask. The next visit says
+what is new and what is gone.
+
 ![Guided tests for holding 2,500 rpm, warm idle and key on with the engine off](docs/screenshots/desktop-guided-tests.png)
 
 **Only happens when it's warm?** Open **Guided tests** and choose **Warm idle**.
@@ -241,6 +248,7 @@ healthy      warm engine, no codes, particulate filter loading normally
 dpf-regen    filter regeneration in progress, exhaust temperatures elevated
 bus-silent   the adapter works and the vehicle does not answer
 parked       key on, engine off: the state a setting is changed in
+driving      on the road, where the checkup leaves the adapter free
 ```
 
 To follow the screenshots, choose **f250 → dpf-regen**. For the setting change,
@@ -317,8 +325,9 @@ to a local one is a dropdown, not a rewrite. If you want a diagnostic tool
 whose AI traffic never leaves your network, run Ollama on your own hardware.
 Try that with a paid scan tool.
 
-That is the AI. The app still checks GitHub for updates, and goes online for a
-VIN or a profile only when you ask. The
+That is the AI. The app still checks GitHub for updates, and looks up a car the
+first time you connect it, with the VIN's last six digits left off. Settings has
+a switch for the look-ups. The
 [privacy policy](docs/CODE_SIGNING.md#privacy-policy) lists every case.
 
 ---
@@ -443,7 +452,7 @@ Some of it is a licence obligation to say so; the rest is just true.
   It is what lets this app ask a vehicle a question nobody here had to reverse
   engineer.
 - **[NHTSA vPIC](https://vpic.nhtsa.dot.gov/)**: the US government's free VIN
-  decoder, asked only when you press the button.
+  decoder. Its recall service supplies the recalls for a model.
 
 **Drawn with**
 

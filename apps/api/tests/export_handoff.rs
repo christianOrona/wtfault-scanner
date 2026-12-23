@@ -59,6 +59,7 @@ impl Phone {
             personality: PersonalityChoice::Clone,
             bind: addr.to_string(),
             simulator_latency: Duration::ZERO,
+            online_base: None,
             settings_path: dir.path().join("providers.json"),
             profiles_dir: None,
             replay: None,

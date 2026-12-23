@@ -39,7 +39,7 @@ fn the_request_is_for_the_connected_vehicles_vin() {
     let service = identified();
     assert_eq!(
         service.vpic_request().unwrap(),
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KEC00001?format=json"
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT6KE?format=json"
     );
 }
 

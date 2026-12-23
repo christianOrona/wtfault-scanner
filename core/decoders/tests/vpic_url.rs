@@ -3,11 +3,12 @@
 use aim_decoders::vpic::decode_vin_values_url;
 use aim_types::ErrorCode;
 
+/// Without the serial number: it asks about a kind of vehicle, not this one.
 #[test]
 fn a_valid_vin_becomes_the_decode_request() {
     assert_eq!(
         decode_vin_values_url("1FT7W2BT7KEF78036").unwrap(),
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KEF78036?format=json"
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KE?format=json"
     );
 }
 
@@ -16,7 +17,7 @@ fn a_valid_vin_becomes_the_decode_request() {
 fn a_pasted_vin_is_normalised() {
     assert_eq!(
         decode_vin_values_url("  1ft7w2bt7kef78036 ").unwrap(),
-        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KEF78036?format=json"
+        "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/1FT7W2BT7KE?format=json"
     );
 }
 

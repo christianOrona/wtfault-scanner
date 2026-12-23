@@ -8,7 +8,7 @@ export const pages: Record<Tab, [string, string, string, string]> = {
     "Inspect",
     "scan",
     "cyan",
-    "Review findings and check individual systems.",
+    "Check the whole car and see what matters first.",
   ],
   ask: [
     "Ask your mechanic",

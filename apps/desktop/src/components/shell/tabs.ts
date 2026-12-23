@@ -21,7 +21,7 @@ export type Tab =
 export const TABS: { id: Tab; label: string; hint: string }[] = [
   // The two agent tabs lead: the plain-English answer is the product, and the
   // instrument panes are the evidence behind it.
-  { id: "inspect", label: "Inspect", hint: "Let the assistant check the whole car and write you a report." },
+  { id: "inspect", label: "Inspect", hint: "Check the whole car and see what matters first." },
   { id: "ask", label: "Ask", hint: "Ask a question about this car in your own words." },
   { id: "codes", label: "Codes", hint: "Fault codes the car has stored, and what each one means." },
   { id: "fullscan", label: "Full scan", hint: "Ask every computer in the car for its faults, not just the emissions ones." },

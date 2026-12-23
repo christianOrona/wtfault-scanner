@@ -30,12 +30,17 @@ pub const MAX_TILES: usize = 24;
 /// here.
 pub async fn garage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let entries = state.store.garage().map_err(ApiError::from)?;
-    let current = state
-        .peek_service(|s| s.vehicle().map(|v| v.id.as_str().to_string()))
-        .await
-        .ok()
-        .flatten()
-        .flatten();
+    // Without waiting: a checkup can hold the car for minutes, and this list is
+    // on screen meanwhile. The last snapshot says the same thing.
+    let current =
+        match state.peek_service_now(|s| s.vehicle().map(|v| v.id.as_str().to_string())).await {
+            Ok(connected) => connected.flatten(),
+            Err(_) => state
+                .last_adapter
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref()?["vehicle"]["id"].as_str().map(String::from)),
+        };
 
     let cars = entries
         .into_iter()
@@ -46,18 +51,15 @@ pub async fn garage(State(state): State<AppState>) -> ApiResult<Json<Value>> {
                 .as_deref()
                 .and_then(|vin| state.store.vpic_reply(vin).ok().flatten())
                 .and_then(|r| aim_decoders::vpic::parse_decode_vin_values(&r.body).ok());
-            let make =
-                e.vehicle.make.clone().or_else(|| decoded.as_ref().and_then(|d| d.make.clone()));
-            let model =
-                e.vehicle.model.clone().or_else(|| decoded.as_ref().and_then(|d| d.model.clone()));
-            let year = e.vehicle.year.or_else(|| decoded.as_ref().and_then(|d| d.model_year));
+            // The name a person knows it by, once it has been looked up.
+            let name = aim_diagnostics::VehicleName::new(&e.vehicle, decoded.as_ref());
             json!({
                 "id": e.vehicle.id.as_str(),
                 "vin": e.vehicle.vin,
                 "nickname": e.nickname,
-                "make": make,
-                "model": model,
-                "year": year,
+                "make": name.make,
+                "model": name.model,
+                "year": name.year,
                 "engine": e.vehicle.engine,
                 "first_seen": e.first_seen,
                 "last_seen": e.last_seen,

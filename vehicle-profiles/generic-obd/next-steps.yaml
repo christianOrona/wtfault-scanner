@@ -1,0 +1,90 @@
+# What a person can do about a fault, by HOW the part failed.
+#
+# The words "circuit open" or "shorted to ground" are true on every make (see
+# failure-types.yaml), and so is what follows from them: look at the plug, look
+# at the wire. That is all this file does. It holds no repair for any vehicle,
+# because this project has no repair data and does not invent any.
+#
+# Rules for writing here:
+#   * A check somebody can do without a lift, or a sentence to take to a shop.
+#   * Never "clear the code and see". That erases the freeze frame a mechanic
+#     would have used and resets the emissions tests.
+#   * Never a part to buy. A code names a circuit, not a dead part.
+#   * Never "safe to drive". Nothing read over a diagnostic socket can say that.
+#
+# `failure_types` are the last two digits of a three-byte code, in hex, singly
+# or as a range. The first group that lists one is used. `default` is for codes
+# with no failure type, and for the types not listed.
+version: 1
+
+groups:
+  - id: wiring
+    failure_types: ["01", "11-1F"]
+    means: "The computer lost a proper connection to a part. That is a plug or a wire more often than the part itself."
+    steps:
+      - "Find the part and look at its plug: pushed in all the way, no green or white crust, no bent pins."
+      - "Follow its wire as far as you can see. Look for rubbed, chewed or pinched spots."
+      - "If it looks fine, a shop can measure the circuit. Show them the code and the words after it."
+  - id: signal
+    failure_types: ["02", "03", "21-2F", "31-3A"]
+    means: "A sensor is talking, but what it says does not make sense to the computer."
+    steps:
+      - "Check that the sensor is clean and fixed in place, and that its plug is tight."
+      - "Notice when it happens: cold start, rain, bumps. That tells a shop where to look."
+  - id: inside_module
+    failure_types: ["04", "41-4F"]
+    means: "The computer itself reports a problem inside it."
+    steps:
+      - "Check the 12 V battery first. A weak one makes healthy computers report this."
+      - "If it stays with a good battery, ask a shop to test that computer before replacing it."
+  - id: setup
+    failure_types: ["05", "51-5F"]
+    means: "The computer is not set up for this car, or its setup is incomplete. That often follows a part or battery being changed."
+    steps:
+      - "Think back: was something replaced, or the battery changed, shortly before this started?"
+      - "This is fixed with programming, not parts. A dealer or a shop with the maker's software can do it."
+  - id: adjustment
+    failure_types: ["76-79"]
+    means: "Something is out of position or needs calibrating. The part itself may be fine."
+    steps:
+      - "Look at the part: is it loose, knocked, dirty or blocked?"
+      - "Ask a shop about calibration. After a bumper, windshield or mirror job this is common, and the shop that did it may owe you one."
+  - id: mechanical
+    failure_types: ["07", "71-75", "7A-7F"]
+    means: "Something that moves is stuck, slow, leaking or does not reach its place."
+    steps:
+      - "Try the thing it is about, if you can: does it move all the way, and does it sound normal?"
+      - "Look for leaks, dirt or something in the way."
+      - "Tell a shop what you saw and heard along with the code."
+  - id: messages
+    failure_types: ["08", "81-8F"]
+    means: "One computer stopped hearing from another. The one that went quiet matters more than the one that noticed."
+    steps:
+      - "Check the 12 V battery. A low battery causes a burst of these."
+      - "Look at the other faults in this list: the computer that went quiet often has its own."
+      - "If this is an old one and nothing else is wrong, it is usually a leftover from a flat battery or a jump start."
+  - id: component
+    failure_types: ["06", "09", "61-6F", "91-9F"]
+    means: "A part does not do what the computer asks of it."
+    steps:
+      - "Use the feature it is about and notice what is different."
+      - "Check its plug and its fuse."
+      - "Give a shop the code, the words after it and what you noticed."
+
+default:
+  means: "The computer noted a problem. The code says which system, not which part has to be replaced."
+  steps:
+    - "Notice what the car does differently: sound, smell, warning lights, how it drives."
+    - "Write down the code and when you saw it."
+    - "Take both to a mechanic. A code is where they start, not what they replace."
+
+# Added for a fault the computer says is not happening right now.
+not_now:
+  means: "It is not happening right now. The computer kept a note of it."
+  step: "Run this again in a week or two. If it is active then, it is worth a visit to a shop."
+
+# Shown first, whatever the fault, when the car asks for its warning light.
+warning_light: "The car is asking for a warning light for this one. Have it looked at soon. If a red light is on, or the engine light is flashing, stop where it is safe and do not drive on."
+
+# Shown first for an active fault in the brakes, steering or airbags.
+safety: "This is about the brakes, steering or airbags, so have it checked soon and before a long trip. If the pedal, the steering or the way the car stops feels different, do not drive it."

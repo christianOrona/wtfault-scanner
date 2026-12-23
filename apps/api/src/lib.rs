@@ -16,10 +16,12 @@
 pub mod agent;
 pub mod agent_routes;
 pub mod calibration_routes;
+pub mod checkup;
 pub mod error;
 pub mod garage_routes;
 pub mod handoff;
 pub mod local;
+pub mod lookup;
 pub mod routes;
 pub mod state;
 pub mod support;

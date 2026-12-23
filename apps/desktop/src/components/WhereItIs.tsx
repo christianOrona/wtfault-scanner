@@ -14,6 +14,7 @@
 
 import { Suspense, lazy, useEffect, useId, useState } from "react";
 import type { Part, Region } from "../api/types";
+import type { BodyShape } from "../hologram/vehicles";
 import { PartSketch, hasSketch } from "./PartSketch";
 import { useIsPhone } from "../hooks/useIsPhone";
 
@@ -62,7 +63,10 @@ function useOnlyOpen(id: string): [boolean, (open: boolean) => void] {
 export function WhereItIs({
   placed,
   what,
+  shape,
 }: {
+  /** What to draw the car as, when that is known. */
+  shape?: BodyShape;
   placed: Placed | null | undefined;
   /** What the finding calls it, used when no kind of part is named. */
   what: string;
@@ -84,14 +88,16 @@ export function WhereItIs({
       </button>
     );
   }
-  return <WherePicture placed={placed} what={what} onHide={phone ? () => setShown(false) : undefined} />;
+  return <WherePicture placed={placed} what={what} shape={shape} onHide={phone ? () => setShown(false) : undefined} />;
 }
 
 function WherePicture({
   placed,
   what,
+  shape,
   onHide,
 }: {
+  shape?: BodyShape;
   placed: Placed;
   what: string;
   /** On a phone, the way to put the picture away again. */
@@ -111,7 +117,7 @@ function WherePicture({
       {/* The vehicle first and full width: it is what somebody looks at. What
           the part is and how to find it sits under it, in words. */}
       <Suspense fallback={<div className="holo holo-loading">Drawing the vehicle…</div>}>
-        <VehicleHologram region={region} partId={part?.id ?? null} what={part?.name ?? what} />
+        <VehicleHologram region={region} partId={part?.id ?? null} what={part?.name ?? what} startShape={shape} />
       </Suspense>
       {part && (
         <div className="where-part">

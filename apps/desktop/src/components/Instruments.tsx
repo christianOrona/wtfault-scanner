@@ -36,6 +36,11 @@ const paths: Record<string, string> = {
   trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
 };
 
+/** A glyph's outline on its 24 by 24 grid, for drawing it somewhere else. */
+export function glyphPath(name: string): string {
+  return paths[name] ?? paths.rpm;
+}
+
 export function Glyph({ name, size = 22 }: { name: string; size?: number }) {
   return (
     <svg
@@ -71,6 +76,8 @@ export function scale(unit?: string | null, us?: boolean) {
       ? [1.8, 32, "°F"]
       : us && unit === "km/h"
         ? [1 / 1.609344, 0, "mph"]
+        : us && unit === "km"
+          ? [1 / 1.609344, 0, "mi"]
         : us && unit === "kPa"
           ? [1 / 6.894757, 0, "psi"]
           : [1, 0, unit === "degC" ? "°C" : (unit ?? "")];

@@ -278,6 +278,7 @@ fn start_core(app: &mut tauri::App) -> tauri::Result<()> {
         // Beside the session database, in the user's own profile. Model
         // provider settings hold API keys, so they belong with the user rather
         // than next to the binary.
+        online_base: None,
         settings_path: data
             .as_ref()
             .map(|dir| dir.join("providers.json"))

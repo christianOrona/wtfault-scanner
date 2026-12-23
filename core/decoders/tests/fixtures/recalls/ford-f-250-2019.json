@@ -1,0 +1,70 @@
+{
+ "Count": 4,
+ "Message": "Results returned successfully",
+ "results": [
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "18V894000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "18/12/2018",
+   "Component": "ENGINE",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2015-2019 Ford F-150 and 2017-2019 Ford F-250 Super Duty, F-350 Super Duty, F-450 Super Duty, and F-550 Super Duty pick-up trucks equipped with an engine block heater.   Water and contaminants may get into the block heater cable's splice connector causing corrosion and damage.",
+   "Consequence": "When the heater is plugged in, prolonged corrosion could cause a resistive short, increasing the risk of overheated or melted wiring which can increase the risk of a fire.",
+   "Remedy": "Ford will notify owners, and dealers will disable the block heater cable, free of charge.  Once parts are available, Dealers will replace the engine block heater cable, free of charge.  The recall began June 3, 2019.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 18S45.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250"
+  },
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "19V633000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "28/08/2019",
+   "Component": "SEATS:FRONT ASSEMBLY:RECLINER",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2018-2020 F-150 and 2019-2020 F-250, F-350, F-450, and F-550 Super Duty pickup trucks, and 2018-2019 Ford Explorer, 2019-2020 Expedition, and 2020 Escape vehicles equipped with driver and/or passenger's manual front seat back recliner mechanisms.  Also included are certain 2020 Ford Explorer and Lincoln Aviator vehicles equipped with rear outboard seats and manual seat back recliner mechanisms.  The recliner mechanisms may be missing the third pawl required for seat back strength, resulting in a loose seat back.  As such, these vehicles fail to comply with the requirements of Federal Motor Vehicle Safety Standard (FMVSS) numbers 202, \"Head Restraints\" and 207, \"Seating Systems.\"",
+   "Consequence": "A seat back with an improperly assembled recliner mechanism may have reduced strength and may not adequately restrain an occupant in a crash, increasing the risk of injury.",
+   "Remedy": "Ford will notify owners, and Ford and Lincoln dealers will inspect the seat structure and replace them, as necessary, free of charge.  The recall began October 21, 2019.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 19C07.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250"
+  },
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "20V576000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "23/09/2020",
+   "Component": "POWER TRAIN:AXLE ASSEMBLY",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2019 F-250 and F-350, single rear wheel and dual rear wheel, 4X4 vehicles.  The front axles may contain a wheel end yoke that was not properly welded to the axle tube end.",
+   "Consequence": "An improperly welded axle may affect vehicle control, increasing the risk of a crash.",
+   "Remedy": "Ford will notify owners and dealers will inspect the front axle wheel yoke weld location.  If the weld is found to be inaccurately located, the axle assembly will be replaced free of charge.  The recall began October 16, 2020.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 20S56.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250"
+  },
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "19V688000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "30/09/2019",
+   "Component": "POWER TRAIN:AXLE ASSEMBLY:AXLE SHAFT",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2019 F-250 and F-350 vehicles equipped with electronically locking rear differentials.  The passenger side rear axle shaft may fail prematurely due to a material issue.",
+   "Consequence": "A broken passenger side rear axle could result in a loss of drive power and the inability to hold the vehicle still when in Park.  If the parking brake is not applied, unintended vehicle movement can occur, increasing the risk of a crash.",
+   "Remedy": "Ford will notify owners, and dealers will inspect the passenger side rear axle shaft, replacing it as necessary, free of charge.  The recall began October 21, 2019.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 19S31.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250"
+  }
+ ]
+}

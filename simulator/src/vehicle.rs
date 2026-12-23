@@ -349,7 +349,9 @@ impl VirtualVehicle {
                 // this, and the app was calling each of them pending.
                 [0x9C, 0x09, 0x00, 0x50],
             ]),
-            config_records: BTreeMap::new(),
+            // The odometer, where OBDb's Ford-F-250 set says a brake module
+            // keeps it, with the distance read on the real truck (2026-09-28).
+            config_records: BTreeMap::from([(0xDD01u16, vec![0x02, 0x67, 0x21])]),
             config_write: ConfigWriteBehaviour::Accept,
             reads_identifiers: false,
             no_frame_as_zero_code: false,
@@ -416,6 +418,12 @@ impl VirtualVehicle {
                     config_records: BTreeMap::from([
                         (0xF113u16, pad_nul(b"JC3T-14B531-AA", 24)),
                         (0xF188u16, pad_nul(b"JC3T-14C064-AA", 24)),
+                        // Tire pressures as the real truck's 72E gave them,
+                        // in twentieths of a psi: 52.8, 54.1, 60.3, 60.6.
+                        (0x2813u16, vec![0x04, 0x20]),
+                        (0x2814u16, vec![0x04, 0x3A]),
+                        (0x2815u16, vec![0x04, 0xB6]),
+                        (0x2816u16, vec![0x04, 0xBC]),
                     ]),
                     config_write: ConfigWriteBehaviour::Accept,
                     reads_identifiers: false,

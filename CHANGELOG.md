@@ -5,8 +5,25 @@ with the caveat that everything below 1.0 is allowed to move.
 
 ## [Unreleased]
 
+Plug in and the app checks the car by itself. It ends in one answer and one
+thing to do next, with no AI set up and no tab to pick.
+
 ### Added
 
+- **A checkup that runs when you connect.** It names your car, asks every
+  computer for its faults, and says what matters first, what it means and what
+  to do. You can stop it. It asks every computer once a week and not while you
+  are driving, so live data is free for the drive. The next visit says what is
+  new and what is gone.
+- **Your car is looked up by itself.** You get the exact model, engine and
+  drive instead of "Ford Motor Company (US, truck)", everywhere the car is
+  named. The VIN goes out without its last six digits, so it does not say which
+  car it is. Settings has a switch to turn this off.
+- **Readings other owners worked out are on screen**: each tire's pressure, the
+  odometer, transmission and oil temperature, battery charge and range, where
+  your car answers. They used to be fetched and shown nowhere.
+- **Recalls for your model**, from NHTSA, with a link to check your own VIN.
+- **Share the result as a picture.** It has no VIN, mileage, date or place.
 - **Choose where the app sends what you share.** *Settings* → *Sending what
   you share* has a box for the address of a report endpoint. A saved address
   overrides the runtime and build defaults. Without any of these addresses,
@@ -31,8 +48,21 @@ with the caveat that everything below 1.0 is allowed to move.
   from the part numbers a 2019 F-250 reports; five of its modules that public
   lists do not settle keep their address.
 
+### Changed
+
+- **Codes no longer says "nothing has gone wrong" about one computer.** It says
+  how many computers the car has and offers the whole list.
+- **The AI report is an extra, not the way in.** With no AI set up, the first
+  screen used to say "No model is set up yet" and offer Settings.
+
 ### Fixed
 
+- **Community readings that share a reply are read properly.** Most of those for
+  Honda and Toyota came out as 0 or 1, or were sent to an address nobody has.
+- **An old note is no longer called confirmed** when one computer is read on its
+  own; the car says which faults are happening now, and that is kept.
+- **A newer set of community readings is picked up.** Once a set was kept it was
+  never asked for again, and a new one waited for a restart.
 - **Inspections stopped refusing real codes.** Any code from the full scan was
   treated as one the assistant had made up, so a report that cited one was sent
   back until the run was out of steps, and the last draft went through

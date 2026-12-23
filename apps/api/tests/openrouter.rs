@@ -220,6 +220,7 @@ impl App {
             bind: addr.to_string(),
             simulator_latency: Duration::ZERO,
             // A temp path: the test must never read the real provider settings.
+            online_base: None,
             settings_path: dir.path().join("providers.json"),
             profiles_dir: Some(dir.path().join("profiles")),
             replay: None,

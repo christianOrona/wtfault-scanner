@@ -39,6 +39,7 @@ use aim_types::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -206,6 +207,112 @@ const FORD_CONFIGURATION: u16 = 0xDE00;
 /// 1.17 s, twice running. The full scan was using the deadline it sweeps
 /// addresses with; reading one module on its own always allowed this long.
 const FAULT_MEMORY_READ: Duration = Duration::from_millis(2500);
+
+fn scan_was_stopped() -> AimError {
+    AimError::new(ErrorCode::Cancelled, "the scan was stopped")
+}
+
+/// How far a full scan has got, for a screen to show while it runs, and the way
+/// to stop it.
+///
+/// Atomics rather than a lock: the scan holds the service for minutes, and the
+/// whole point of this is to be readable meanwhile.
+#[derive(Debug, Default)]
+pub struct ScanMonitor {
+    running: AtomicBool,
+    stop: AtomicBool,
+    reading: AtomicBool,
+    bus: AtomicUsize,
+    buses: AtomicUsize,
+    asked: AtomicUsize,
+    to_ask: AtomicUsize,
+    found: AtomicUsize,
+}
+
+/// A [`ScanMonitor`] at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanProgress {
+    /// True once it is reading fault lists rather than looking for computers.
+    pub reading: bool,
+    /// Which bus it is on, counted from one.
+    pub bus: usize,
+    /// How many buses there are to do.
+    pub buses: usize,
+    /// Addresses, or computers when reading, done on this bus.
+    pub asked: usize,
+    /// How many there are to do on this bus.
+    pub to_ask: usize,
+    /// Computers that have answered, on every bus so far.
+    pub found: usize,
+}
+
+impl ScanMonitor {
+    /// How far the scan has got, or `None` when none is running.
+    pub fn progress(&self) -> Option<ScanProgress> {
+        self.running.load(Ordering::Relaxed).then(|| ScanProgress {
+            reading: self.reading.load(Ordering::Relaxed),
+            bus: self.bus.load(Ordering::Relaxed),
+            buses: self.buses.load(Ordering::Relaxed),
+            asked: self.asked.load(Ordering::Relaxed),
+            to_ask: self.to_ask.load(Ordering::Relaxed),
+            found: self.found.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Ask the scan to stop. It does so before its next request, which leaves
+    /// the adapter free within a second or two.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether somebody asked the scan to stop.
+    pub fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// Forget an earlier request to stop, before starting something new.
+    pub fn clear_stop(&self) {
+        self.stop.store(false, Ordering::Relaxed);
+    }
+
+    fn begin(&self) {
+        self.clear_stop();
+        self.found.store(0, Ordering::Relaxed);
+        self.asked.store(0, Ordering::Relaxed);
+        self.to_ask.store(0, Ordering::Relaxed);
+        self.reading.store(false, Ordering::Relaxed);
+        self.running.store(true, Ordering::Relaxed);
+    }
+
+    fn finish(&self) {
+        self.running.store(false, Ordering::Relaxed);
+    }
+
+    fn on_bus(&self, bus: usize, buses: usize) {
+        self.bus.store(bus, Ordering::Relaxed);
+        self.buses.store(buses, Ordering::Relaxed);
+    }
+
+    fn looking_at(&self, addresses: usize) {
+        self.reading.store(false, Ordering::Relaxed);
+        self.asked.store(0, Ordering::Relaxed);
+        self.to_ask.store(addresses, Ordering::Relaxed);
+    }
+
+    fn reading(&self, computers: usize) {
+        self.asked.store(0, Ordering::Relaxed);
+        self.to_ask.store(computers, Ordering::Relaxed);
+        self.reading.store(true, Ordering::Relaxed);
+    }
+
+    fn asked_one(&self) {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn found_one(&self) {
+        self.found.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// How long a finished full scan is handed to the assistant instead of being
 /// run again.
@@ -628,6 +735,13 @@ pub struct DtcReport {
     /// a standard one. Only three-byte codes (`C1001-78`) carry it.
     #[serde(default)]
     pub failure_type: Option<String>,
+    /// Whether it is happening right now, when the module says. The OBD-II code
+    /// services do not say; a module read over UDS does, for each code.
+    #[serde(default)]
+    pub failing_now: Option<bool>,
+    /// Whether the module asks for a warning light for this one, when it says.
+    #[serde(default)]
+    pub warning_lamp: Option<bool>,
     /// Whether the description came from a validated entry.
     pub verification: aim_types::VerificationStatus,
     /// Whether this is a generic SAE code rather than manufacturer-specific.
@@ -700,6 +814,8 @@ pub struct DiagnosticService {
     /// The calibration files on this computer, when this build has a place
     /// for them. Looking through them never touches the vehicle.
     calibration_library: Option<aim_calibration::Library>,
+    /// How far a full scan has got, and whether somebody asked it to stop.
+    monitor: Arc<ScanMonitor>,
 }
 
 impl DiagnosticService {
@@ -739,6 +855,7 @@ impl DiagnosticService {
             reference_year: 2026,
             last_full_scan: None,
             calibration_library: None,
+            monitor: Arc::new(ScanMonitor::default()),
         })
     }
 
@@ -746,6 +863,32 @@ impl DiagnosticService {
     /// [`DiagnosticService::find_calibration`] has somewhere to look.
     pub fn set_calibration_library(&mut self, library: Option<aim_calibration::Library>) {
         self.calibration_library = library;
+    }
+
+    /// The handle that says how far a full scan has got and can stop it.
+    ///
+    /// Kept by whoever wants to know while a scan is running, which is exactly
+    /// when the service itself cannot be asked.
+    pub fn scan_monitor(&self) -> Arc<ScanMonitor> {
+        Arc::clone(&self.monitor)
+    }
+
+    /// Put a newly fetched set of community definitions in force.
+    ///
+    /// Everything else a session decodes with stays what it was when the
+    /// session began, so that a reading never changes meaning halfway through
+    /// its record. These are the exception because they are looked up by the
+    /// car's identity, which is only known once the session has begun, and
+    /// because every reading taken with one records which definition it was.
+    pub fn use_catalog(&mut self, catalog: aim_decoders::catalog::SignalCatalog) {
+        let mut set = (*self.decoders).clone();
+        set.catalog = catalog;
+        self.decoders = Arc::new(set);
+    }
+
+    /// The definitions this session decodes with.
+    pub fn decoders(&self) -> &DecoderSet {
+        &self.decoders
     }
 
     /// The session this service records into.
@@ -1813,6 +1956,20 @@ impl DiagnosticService {
         self.finish("scan_modules", capabilities::SCAN_MODULES, t0, outcome)
     }
 
+    /// Discover the modules on the primary bus only.
+    ///
+    /// The first step of a checkup, which goes on to ask every computer on
+    /// every bus itself. Sweeping the second bus here as well would do the
+    /// slowest part of that twice.
+    pub fn scan_primary_modules(&mut self, initiator: &str) -> ToolResult {
+        let t0 = Instant::now();
+        self.record_invocation("scan_modules", initiator, serde_json::json!({ "bus": "primary" }));
+        let outcome = self
+            .authorize(capabilities::SCAN_MODULES, initiator)
+            .and_then(|_| self.scan_modules_on(true));
+        self.finish("scan_modules", capabilities::SCAN_MODULES, t0, outcome)
+    }
+
     /// Discover modules on every bus this adapter can reach.
     ///
     /// Most of a vehicle is not on the legislated high-speed bus. Body, comfort
@@ -1827,11 +1984,15 @@ impl DiagnosticService {
     /// and nothing on the wire can tell the two apart. So silence is recorded
     /// as silence, never as "this vehicle has no second bus".
     fn scan_modules_inner(&mut self) -> AimResult<Payload> {
+        self.scan_modules_on(false)
+    }
+
+    fn scan_modules_on(&mut self, only_this_bus: bool) -> AimResult<Payload> {
         self.require_usable()?;
 
         let home = self.adapter.current_bus();
         let mut buses = vec![home];
-        if self.adapter.capabilities().multiple_can_buses {
+        if !only_this_bus && self.adapter.capabilities().multiple_can_buses {
             for bus in [VehicleBus::Primary, VehicleBus::Secondary] {
                 if bus != home {
                     buses.push(bus);
@@ -4392,12 +4553,18 @@ impl DiagnosticService {
     /// and it is how that vehicle's one verified configuration write worked
     /// before anything here could change bus at all.
     fn bus_for_request_address(&self, address: &str) -> Option<VehicleBus> {
-        let modules = self.store.modules(&self.session.id).ok()?;
-        let buses: Vec<VehicleBus> = modules
-            .iter()
-            .filter(|m| m.request_address.as_deref() == Some(address))
-            .map(|m| VehicleBus::of_module_key(&m.module_key))
-            .collect();
+        let on = |modules: Vec<Module>| -> Vec<VehicleBus> {
+            modules
+                .iter()
+                .filter(|m| m.request_address.as_deref() == Some(address))
+                .map(|m| VehicleBus::of_module_key(&m.module_key))
+                .collect()
+        };
+        let mut buses = on(self.store.modules(&self.session.id).ok()?);
+        // Not heard from yet this time, but this car has answered here before.
+        if buses.is_empty() {
+            buses = on(self.modules_on_record());
+        }
 
         match buses.contains(&VehicleBus::Primary) {
             true => Some(VehicleBus::Primary),
@@ -5702,6 +5869,8 @@ impl DiagnosticService {
                         description: info.description,
                         structural_summary: info.structural_summary,
                         failure_type: None,
+                        failing_now: None,
+                        warning_lamp: None,
                         verification: info.verification,
                         is_generic: info.is_generic,
                         region: placed.region,
@@ -6174,11 +6343,15 @@ impl DiagnosticService {
             return self.finish("scan_all_modules", capabilities::SCAN_ALL_MODULES, t0, outcome);
         }
 
+        self.monitor.begin();
         let outcome = self
             .authorize(capabilities::SCAN_ALL_MODULES, initiator)
             .and_then(|_| self.scan_all_inner());
+        let stopped = self.monitor.stop_requested();
+        self.monitor.finish();
         let result = self.finish("scan_all_modules", capabilities::SCAN_ALL_MODULES, t0, outcome);
-        if result.success {
+        // One that was stopped is not handed on as a scan of the whole car.
+        if result.success && !stopped {
             self.last_full_scan = Some(FinishedScan {
                 result: result.clone(),
                 by: initiator.to_string(),
@@ -6226,7 +6399,12 @@ impl DiagnosticService {
         // dropped. Modules doze, and "we asked once and it was quiet" is not
         // evidence that something has been removed from the vehicle.
         let known_addresses = self.known_addresses_on(self.adapter.current_bus());
+        self.monitor.looking_at(known_addresses.len() + addresses.len());
         for (request_addr, response_addr) in &known_addresses {
+            if self.monitor.stop_requested() {
+                return Err(scan_was_stopped());
+            }
+            self.monitor.asked_one();
             let target = RequestTarget::Physical(request_addr.clone());
             let answered = match self.adapter.request_pdu(&probe, &target, budget.read) {
                 Ok(replies) => replies.iter().any(|m| &m.address == response_addr),
@@ -6235,6 +6413,7 @@ impl DiagnosticService {
             };
             if answered {
                 found.push((request_addr.clone(), response_addr.clone()));
+                self.monitor.found_one();
                 addresses.retain(|a| a != request_addr);
             }
         }
@@ -6284,6 +6463,10 @@ impl DiagnosticService {
             let mut silent = 0usize;
             let mut uncarried = 0usize;
             for addr in &addresses {
+                if self.monitor.stop_requested() {
+                    return Err(scan_was_stopped());
+                }
+                self.monitor.asked_one();
                 let target = RequestTarget::Physical(addr.clone());
                 let replies = match self.adapter.probe_pdu(&probe, &target, probe_budget) {
                     Ok(r) => r,
@@ -6308,6 +6491,7 @@ impl DiagnosticService {
                 }
                 for m in replies {
                     answered += 1;
+                    self.monitor.found_one();
                     found.push((addr.clone(), m.address.clone()));
                 }
             }
@@ -6374,7 +6558,13 @@ impl DiagnosticService {
         let mut refusals: std::collections::BTreeMap<aim_protocols::RefusalKind, usize> =
             std::collections::BTreeMap::new();
 
+        self.monitor.reading(found.len());
         for (request_addr, response_addr) in &found {
+            // The ones already read are real answers, so they are kept.
+            if self.monitor.stop_requested() {
+                break;
+            }
+            self.monitor.asked_one();
             let target = RequestTarget::Physical(request_addr.clone());
             let reply =
                 self.adapter.request_pdu_keeping_partial(&dtc_request, &target, FAULT_MEMORY_READ);
@@ -6551,6 +6741,11 @@ impl DiagnosticService {
         let mut buses_summary = Vec::new();
 
         for (nth, bus) in buses.iter().copied().enumerate() {
+            // Stopped on the bus before: what that one gave is kept.
+            if self.monitor.stop_requested() && nth > 0 {
+                break;
+            }
+            self.monitor.on_bus(nth + 1, buses.len());
             if self.adapter.current_bus() != bus {
                 if let Err(e) = self.adapter.select_bus(bus) {
                     all_warnings.push(Warning::info(
@@ -6572,6 +6767,8 @@ impl DiagnosticService {
                 if legacy { self.scan_all_legacy() } else { self.scan_all_on_current_bus() };
             let found = match scanned {
                 Ok(found) => found,
+                // Stopped while still looking for computers on this bus.
+                Err(e) if e.code == ErrorCode::Cancelled => break,
                 Err(e) => {
                     // Silence on a bus we went looking on is a finding, not a failure.
                     if nth > 0 && e.code == ErrorCode::NoData {
@@ -6650,8 +6847,23 @@ impl DiagnosticService {
             }
         }
 
+        let stopped = self.monitor.stop_requested();
+        if stopped {
+            all_warnings.push(Warning::caution(
+                "scan_stopped",
+                format!(
+                    "The scan was stopped before every computer was asked. {} had been read by \
+                     then; the rest were not checked.",
+                    all_modules.len()
+                ),
+            ));
+        }
         if all_modules.is_empty() {
-            return Err(AimError::no_data("no module answered the discovery request on any bus"));
+            return Err(if stopped {
+                AimError::new(ErrorCode::Cancelled, "the scan was stopped before it read a module")
+            } else {
+                AimError::no_data("no module answered the discovery request on any bus")
+            });
         }
 
         Ok(Payload {
@@ -6663,6 +6875,7 @@ impl DiagnosticService {
                 "addresses_swept_blind": total_addresses_swept_blind,
                 "addresses_already_on_record": total_addresses_already_on_record,
                 "buses": buses_summary,
+                "stopped": stopped,
             })),
             warnings: all_warnings,
             evidence: self.recorder.last_response_event(),
@@ -7748,14 +7961,25 @@ impl DiagnosticService {
                 format!("the catalogue entry for {signal_id:?} is malformed and cannot be sent"),
             ));
         };
+        let Some(address) = command.request_address(self.adapter.protocol().is_29_bit()) else {
+            return Err(AimError::new(
+                ErrorCode::PreconditionFailed,
+                format!(
+                    "the catalogue entry for {signal_id:?} is written for a module this vehicle \
+                     is not wired to answer from ({}), or needs a way of addressing this app \
+                     does not use. Nothing was sent.",
+                    command.hdr
+                ),
+            ));
+        };
 
         // Most community signals live on body modules, and on a 2019 F-250 those
         // are on the second bus. Asked from the primary bus, all 349 definitions
         // read there on 2026-09-28 came back `NO DATA` and were reported as not
         // describing the vehicle, when not one of them had reached its module.
-        let target = RequestTarget::Physical(command.hdr.clone());
+        let target = RequestTarget::Physical(address.clone());
         let budget = self.adapter.capabilities().discovery_budget().read;
-        let home = self.reach_module(&command.hdr);
+        let home = self.reach_module(&address);
         let replies = self.adapter.request_pdu(&request, &target, budget);
         self.restore_bus(home);
         let replies = replies?;
@@ -7833,6 +8057,28 @@ impl DiagnosticService {
             });
         };
 
+        if reading.no_data {
+            return Ok(Payload {
+                data: Some(serde_json::json!({
+                    "signal_id": signal_id,
+                    "answered": true,
+                    "decoded": false,
+                    "no_value": true,
+                    "bytes": aim_types::hex(data),
+                })),
+                warnings: vec![Warning::info(
+                    "module_has_no_value",
+                    format!(
+                        "The module answered, and what it sent means it has no {} to give right \
+                         now. A tire sensor does this when the car has been standing.",
+                        reading.name
+                    ),
+                )],
+                evidence: self.recorder.last_response_event(),
+                ..Default::default()
+            });
+        }
+
         let mut warnings = vec![Warning::caution(
             "reading_from_a_community_definition",
             format!(
@@ -7875,6 +8121,78 @@ impl DiagnosticService {
             evidence: self.recorder.last_response_event(),
             ..Default::default()
         })
+    }
+
+    /// Try the community readings a person would recognise, and return the ones
+    /// this car answered sensibly.
+    ///
+    /// Only computers already known to be on this car are asked, so an address
+    /// from another model costs nothing. `only` limits it to these definitions,
+    /// such as the ones that answered last time.
+    pub fn read_extras(&mut self, only: Option<BTreeSet<String>>, initiator: &str) -> ToolResult {
+        let t0 = Instant::now();
+        self.record_invocation("read_extras", initiator, serde_json::json!({ "only": only }));
+        let outcome = self.authorize(capabilities::READ_CATALOG_SIGNAL, initiator).and_then(|_| {
+            self.require_usable()?;
+            let readings = self.read_extras_inner(only.as_ref());
+            Ok(Payload::with_data(serde_json::json!({ "readings": readings })))
+        });
+        self.finish("read_extras", capabilities::READ_CATALOG_SIGNAL, t0, outcome)
+    }
+
+    /// Whether this vehicle speaks CAN, which community definitions assume.
+    pub(crate) fn capabilities_are_can(&self) -> bool {
+        self.adapter.protocol().is_can()
+    }
+
+    /// Whether this vehicle addresses its modules with 29-bit identifiers.
+    pub(crate) fn is_29_bit(&self) -> bool {
+        self.adapter.protocol().is_29_bit()
+    }
+
+    /// Every module this car has ever answered from.
+    fn modules_on_record(&self) -> Vec<Module> {
+        self.vehicle
+            .as_ref()
+            .and_then(|v| self.store.modules_for_vehicle(&v.id).ok())
+            .or_else(|| self.store.modules(&self.session.id).ok())
+            .unwrap_or_default()
+    }
+
+    /// Where a request to each module this car has is sent.
+    pub(crate) fn request_addresses(&self) -> BTreeSet<String> {
+        self.modules_on_record()
+            .iter()
+            .filter_map(|m| match Self::request_target(m) {
+                Ok(RequestTarget::Physical(address)) => Some(address),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Ask one community command and return the data bytes of a positive reply
+    /// with the address that sent it. `None` when nothing usable came back.
+    pub(crate) fn ask_catalog_command(
+        &mut self,
+        command: &aim_decoders::signalset::CommandDef,
+    ) -> AimResult<Option<(Vec<u8>, String)>> {
+        let Some(request) = command.request_bytes() else { return Ok(None) };
+        let Some(address) = command.request_address(self.adapter.protocol().is_29_bit()) else {
+            return Ok(None);
+        };
+        let budget = self.adapter.capabilities().discovery_budget().read;
+        let home = self.reach_module(&address);
+        let replies = self.adapter.request_pdu(&request, &RequestTarget::Physical(address), budget);
+        self.restore_bus(home);
+        let expected = request[0].wrapping_add(0x40);
+        Ok(replies?
+            .into_iter()
+            .find(|m| {
+                m.payload.first() == Some(&expected)
+                    && m.payload.len() > request.len()
+                    && m.payload[1..request.len()] == request[1..]
+            })
+            .map(|m| (m.payload[request.len()..].to_vec(), m.address)))
     }
 
     /// Classify the first usable UDS reply in a batch.
@@ -8080,6 +8398,8 @@ impl DiagnosticService {
                 .map(|i| i.structural_summary.clone())
                 .unwrap_or_default(),
             failure_type: self.failure_type_of(d),
+            failing_now: Some(d.test_failed()),
+            warning_lamp: Some(d.warning_indicator_requested()),
             verification: info
                 .as_ref()
                 .map(|i| i.verification)
