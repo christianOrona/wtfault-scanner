@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The UI talks to the diagnostic core over loopback. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether the connection is metered: a sync leaves recordings for Wi-Fi.
+         See DevicePlugin. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Reaching a paired ELM327. Android 12 replaced the first two with
          BLUETOOTH_CONNECT; the app never scans, so it never asks for

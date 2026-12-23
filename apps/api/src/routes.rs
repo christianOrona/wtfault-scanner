@@ -1831,10 +1831,14 @@ struct OpenBody {
 
 /// Open one of the app's own links in the default browser.
 ///
-/// Only the project's pages and the author's profile are accepted; see
+/// Only the project's pages, the author's profile and the two Google pages a
+/// sync needs are accepted; see
 /// [`crate::support::is_openable`]. Anything else is a `400`.
-async fn support_open(Json(body): Json<OpenBody>) -> ApiResult<Json<Value>> {
-    match crate::support::open_link(&body.url) {
+async fn support_open(
+    State(state): State<AppState>,
+    Json(body): Json<OpenBody>,
+) -> ApiResult<Json<Value>> {
+    match state.sync.open_link(&body.url) {
         Ok(()) => Ok(Json(serde_json::json!({ "opened": body.url }))),
         Err(e) => Err(ApiError::bad_request(e)),
     }

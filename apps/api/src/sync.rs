@@ -40,6 +40,11 @@ pub trait DeviceInfo: Send + Sync {
     fn name(&self) -> Option<String>;
     /// Whether the connection in use costs by the megabyte.
     fn metered(&self) -> bool;
+    /// Open a page in the person's browser. `None` where the core can do that
+    /// itself.
+    fn open_link(&self, _url: &str) -> Option<Result<(), String>> {
+        None
+    }
 }
 
 /// How the last sync ended.
@@ -175,6 +180,17 @@ impl SyncState {
         self.wake.notify_one();
     }
 
+    /// Open one of the app's own links the way this device does it.
+    pub fn open_link(&self, url: &str) -> Result<(), String> {
+        if !crate::support::is_openable(url) {
+            return Err("that is not one of this app's own links".into());
+        }
+        match self.info(|d| d.open_link(url)).flatten() {
+            Some(done) => done,
+            None => crate::support::open_link(url),
+        }
+    }
+
     fn metered(&self) -> bool {
         self.info(|d| d.metered()).unwrap_or(false)
     }
@@ -217,6 +233,8 @@ fn view(state: &AppState) -> ApiResult<Value> {
     let sync = &settings.sync;
     let known = client(sync);
     let handled = state.store.handled_files()?;
+    // Before the lock: on a phone it is a question to Android.
+    let metered = state.sync.metered();
     let now = state.sync.now();
     let connected = sync.refresh_token.is_some();
     Ok(json!({
@@ -245,7 +263,7 @@ fn view(state: &AppState) -> ApiResult<Value> {
         "recordings_on_mobile_data": sync.recordings_on_mobile_data,
         "only_when_asked": sync.only_when_asked,
         "reconcile": !sync.reconcile_off,
-        "metered": state.sync.metered(),
+        "metered": metered,
         "folder": google::FOLDER,
         "manage_url": GOOGLE_ACCESS,
     }))

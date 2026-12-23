@@ -1227,3 +1227,67 @@ td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
   .dash-row-move .mini { min-width: 44px; min-height: 40px; }
   .dash-editor-foot button { width: 100%; min-height: 44px; }
 }
+
+/* Facts about a car: what contradicts, what is kept, and why. See
+   KnowledgeQuestions.tsx and CarKnowledge.tsx. */
+.fact-questions { display: grid; gap: 10px; margin: 0 0 14px; }
+.fact-questions .card + .card { margin-top: 0; }
+.fact-question { border-color: var(--caution); display: grid; gap: 8px; }
+.fact-question-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.fact-choice {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  text-align: left;
+  white-space: normal;
+}
+.fact-choice-claim { font-weight: 500; line-height: 1.4; }
+.fact-choice .faint { font-size: 12px; font-weight: 400; }
+.fact-pick { margin-left: 6px; }
+.fact-open { justify-content: space-between; font-size: 13px; }
+.fact-open > span { flex: 1 1 220px; }
+.fact-subject + .fact-subject { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.fact-subject h3 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; font-size: 14px; }
+.fact { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.fact + .fact { margin-top: 10px; }
+.fact-text { min-width: 0; overflow-wrap: anywhere; }
+.fact > button, .fact > .action-menu-button { flex: 0 0 auto; }
+.more-asking { margin-left: 8px; }
+
+/* Signing in to Google with a code. */
+.sync-sign-in ol { margin: 10px 0; padding-left: 20px; display: grid; gap: 12px; line-height: 1.5; }
+.sync-code {
+  margin: 6px 0;
+  font-size: clamp(22px, 7vw, 32px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.sync-outcome { margin-top: 8px; font-size: 13px; }
+.sync-option { margin-top: 12px; }
+@media (max-width: 760px) {
+  .car-knowledge .knowledge-claim { font-size: 15px; }
+  .car-knowledge .knowledge-evidence { font-size: 13px; }
+  .fact-choice-claim { font-size: 15px; }
+  .fact-choice .faint, .fact-open, .sync-outcome { font-size: 13px; }
+  .fact > button, .fact-open > button, .sync-sign-in button { min-height: 44px; }
+  .sync-option > label { min-height: 44px; align-items: center; }
+  .bottomnav-item { position: relative; }
+  .bottomnav-badge {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 8px);
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--caution);
+    color: #14110a;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+  }
+}

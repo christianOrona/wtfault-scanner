@@ -757,8 +757,9 @@ mod tests {
         let mut wrong = 0;
         for (i, (name, _, right, first)) in cases.iter().enumerate() {
             let a = got.settled.iter().find(|a| a.question == i);
-            let ok = a
-                .is_some_and(|a| right.contains(&a.fit) && first.map_or(true, |f| a.facts[0] == f));
+            let ok = a.is_some_and(|a| {
+                right.contains(&a.fit) && (first.is_none() || *first == Some(a.facts[0].as_str()))
+            });
             wrong += usize::from(!ok);
             println!("{} {name}: {a:?}", if ok { "ok   " } else { "WRONG" });
         }

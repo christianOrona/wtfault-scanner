@@ -20,7 +20,7 @@ import type {
   SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
   VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
   AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
-  ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport, CheckupRun,
+  ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, KnownSubject, KnowledgeQuestions, Reconciling, SyncStatus, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport, CheckupRun,
 } from "./types";
 
 /**
@@ -354,6 +354,36 @@ export const api = {
    *  vehicles anything is known about. */
   vehicleKnowledge: (vin?: string) =>
     request<VehicleKnowledge>(vin ? `/vehicles/knowledge?vin=${enc(vin)}` : "/vehicles/knowledge"),
+  /** Every fact kept about a car, by subject: what is shown, and what is kept
+   *  behind it. Omit the VIN for the connected one. */
+  carLedger: (vin?: string) =>
+    request<{ vin: string; subjects: KnownSubject[] }>(vin ? `/knowledge?vin=${enc(vin)}` : "/knowledge"),
+  /** Facts that contradict each other, over every car. */
+  knowledgeQuestions: () => request<KnowledgeQuestions>("/knowledge/questions"),
+  decideKnowledge: (body: {
+    vin: string;
+    subject: string;
+    choice: "keep" | "both" | "leave" | "hide";
+    fact?: string;
+  }) => post<{ decision: string; subject: KnownSubject }>("/knowledge/decide", body),
+  undoKnowledge: (decision: string) => post<{ undo: string }>("/knowledge/undo", { decision }),
+  /** Have the AI model look at facts that do not agree, now. */
+  reconcileKnowledge: () => post<Reconciling>("/knowledge/reconcile", {}),
+
+  sync: () => request<SyncStatus>("/sync"),
+  syncNow: () => post<SyncStatus>("/sync/run", {}),
+  syncConnect: () => post<SyncStatus>("/sync/connect", {}),
+  syncCancelConnect: () => request<SyncStatus>("/sync/connect", { method: "DELETE" }),
+  syncDisconnect: () => post<SyncStatus>("/sync/disconnect", {}),
+  setSync: (body: {
+    device_name?: string;
+    recordings_on_mobile_data?: boolean;
+    only_when_asked?: boolean;
+    reconcile?: boolean;
+    client_id?: string;
+    client_secret?: string;
+  }) => post<SyncStatus>("/sync/settings", body),
+
   /** What this machine knows about how the app is running, and how the last run
    *  ended. Reads local state; sends nothing anywhere. */
   /** The problem report. With `withhold`, VINs and the user's name are taken out. */
