@@ -22,6 +22,28 @@ with the caveat that everything below 1.0 is allowed to move.
   `http://192.168.1.50:8790`. It is off unless you turn it on, and the screen
   says what it costs: the report is not encrypted on the way, and it only
   arrives while you are on that network.
+- **Fault codes say how the part failed.** The last two digits of a code like
+  `C1001-78` mean the same thing on most makes, so a code with no description
+  still says "alignment or adjustment incorrect", "circuit open" or "expected
+  message missing", in the full scan, the CSV and what the assistant reads.
+- **Fourteen more Ford modules have names**, among them the parking camera,
+  gateway, blind spot, trailer, parking aid and transfer case modules. Read
+  from the part numbers a 2019 F-250 reports; five of its modules that public
+  lists do not settle keep their address.
+
+### Fixed
+
+- **Inspections stopped refusing real codes.** Any code from the full scan was
+  treated as one the assistant had made up, so a report that cited one was sent
+  back until the run was out of steps, and the last draft went through
+  unchecked.
+- **A diesel's emissions monitors are described as a diesel's.** The assistant
+  was given the petrol names, and reported healthy oxygen sensors on a truck
+  whose monitors are for the particulate filter and NOx system.
+- **A report copied or saved by an owner is written for an owner.** It was
+  always headed "Pre-purchase inspection" with a buyer's verdict, whatever
+  Settings said. The assistant is also sent back once if it advises an owner on
+  buying, or gives its explanation again as evidence.
 
 ## [0.8.0] — 2026-12-17
 

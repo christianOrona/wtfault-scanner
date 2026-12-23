@@ -109,6 +109,38 @@ fn engine_type_is_reported_because_it_changes_what_bytes_c_and_d_mean() {
     flag(&diesel, "compression_ignition", true);
 }
 
+/// The same bits, under the names that are true of the engine that sent them.
+///
+/// A model reads the labels. It was given the petrol ones for a diesel F-250
+/// and reported on that truck's oxygen sensors and catalyst monitors.
+#[test]
+fn a_diesel_gets_diesel_monitor_names_and_a_petrol_engine_does_not() {
+    let labels = |b: u8| -> std::collections::BTreeMap<String, String> {
+        let decoders = DecoderSet::generic_obd().unwrap();
+        let values = decoders
+            .pids
+            .decode(0x01, 0x01, &[0x00, b, 0xEB, 0x00], Timestamp::from_unix_millis(0))
+            .unwrap();
+        match &values[0].value {
+            Value::Flags(f) => f.iter().map(|f| (f.id.clone(), f.label.clone())).collect(),
+            other => panic!("PID 01 decoded to {other:?}"),
+        }
+    };
+
+    let diesel = labels(0x0F);
+    assert_eq!(diesel["o2_heater_supported"], "Particulate filter monitoring supported");
+    assert_eq!(
+        diesel["heated_catalyst_supported"],
+        "NOx / SCR aftertreatment monitoring supported"
+    );
+    assert_eq!(diesel["evap_supported"], "Not used on a diesel");
+    assert!(diesel.values().all(|l| !l.contains("Oxygen")), "{diesel:?}");
+
+    let petrol = labels(0x07);
+    assert_eq!(petrol["o2_heater_supported"], "Oxygen sensor heater monitoring supported");
+    assert_eq!(petrol["evap_supported"], "Evaporative system monitoring supported");
+}
+
 /// Decode PID 41, this drive cycle's monitors, and return the flags by id.
 fn this_cycle(a: u8, b: u8, c: u8, d: u8) -> std::collections::BTreeMap<String, bool> {
     let decoders = DecoderSet::generic_obd().unwrap();

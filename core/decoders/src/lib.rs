@@ -19,6 +19,7 @@ pub mod catalog;
 pub mod dtc;
 pub mod explain;
 pub mod expr;
+pub mod failure_types;
 pub mod features;
 pub mod forscan;
 pub mod gateways;
@@ -79,6 +80,8 @@ pub struct DecoderSet {
     pub module_names: modules::ModuleNames,
     /// Security gateways, by make and model year.
     pub gateways: gateways::GatewayCatalog,
+    /// What the failure type byte of a three-byte code says.
+    pub failure_types: failure_types::FailureTypes,
     /// The kinds of part a finding can be about, and what each looks like.
     pub parts: PartCatalog,
     /// FORScan community as-built notes the owner keeps on this machine.
@@ -99,6 +102,7 @@ impl DecoderSet {
             catalog: catalog::SignalCatalog::embedded(),
             module_names: modules::ModuleNames::embedded()?,
             gateways: gateways::GatewayCatalog::shipped()?,
+            failure_types: failure_types::FailureTypes::standard()?,
             parts: PartCatalog::generic_obd()?,
             forscan: forscan::ForscanNotes::default(),
         })

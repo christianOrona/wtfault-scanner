@@ -34,7 +34,10 @@ pids:
     #
     # Byte B bit 3 says which engine type the vehicle is, which decides whether
     # bytes C and D carry the spark-ignition set or the compression-ignition
-    # (diesel) set. Both are decoded; the consumer picks by that flag.
+    # (diesel) set. The ids name the bits either way; `diesel_label` is what a
+    # bit means on a diesel, and is used when that flag is set. Without it a
+    # model reading a diesel F-250 was told its oxygen sensors were monitored,
+    # and wrote that they were healthy.
     flags:
       - { id: mil_on, label: "Malfunction indicator lamp on", byte: 0, bit: 7 }
 
@@ -49,24 +52,24 @@ pids:
       - { id: component_incomplete, label: "Comprehensive component monitoring incomplete", byte: 1, bit: 6 }
 
       # Byte C: non-continuous monitors supported (spark ignition naming).
-      - { id: catalyst_supported,        label: "Catalyst monitoring supported", byte: 2, bit: 0 }
-      - { id: heated_catalyst_supported, label: "Heated catalyst monitoring supported", byte: 2, bit: 1 }
-      - { id: evap_supported,            label: "Evaporative system monitoring supported", byte: 2, bit: 2 }
-      - { id: secondary_air_supported,   label: "Secondary air system monitoring supported", byte: 2, bit: 3 }
-      - { id: ac_refrigerant_supported,  label: "A/C refrigerant monitoring supported", byte: 2, bit: 4 }
-      - { id: o2_sensor_supported,       label: "Oxygen sensor monitoring supported", byte: 2, bit: 5 }
-      - { id: o2_heater_supported,       label: "Oxygen sensor heater monitoring supported", byte: 2, bit: 6 }
-      - { id: egr_supported,             label: "EGR system monitoring supported", byte: 2, bit: 7 }
+      - { id: catalyst_supported,        label: "Catalyst monitoring supported", diesel_label: "NMHC catalyst monitoring supported", byte: 2, bit: 0 }
+      - { id: heated_catalyst_supported, label: "Heated catalyst monitoring supported", diesel_label: "NOx / SCR aftertreatment monitoring supported", byte: 2, bit: 1 }
+      - { id: evap_supported,            label: "Evaporative system monitoring supported", diesel_label: "Not used on a diesel", byte: 2, bit: 2 }
+      - { id: secondary_air_supported,   label: "Secondary air system monitoring supported", diesel_label: "Boost pressure monitoring supported", byte: 2, bit: 3 }
+      - { id: ac_refrigerant_supported,  label: "A/C refrigerant monitoring supported", diesel_label: "Not used on a diesel", byte: 2, bit: 4 }
+      - { id: o2_sensor_supported,       label: "Oxygen sensor monitoring supported", diesel_label: "Exhaust gas sensor monitoring supported", byte: 2, bit: 5 }
+      - { id: o2_heater_supported,       label: "Oxygen sensor heater monitoring supported", diesel_label: "Particulate filter monitoring supported", byte: 2, bit: 6 }
+      - { id: egr_supported,             label: "EGR system monitoring supported", diesel_label: "EGR / variable valve timing monitoring supported", byte: 2, bit: 7 }
 
       # Byte D: the same monitors, set when NOT complete.
-      - { id: catalyst_incomplete,        label: "Catalyst monitoring incomplete", byte: 3, bit: 0 }
-      - { id: heated_catalyst_incomplete, label: "Heated catalyst monitoring incomplete", byte: 3, bit: 1 }
-      - { id: evap_incomplete,            label: "Evaporative system monitoring incomplete", byte: 3, bit: 2 }
-      - { id: secondary_air_incomplete,   label: "Secondary air system monitoring incomplete", byte: 3, bit: 3 }
-      - { id: ac_refrigerant_incomplete,  label: "A/C refrigerant monitoring incomplete", byte: 3, bit: 4 }
-      - { id: o2_sensor_incomplete,       label: "Oxygen sensor monitoring incomplete", byte: 3, bit: 5 }
-      - { id: o2_heater_incomplete,       label: "Oxygen sensor heater monitoring incomplete", byte: 3, bit: 6 }
-      - { id: egr_incomplete,             label: "EGR system monitoring incomplete", byte: 3, bit: 7 }
+      - { id: catalyst_incomplete,        label: "Catalyst monitoring incomplete", diesel_label: "NMHC catalyst monitoring incomplete", byte: 3, bit: 0 }
+      - { id: heated_catalyst_incomplete, label: "Heated catalyst monitoring incomplete", diesel_label: "NOx / SCR aftertreatment monitoring incomplete", byte: 3, bit: 1 }
+      - { id: evap_incomplete,            label: "Evaporative system monitoring incomplete", diesel_label: "Not used on a diesel", byte: 3, bit: 2 }
+      - { id: secondary_air_incomplete,   label: "Secondary air system monitoring incomplete", diesel_label: "Boost pressure monitoring incomplete", byte: 3, bit: 3 }
+      - { id: ac_refrigerant_incomplete,  label: "A/C refrigerant monitoring incomplete", diesel_label: "Not used on a diesel", byte: 3, bit: 4 }
+      - { id: o2_sensor_incomplete,       label: "Oxygen sensor monitoring incomplete", diesel_label: "Exhaust gas sensor monitoring incomplete", byte: 3, bit: 5 }
+      - { id: o2_heater_incomplete,       label: "Oxygen sensor heater monitoring incomplete", diesel_label: "Particulate filter monitoring incomplete", byte: 3, bit: 6 }
+      - { id: egr_incomplete,             label: "EGR system monitoring incomplete", diesel_label: "EGR / variable valve timing monitoring incomplete", byte: 3, bit: 7 }
     derived:
       - signal_id: dtc_count
         name: "Confirmed DTC count"

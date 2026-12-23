@@ -1291,6 +1291,10 @@ Fault codes from one module. Primary-bus modules are read with services 03
 }
 ```
 
+A three-byte code (`C1001-78`) also has `failure_type`: how it failed, in
+words, from its last two digits. It is null when the code has none, when they
+are `00`, and when the standard leaves the value to the manufacturer.
+
 `status` is `confirmed` | `pending` | `permanent`. **The same code can appear
 twice with different statuses** — confirmed and permanent are two distinct
 observations. Group by `(code, status)`, not by `code`.
@@ -1529,12 +1533,14 @@ more.
         { "code": "C0035-00", "base_code": "C0035", "status": 9,
           "status_summary": "failing right now", "failing_now": true, "confirmed": true,
           "warning_lamp": false, "description": null, "is_generic": true,
+          "failure_type": null,
           "structural_summary": "Chassis — SAE standard code",
           "next_steps": "C0035-00 has no description in the generic SAE catalog. ..." },
         { "code": "U0121-87", "base_code": "U0121", "status": 8,
           "status_summary": "stored, but not failing at the moment", "failing_now": false,
           "confirmed": true, "warning_lamp": false,
           "description": "Lost communication with anti-lock brake system control module",
+          "failure_type": "expected message from another module missing",
           "is_generic": true, "structural_summary": "Network / vehicle integration — SAE standard code",
           "next_steps": null }
       ]

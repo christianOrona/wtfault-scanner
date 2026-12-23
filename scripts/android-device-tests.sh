@@ -76,6 +76,14 @@ fi
 apk=$(ls app/build/outputs/apk/x86_64/debug/*.apk | head -1)
 echo "Installing $apk"
 adb install -r "$apk" > /dev/null || { fail "install"; exit 1; }
+# Granted before launch. The app lists paired adapters as it opens, which makes
+# Android ask for this, and the prompt lands on top of the share sheet or the app
+# depending on how fast the emulator is. Android 11 and older has no such
+# permission to grant, and never asks.
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 31 ]; then
+  adb shell pm grant "$pkg" android.permission.BLUETOOTH_CONNECT ||
+    fail "could not grant the Bluetooth permission"
+fi
 # Screen on and unlocked for the rest: the screen test above let it sleep, and
 # a sleeping device drops key presses. An emulator is always "plugged in".
 adb shell input keyevent KEYCODE_WAKEUP

@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-12-17**
+Last reviewed: **2026-12-22**
 
 ---
 
@@ -41,6 +41,29 @@ measured a case where four bytes read back correctly and nothing moved.
 ## Findings from real sessions
 
 Mined from the local session database. These are measured counts, not guesses.
+
+### The first inspection on a real OpenRouter model, on a real truck
+
+The 2019 F-250, from the phone, 2026-12-21. It finished and was wrong in ways
+that were this build's doing. Its one active fault, C1001-78 from the module at
+7B1, was called a serious chassis fault. That module's part number (19H423) and
+public address lists make it the parking camera module, and failure type 78 is
+"alignment or adjustment incorrect": a camera to calibrate. The raw reply was
+the same on 2026-12-18 (status 0x0B: failing, confirmed, no warning lamp).
+
+**Fixed; not yet re-run on the truck.** Four causes, each with a test:
+
+- Every code from the full scan was refused as invented, because only
+  `read_dtcs` was collected and `C1001-78` was compared whole with `C1001`. The
+  run used all 14 steps and its last draft was accepted unchecked.
+- The module had no name and the failure type no meaning.
+- The emissions monitors were described with petrol names on a diesel, and the
+  report said the oxygen sensors were healthy. Mode 01 PID 41 (this drive
+  cycle) still has petrol names: its reply does not say the engine type.
+- The copied report was headed "Pre-purchase inspection" for an owner.
+
+Failure type meanings come from two public lists that agree, not from the
+standard itself, which is not free to read.
 
 ### A phone drive lost half its readings to Android's app freezer
 
@@ -285,9 +308,10 @@ and F191 (`requestOutOfRange`), so 34 stayed "Module at ...". 32 of 35 answered
 F188, F113 and F111 with Ford part numbers; 744, 776 and 7F1 answered none.
 
 **Fixed, in part.** Those are read, and a module is named when its part-number
-base is one of twelve in `vehicle-profiles/ford/modules.yaml`: 12 of 36 named.
-The other bases (19H423 at 7B1, 7H417 at 761, 2C006 at 757 and more) are
-recorded and not guessed at. Two more module paths found not switching buses on
+base is listed in `vehicle-profiles/ford/modules.yaml`: 12 of 36 named on that
+visit. Fourteen more bases were added on 2026-12-22 from the part numbers and
+public address lists, which should name 15 more; not yet seen on the truck.
+723, 757, 766, 7B2 and 7C5 are recorded and not guessed at. Two more module paths found not switching buses on
 the way — the capability probe, and the identity view, which also wiped the
 scan's identity — are fixed.
 
@@ -323,7 +347,7 @@ removed, not yet against the 2012 truck.
   trouble code, a full-scan fault, a self-test that is failing or close to it,
   and an inspection finding. Read from the published ranges of generic codes
   and self-test ids, never from a model. Looked at in the running app against
-  the virtual truck; no inspection with a real model has been run with it.
+  the virtual truck; not looked at in an inspection by a real model.
 - **Configuration writes**, behind an approval the core issues for one
   specific change, the full precondition list, and mandatory read-back
   verification. A module answering "accepted" is not treated as a changed
@@ -441,7 +465,7 @@ removed, not yet against the 2012 truck.
 - **Free models through OpenRouter.** A key with no credit uses free models,
   picks the next when one fails or is withdrawn, and stops at the daily
   allowance with the reset time. Tested against a fake OpenRouter; one real
-  inspection on a real key is still to do (#65).
+  inspection has run on a real key (2026-12-21, on the F-250).
 - **Updates are checked before they are kept.** A downloaded installer must
   match the SHA-256 its release states, in `SHA256SUMS.txt` and in GitHub's
   record of the file. That catches a damaged or swapped download; it does not
@@ -461,8 +485,9 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - #64 a second phone drive, now that readings should carry on off screen:
   count the gaps against the first drive's 38 minutes lost. Open WTFault on
   the car's display while there. The first drive connected and recorded.
-- #65 one inspection on a real OpenRouter key. Everything else, rotation
-  and the daily cap included, is tested against a fake OpenRouter.
+- #65 repeat the OpenRouter inspection on the F-250 with the fixes above. The
+  first ran on 2026-12-21. Rotation and the daily cap are still tested only
+  against a fake OpenRouter.
 - #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
   ready in `apps/report-endpoint/`), then save the address in Settings or set the `AIM_REPORT_ENDPOINT`
   repository variable and build a release.
