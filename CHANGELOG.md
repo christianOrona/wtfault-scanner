@@ -22,6 +22,20 @@ thing to do next, with no AI set up and no tab to pick.
 - **Readings other owners worked out are on screen**: each tire's pressure, the
   odometer, transmission and oil temperature, battery charge and range, where
   your car answers. They used to be fetched and shown nowhere.
+- **Your phone and computer can know the same.** *Settings* → *Your devices* →
+  *Connect Google Drive* shares everything the app has recorded through a
+  WTFault folder in your own Drive: what each car taught, checkups, names,
+  dashboards and every drive. It is off until you connect, VINs are included,
+  and API keys are never sent. It needs a Google client that this project sets
+  up once; `docs/SYNC.md` has the steps.
+- **No fact about a car is lost any more.** A newer one used to erase the older
+  one, so a weak adapter that reached 12 modules replaced a scan that had found
+  40. Every fact is now kept, with when and on which device it was seen. The
+  fuller scan stays on screen, and *Garage* → *What it taught* shows what is
+  kept behind each, and why.
+- **Your AI model sorts out facts that differ**, and asks you about real
+  contradictions. It says how recorded facts fit together and cannot add,
+  change or delete one. Undo takes back anything it decided.
 - **Recalls for your model**, from NHTSA, with a link to check your own VIN.
 - **Share the result as a picture.** It has no VIN, mileage, date or place.
 - **Choose where the app sends what you share.** *Settings* → *Sending what
@@ -50,6 +64,9 @@ thing to do next, with no AI set up and no tab to pick.
 
 ### Changed
 
+- **Whether a module accepts changes counts only when this device measured it.**
+  A database imported from another device used to carry that over. Ask the
+  module once on each device.
 - **Codes no longer says "nothing has gone wrong" about one computer.** It says
   how many computers the car has and offers the whole list.
 - **The AI report is an extra, not the way in.** With no AI set up, the first

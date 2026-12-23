@@ -52,6 +52,3 @@ export const OUTCOME: Record<string, string> = {
   established: "established",
   observed: "observed",
 };
-
-/** Who decided, for a line that starts with the reason. */
-export const decidedBy = (by: string) => (by === "person" ? "you" : "AI");

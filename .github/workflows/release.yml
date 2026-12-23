@@ -183,6 +183,12 @@ jobs:
       # not match what was committed.
       - name: Compile the desktop app
         working-directory: apps/desktop
+        env:
+          # The Google client that syncing between devices signs in with, compiled
+          # into the app. Unset, the app says sync is not set up and takes a
+          # person's own client in Settings. See docs/SYNC.md.
+          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID }}
+          AIM_GOOGLE_CLIENT_SECRET: ${{ secrets.AIM_GOOGLE_CLIENT_SECRET }}
         run: npx tauri build --no-bundle --ci -- --locked
 
       - name: Upload the app for signing
@@ -438,6 +444,12 @@ jobs:
       # No Rust cache here either, for the same reason as the Windows build.
       - name: Build the release APK
         working-directory: apps/desktop
+        env:
+          # The Google client that syncing between devices signs in with, compiled
+          # into the app. Unset, the app says sync is not set up and takes a
+          # person's own client in Settings. See docs/SYNC.md.
+          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID }}
+          AIM_GOOGLE_CLIENT_SECRET: ${{ secrets.AIM_GOOGLE_CLIENT_SECRET }}
         run: npx tauri android build --apk --target aarch64 --target armv7 --ci
 
       # Checked, not assumed: apksigner says whether the file that ships is

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { SyncReport, SyncStatus } from "../api/types";
 import { askingChanged } from "../hooks/useAsking";
+import { useIsPhone } from "../hooks/useIsPhone";
 import { dateTime } from "./CompareSessions";
 import { ExternalLink } from "./ExternalLink";
 import { Glyph } from "./Instruments";
@@ -275,6 +276,7 @@ function ClientForm({ s, busy, act }: { s: SyncStatus; busy: boolean; act: Act }
 
 function Options({ s, busy, act }: { s: SyncStatus; busy: boolean; act: Act }) {
   const [name, setName] = useState(s.device_name);
+  const phone = useIsPhone();
   const toggle = (label: string, help: string, on: boolean, set: (on: boolean) => Promise<SyncStatus>) => (
     <div className="sync-option">
       <label className="row" style={{ gap: 8 }}>
@@ -301,10 +303,12 @@ function Options({ s, busy, act }: { s: SyncStatus; busy: boolean; act: Act }) {
             !s.only_when_asked, (on) => api.setSync({ only_when_asked: !on }))}
           {toggle("Let the AI sort out facts that differ", "Your AI model gets the facts, without the VIN. It can only say how they fit together, and you can undo it. Real contradictions are always yours to decide.",
             s.reconcile, (on) => api.setSync({ reconcile: on }))}
-          {toggle("Send recordings over mobile data", "Off, recordings wait for Wi-Fi. What was learned is small and always goes.",
+          {/* A computer's connection is not metered, as far as the app can tell. */}
+          {phone && toggle("Send recordings over mobile data", "Off, recordings wait for Wi-Fi. What was learned is small and always goes.",
             s.recordings_on_mobile_data, (on) => api.setSync({ recordings_on_mobile_data: on }))}
           <div className="explain">
-            To take the app's access away from every device at once: <ExternalLink href={s.manage_url} label="your Google account" />
+            To take the app's access away from every device at once, use this page:{" "}
+            <ExternalLink href={s.manage_url} label="Google account connections" />
           </div>
         </>
       ) : (

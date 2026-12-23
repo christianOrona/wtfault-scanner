@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { KnownSubject } from "../api/types";
 import { askingChanged } from "../hooks/useAsking";
-import { OUTCOME, decidedBy, factOrigin, subjectName } from "./factText";
+import { OUTCOME, factOrigin, subjectName } from "./factText";
 import { Disclosure } from "./phone";
 import { ErrorBanner, Spinner } from "./primitives";
 
@@ -90,7 +90,7 @@ export function CarKnowledge({ vin, onChanged }: { vin?: string; onChanged?: () 
                     <div className="knowledge-evidence">{factOrigin(f)}</div>
                     <div className="knowledge-evidence">
                       {f.why}
-                      {f.decision && s.decision?.id === f.decision && ` (${decidedBy(s.decision.decided_by)})`}
+                      {f.decision && s.decision?.id === f.decision && s.decision.decided_by !== "person" && " (AI)"}
                     </div>
                   </div>
                   {f.decision ? (

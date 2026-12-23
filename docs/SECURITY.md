@@ -111,6 +111,29 @@ reachable from anywhere else — a phone app, a remote session — it needs expl
 pairing, short-lived session credentials, and no raw CAN or arbitrary UDS
 endpoint. Do not expose the current API to a LAN as-is.
 
+### A file in the sync folder that is wrong or hostile
+
+Somebody with access to the person's Google Drive could put a file there that
+claims to come from one of their devices. It is taken in as an import: into
+plain tables only, with nothing in the file able to run. What it could then do
+is add facts that are not true, which are shown with the device they claim to
+come from.
+
+What it cannot do is make the app willing to write to the car. Whether a module
+accepts writes is answered only from measurements this device took, and a synced
+file may not speak for this device: its own sightings, and unnamed ones, are
+ignored on the way in. A newer measurement from anywhere that says a module is
+closed does close it. The tests are in `core/session/tests/ledger.rs`.
+
+A fact's id is a digest of its words, so a file cannot put new words under the
+id of a fact somebody has already decided about.
+
+### A model asked how facts fit together
+
+It answers with labels for facts it was given, and `core/agent/src/reconcile.rs`
+checks the answer. It has no way to add a fact, to change one, or to call
+something measured. Opposite test results are never settled by it.
+
 ## Credentials
 
 Provider API keys are stored in a JSON file in the user's own profile,
@@ -127,6 +150,10 @@ What is already true:
 What is not yet true, and should be: storage in the Windows Credential Manager
 or an equivalent. Until then, a program running as your user can read the file.
 
+The sign-in for syncing through Google Drive is kept where API keys are kept,
+and like them is never sent to the interface or logged. It gives access to the
+files this app made and nothing else in the Drive.
+
 ## Where your data goes
 
 Worth being exact, because "local" is doing a lot of work in most privacy
@@ -138,6 +165,7 @@ copy:
 | Ollama on another box on your network | It leaves this machine for that one. |
 | Anthropic, xAI, any hosted endpoint | It goes to that provider. |
 | A local agent (Claude Code, Codex, Gemini CLI) | The program runs here, but it sends the prompt to its company (Anthropic, OpenAI, Google) under your sign-in. Treated as hosted for the VIN. |
+| Google Drive, once connected | Everything recorded, VINs included, to the person's own Drive. See [SYNC.md](SYNC.md). |
 | A Mechanic council | Every member gets the readings. The VIN is held back if any member may not have it. |
 
 A local agent is started with its own tools off, in an empty temporary folder,
@@ -146,7 +174,7 @@ text. Tool calls it asks for go through the same schema check and safety gate
 as any other model's; it has no route to the vehicle, the shell or your files
 of its own.
 
-Scans are stored on this machine only, in a SQLite database whose path the About
+Unless a Google Drive is connected, scans are stored on this machine only, in a SQLite database whose path the About
 screen shows. A VIN identifies a specific vehicle and, by extension, often a
 specific person; minimising what is sent to a hosted model is worth doing and is
 not yet a setting.

@@ -1266,6 +1266,7 @@ td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
   overflow-wrap: anywhere;
   user-select: all;
 }
+.sync-card .about-link { white-space: nowrap; }
 .sync-outcome { margin-top: 8px; font-size: 13px; }
 .sync-option { margin-top: 12px; }
 @media (max-width: 760px) {
@@ -1275,6 +1276,7 @@ td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
   .fact-choice .faint, .fact-open, .sync-outcome { font-size: 13px; }
   .fact > button, .fact-open > button, .sync-sign-in button { min-height: 44px; }
   .sync-option > label { min-height: 44px; align-items: center; }
+  .sync-card .about-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
   .bottomnav-item { position: relative; }
   .bottomnav-badge {
     position: absolute;

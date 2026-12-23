@@ -54,14 +54,15 @@ fn names(state: &AppState) -> BTreeMap<String, String> {
     garage
         .into_iter()
         .filter_map(|e| {
-            let v = &e.vehicle;
+            // The same words the Garage uses for it.
+            let v = aim_diagnostics::VehicleName::new(&e.vehicle, None);
             let described = [v.year.map(|y| y.to_string()), v.make.clone(), v.model.clone()]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" ");
             let name = e.nickname.clone().unwrap_or(described);
-            v.vin.clone().map(|vin| (vin, name))
+            e.vehicle.vin.clone().map(|vin| (vin, name))
         })
         .collect()
 }
