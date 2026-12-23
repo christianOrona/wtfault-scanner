@@ -1,0 +1,67 @@
+{
+ "Count": 4,
+ "Message": "Results returned successfully",
+ "results": [
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "19V808000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "12/11/2019",
+   "Component": "EXTERIOR LIGHTING:HEADLIGHTS",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2018-2019 F-250, F-350 and F-450 Super Duty trucks.  The Daytime Running Lights (DRL) may not dim when the headlight switch is moved into the \"On\" position.  As such, these vehicles fail to comply with the requirements of Federal Motor Vehicle Safety Standard (FMVSS) number 108, \"Lamps, Reflective Devices, and Associated Equipment.\"",
+   "Consequence": "DRL that cannot dim may reduce the visibility of other drivers, increasing the risk of a crash.",
+   "Remedy": "Ford has notified owners, and dealers will reprogram the Body Control Module (BCM) software, free of charge.  The recall began November 25, 2019.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 19C10.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250 SD"
+  },
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "19V880000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "11/12/2019",
+   "Component": "STRUCTURE:BODY:ROOF AND PILLARS",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2017-2019 F-Super Duty F-250, F-350, F-450, and F-550 SuperCrew Cab vehicles with carpet flooring.  If a front seat belt pretensioner deploys as the result of a crash, the sparks may ignite materials such as carpeting or insulation within the B-pillar area.",
+   "Consequence": "A vehicle fire could result if materials ignite inside the vehicle.",
+   "Remedy": "Ford will notify owners, and dealers will apply heat resistant tape to the carpet and its insulation, and modify the B-Pillar insulation as necessary, free of charge.  The recall is expected to begin January 20, 2020.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 19S52.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250 SD"
+  },
+  {
+   "Manufacturer": "Icon Vehicle Dynamics, LLC",
+   "NHTSACampaignNumber": "20E090000",
+   "ReportReceivedDate": "10/12/2020",
+   "Component": "STEERING",
+   "Summary": "Icon Vehicle Dynamics, LLC (Icon) is recalling all 05-UP FSD 2.5 Centerline Stabilizer Kits with part number 65050.  The kits were sold as an accessory for certain 2005-2021 Ford F-250 4X4 and F-350 4X4 pickup trucks.  The foam ring inside the stabilizer \"through shaft\" may block the piston ports, possibly causing the steering to lock up.",
+   "Consequence": "If the steering locks, it can increase the risk of a crash.",
+   "Remedy": "Icon will notify owners, and dealers will install a new shock assembly with a revised foam ring and steel support disc, free of charge.  The recall began December 21, 2020.  Owners may contact Icon customer service at 1-951-689-4266.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250 SD"
+  },
+  {
+   "Manufacturer": "Ford Motor Company",
+   "NHTSACampaignNumber": "21V155000",
+   "parkIt": false,
+   "parkOutSide": false,
+   "overTheAirUpdate": false,
+   "ReportReceivedDate": "10/03/2021",
+   "Component": "TIRES",
+   "Summary": "Ford Motor Company (Ford) is recalling certain 2018 F-150, 2018-2020 F-250, F-350, and 2019 Escape vehicles equipped with Continental tires.  On the affected vehicles, it is possible that one or more tires were cured for too long during tire production.",
+   "Consequence": "Over cured tires may develop a break in the sidewall, resulting in sudden air loss or belt edge separation which could lead to tread/belt loss.  Either condition can cause a loss of vehicle control, increasing the risk of a crash.",
+   "Remedy": "Ford will notify owners, and dealers will inspect the tires, and replace them as necessary, free of charge.  The recall began on March 27, 2021.  Owners may contact Ford customer service at 1-866-436-7332.  Ford's number for this recall is 21S10.",
+   "Notes": "Owners may also contact the National Highway Traffic Safety Administration Vehicle Safety Hotline at 1-888-327-4236 (TTY 1-800-424-9153), or go to www.safercar.gov.",
+   "ModelYear": "2019",
+   "Make": "FORD",
+   "Model": "F-250 SD"
+  }
+ ]
+}

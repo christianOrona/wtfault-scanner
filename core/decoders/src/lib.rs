@@ -31,6 +31,7 @@ pub mod obdb;
 pub mod parts;
 pub mod pids;
 pub mod profiles;
+pub mod recalls;
 pub mod regions;
 pub mod signalset;
 pub mod vin;
