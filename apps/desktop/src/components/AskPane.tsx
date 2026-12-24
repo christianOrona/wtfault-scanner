@@ -17,12 +17,15 @@ import { ActionMenu, Disclosure, Hint } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
 import { MAX_PICTURES, picturesOf, toWire, type Attachment } from "../media/pictures";
 import { AttachButton, AttachmentTray, noticed, SentPictures } from "./AskPictures";
+import { AboutBar, excerpt, MessageActions } from "./AskActions";
 
 interface Turn {
   role: "user" | "assistant";
   content: string;
   /** Photos or a video sent with it. Kept in this conversation only. */
   attachments?: Attachment[];
+  /** The part of an earlier answer this is about, when it was a reply. */
+  replyTo?: string;
   trace?: TraceEntry[];
   /** A question the agent put to the person, with answers to choose between. */
   question?: AgentQuestion | null;
@@ -33,6 +36,26 @@ interface Turn {
   proposal?: ProposedChange | null;
   /** What each council member said, when the council answered. */
   council?: CouncilReport | null;
+}
+
+/** What the box is about, when it is not simply the next question. */
+export type About =
+  | { kind: "reply"; quote: string }
+  | {
+      kind: "edit";
+      index: number;
+      replyTo?: string;
+      /** What was in the box before, for leaving the edit. */
+      draft: { text: string; attachments: Attachment[] };
+    };
+
+/** An earlier question to ask again, at `index`. */
+interface Again {
+  index: number;
+  replyTo?: string;
+  /** As it was, with its own pictures. Otherwise with what is in the box. */
+  repeat?: boolean;
+  attachments?: Attachment[];
 }
 
 /** What is asked when a picture is sent with no words. */
@@ -51,7 +74,9 @@ function toMessages(turns: Turn[]) {
     left = n > left ? 0 : left - n;
     return {
       role: t.role,
-      content: t.content,
+      content: t.replyTo
+        ? `About this part of your earlier answer:\n"${t.replyTo}"\n\n${t.content}`
+        : t.content,
       ...(fits ? { attachments: t.attachments!.map(toWire) } : {}),
     };
   });
@@ -104,12 +129,19 @@ export function useConversation(connected: boolean) {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  /** The conversation as it was before messages were taken out of it by asking
+   *  an earlier question again, so that can be undone. */
+  const [before, setBefore] = useState<Turn[] | null>(null);
+  /** Stops the answer being written. */
+  const stopper = useRef<AbortController | null>(null);
   /** The seed already sent, so drawing the pane again does not resend it. */
   const seeded = useRef<number | null>(null);
   /** Goes up when a conversation ends, so a late answer to it is dropped. */
   const ended = useRef(0);
   const clear = useCallback(() => {
     ended.current += 1;
+    stopper.current?.abort();
+    setBefore(null);
     setTurns([]);
     setAttachments([]);
     setBusy(false);
@@ -120,7 +152,10 @@ export function useConversation(connected: boolean) {
     if (was.current && !connected) clear();
     was.current = connected;
   }, [connected, clear]);
-  return { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, seeded, ended, clear };
+  return {
+    turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError,
+    before, setBefore, stopper, seeded, ended, clear,
+  };
 }
 
 export function AskPane({
@@ -144,8 +179,10 @@ export function AskPane({
    *  said before about something else would only muddy the answer. */
   seed?: { id: number; text: string } | null;
 }) {
-  const { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, seeded, ended } = conversation;
+  const { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, before, setBefore, stopper, seeded, ended } = conversation;
   const [input, setInput] = useState("");
+  /** The answer being replied to, or the question being changed. */
+  const [about, setAbout] = useState<About | null>(null);
   const [attachProblem, setAttachProblem] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -179,35 +216,55 @@ export function AskPane({
     // `send` is recreated every render; the seed id is what decides.
   }, [seed?.id, busy, agent?.ready]);
 
-  async function send(text: string, answering?: number, fresh = false) {
+  /**
+   * Ask. `from` asks an earlier question again: it and everything after it are
+   * replaced, which is also what keeps the model from reading a wrong turn in
+   * the conversation over and over.
+   */
+  async function send(text: string, answering?: number, fresh = false, from?: Again) {
     // Only what the person typed or left blank takes the pictures with it. A
     // question from the Codes screen, or an answer picked from a button, is
     // about something else, and they are still there afterwards.
-    const sending = fresh || answering !== undefined ? [] : attachments;
+    const typed = !fresh && answering === undefined && !from?.repeat;
+    const sending = from?.repeat ? from.attachments ?? [] : typed ? attachments : [];
     const question = text.trim() || (sending.length ? JUST_LOOK[sending[0].kind] : "");
     if (!question || busy) return;
 
     // Mark the turn whose question this answers, so the buttons stay on screen
     // showing what was asked and what was chosen. Removing them would leave the
     // person's bare answer above with nothing saying what it answered.
-    const history = (fresh ? [] : turns).map((t, i) =>
-      i === answering ? { ...t, answered: question } : t,
+    const kept = fresh ? [] : from ? turns.slice(0, from.index) : turns;
+    const history = kept.map((t, i) =>
+      i === answering || (from && i === from.index - 1 && t.answered) ? { ...t, answered: question } : t,
     );
+    const replyTo = from ? from.replyTo : typed && about?.kind === "reply" ? about.quote : undefined;
 
-    const next: Turn[] = [...history, { role: "user", content: question, ...(sending.length ? { attachments: sending } : {}) }];
+    const next: Turn[] = [
+      ...history,
+      { role: "user", content: question, ...(replyTo ? { replyTo } : {}), ...(sending.length ? { attachments: sending } : {}) },
+    ];
+    // Its own answer is what asking again replaces. Anything later is more than
+    // was asked for, so it can be brought back.
+    setBefore(from && turns.length > from.index + 2 ? turns : null);
     setTurns(next);
-    setInput("");
+    if (fresh && about) leaveAbout();
+    if (typed) {
+      setInput("");
+      setAbout(null);
+    }
     if (sending.length) {
       noticed(agent);
-      setAttachments([]);
+      if (typed) setAttachments([]);
     }
     setAttachProblem(null);
     setBusy(true);
     setError(null);
 
     const mine = ended.current;
+    const stop = new AbortController();
+    stopper.current = stop;
     try {
-      const res = await api.ask(toMessages(next));
+      const res = await api.ask(toMessages(next), stop.signal);
       if (ended.current !== mine) return;
       setTurns([
         ...next,
@@ -223,7 +280,7 @@ export function AskPane({
       onFinished?.();
     } catch (e) {
       if (ended.current !== mine) return;
-      setError(describeError(e));
+      if (!stop.signal.aborted) setError(describeError(e));
       // Keep the question on screen: retyping it after a provider hiccup is
       // pure friction.
       setTurns(next);
@@ -232,6 +289,36 @@ export function AskPane({
     }
   }
 
+  const askAgain = (i: number) => {
+    const t = turns[i];
+    void send(t.content, undefined, false, { index: i, repeat: true, replyTo: t.replyTo, attachments: t.attachments });
+  };
+  const reply = (i: number) => {
+    leaveAbout();
+    setAbout({ kind: "reply", quote: excerpt(turns[i].content) });
+    boxRef.current?.focus();
+  };
+  const edit = (i: number) => {
+    const draft = about?.kind === "edit" ? about.draft : { text: input, attachments };
+    setAbout({ kind: "edit", index: i, replyTo: turns[i].replyTo, draft });
+    setInput(turns[i].content);
+    setAttachments(turns[i].attachments ?? []);
+    setAttachProblem(null);
+    boxRef.current?.focus();
+  };
+  /** Drop the reply, or put back what was in the box before the edit. */
+  function leaveAbout() {
+    if (about?.kind === "edit") {
+      setInput(about.draft.text);
+      setAttachments(about.draft.attachments);
+    }
+    setAbout(null);
+  }
+  const sendTyped = () =>
+    void send(input, undefined, false, about?.kind === "edit" ? { index: about.index, replyTo: about.replyTo } : undefined);
+  /** The question nobody answered: it was stopped, or it failed. */
+  const unanswered = !busy && turns[turns.length - 1]?.role === "user" ? turns.length - 1 : null;
+
   // Reading the vehicle needs one; looking at a picture does not, and neither
   // does asking more about a picture already sent.
   const canAsk = connected || attachments.length > 0 || turns.some((t) => t.attachments?.length);
@@ -239,7 +326,18 @@ export function AskPane({
   const placeholder = connected
     ? "Ask about this vehicle…"
     : canAsk ? "Ask about your picture…" : "Connect, or add a photo";
-  const clear = () => { conversation.clear(); setAttachProblem(null); };
+  const clear = () => { conversation.clear(); setAttachProblem(null); setAbout(null); setInput(""); };
+  const aboutBar = <AboutBar about={about} onLeave={leaveAbout} />;
+  const actions = (t: Turn, i: number) => (
+    <MessageActions
+      from={t.role}
+      text={t.content}
+      disabled={busy}
+      onEdit={() => edit(i)}
+      onAgain={() => askAgain(i)}
+      onReply={() => reply(i)}
+    />
+  );
   const attachButton = (
     <AttachButton
       phone={phone}
@@ -337,7 +435,13 @@ export function AskPane({
         {turns.map((t, i) => phone && t.role === "user" ? (
           // A question is a bubble on the right, the way every messaging app
           // draws the person's own side.
-          <div key={i} className="ask-bubble-user"><SentPictures attachments={t.attachments} />{renderInline(t.content)}</div>
+          <div key={i} className="ask-mine">
+            <div className="ask-bubble-user">
+              {t.replyTo && <div className="ask-quote">{t.replyTo}</div>}
+              <SentPictures attachments={t.attachments} />{renderInline(t.content)}
+            </div>
+            {actions(t, i)}
+          </div>
         ) : (
           <div key={i} className={`card${phone ? " ask-card" : ""}`} style={phone ? undefined : {
             borderLeft: t.role === "user" ? "3px solid var(--accent)" : "3px solid var(--line)",
@@ -345,6 +449,7 @@ export function AskPane({
             <div className="faint ask-who" style={phone ? undefined : { fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>
               {t.role === "user" ? "you" : "ai mechanic"}
             </div>
+            {t.replyTo && <div className="ask-quote">{t.replyTo}</div>}
             <SentPictures attachments={t.attachments} />
             <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(t.content)}</div>
             {/* The change itself, where the request for it was answered. The
@@ -384,6 +489,7 @@ export function AskPane({
                 <TraceList trace={t.trace} onEvidence={onEvidence} />
               </details>
             )}
+            {actions(t, i)}
           </div>
         ))}
 
@@ -400,6 +506,18 @@ export function AskPane({
         {!busy && !phone && <Suggestions turns={turns} connected={connected} busy={busy} onPick={send} />}
 
         <ErrorBanner error={error} />
+        {unanswered !== null && (
+          <div className="ask-unanswered">
+            {!error && <span className="faint">No answer yet.</span>}
+            <button className="primary" onClick={() => askAgain(unanswered)}><Glyph name="refresh" size={18} />Try again</button>
+          </div>
+        )}
+        {before && !busy && (
+          <div className="ask-unanswered">
+            <span className="faint">Asking that again took out what came after it.</span>
+            <button onClick={() => { setTurns(before); setBefore(null); setError(null); }}>Undo</button>
+          </div>
+        )}
       </div>
 
       {phone && (
@@ -411,17 +529,20 @@ export function AskPane({
           placeholder={placeholder}
           attachButton={attachButton}
           tray={tray}
-          showChips={!attachments.length}
+          showChips={!attachments.length && !about}
           busy={busy}
           input={input}
           boxRef={boxRef}
+          aboutBar={aboutBar}
           onInput={setInput}
-          onSend={() => void send(input)}
+          onSend={sendTyped}
+          onStop={() => stopper.current?.abort()}
         />
       )}
 
       {!phone && (
       <div style={{ borderTop: "1px solid var(--line)", padding: 12, flex: "0 0 auto" }}>
+        {aboutBar}
         {tray}
         <div className="row">
           {attachButton}
@@ -435,17 +556,17 @@ export function AskPane({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                void send(input);
+                sendTyped();
               }
             }}
           />
-          <button
-            className="primary"
-            onClick={() => void send(input)}
-            disabled={busy || !canAsk || nothingToSend}
-          >
-            Ask
-          </button>
+          {busy ? (
+            <button onClick={() => stopper.current?.abort()}>Stop</button>
+          ) : (
+            <button className="primary" onClick={sendTyped} disabled={!canAsk || nothingToSend}>
+              Ask
+            </button>
+          )}
           {turns.length > 0 && (
             <button onClick={clear} disabled={busy}>
               Clear
@@ -483,8 +604,10 @@ function PhoneComposer({
   busy,
   input,
   boxRef,
+  aboutBar,
   onInput,
   onSend,
+  onStop,
 }: {
   turns: Turn[];
   connected: boolean;
@@ -493,13 +616,17 @@ function PhoneComposer({
   placeholder: string;
   attachButton: React.ReactNode;
   tray: React.ReactNode;
-  /** Off while a picture is attached: the chips ask about readings. */
+  /** Off while a picture is attached or a message replied to or changed: the
+   *  chips ask about something else. */
   showChips: boolean;
   busy: boolean;
   input: string;
   boxRef: React.RefObject<HTMLTextAreaElement>;
+  /** What the next message replies to, or which question it replaces. */
+  aboutBar: React.ReactNode;
   onInput: (text: string) => void;
   onSend: () => void;
+  onStop: () => void;
 }) {
   const chips: Suggestion[] = !connected || busy || !showChips
     ? []
@@ -525,6 +652,7 @@ function PhoneComposer({
           ))}
         </div>
       )}
+      {aboutBar}
       {tray}
       <div className="ask-compose-row">
         {attachButton}
@@ -545,14 +673,15 @@ function PhoneComposer({
             }
           }}
         />
-        <button
-          className="primary ask-send"
-          aria-label="Send"
-          onClick={onSend}
-          disabled={busy || !canSend}
-        >
-          {busy ? <span className="spin" /> : <span aria-hidden="true">↑</span>}
-        </button>
+        {busy ? (
+          <button className="ask-send" aria-label="Stop" onClick={onStop}>
+            <span aria-hidden="true" className="ask-stop" />
+          </button>
+        ) : (
+          <button className="primary ask-send" aria-label="Send" onClick={onSend} disabled={!canSend}>
+            <span aria-hidden="true">↑</span>
+          </button>
+        )}
       </div>
     </div>
   );

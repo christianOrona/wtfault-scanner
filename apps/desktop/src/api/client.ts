@@ -117,8 +117,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+const post = <T>(path: string, body?: unknown, signal?: AbortSignal) =>
+  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), signal });
 
 /** Where an export went. On a phone it is handed to the share sheet
  *  (`shared`) and `path` is inside the app, which is no use to a person. */
@@ -598,8 +598,11 @@ export const api = {
   inspect: (userRequest?: string) =>
     post<InspectResponse>("/agent/inspect", { request: userRequest ?? null }),
 
-  ask: (messages: { role: "user" | "assistant"; content: string; attachments?: WireAttachment[] }[]) =>
-    post<AgentChatResponse>("/agent/messages", { messages }),
+  /** Aborting `signal` stops the model too, not only the wait for it. */
+  ask: (
+    messages: { role: "user" | "assistant"; content: string; attachments?: WireAttachment[] }[],
+    signal?: AbortSignal,
+  ) => post<AgentChatResponse>("/agent/messages", { messages }, signal),
 
   // ---- providers ----
 

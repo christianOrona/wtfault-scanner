@@ -2675,6 +2675,9 @@ replayed from the client: the client is not the authority on what the vehicle
 said, and accepting tool results from it would be a way to put words in the
 core's mouth. The model re-reads what it needs.
 
+Closing the connection stops the turn: the model is asked nothing more. A read
+of the vehicle that has begun is finished first.
+
 ```json
 {
   "text": "That setting lives in your body control module. The change is below.",

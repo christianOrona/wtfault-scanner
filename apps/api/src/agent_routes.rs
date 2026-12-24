@@ -563,9 +563,18 @@ pub async fn messages(
     // way to put words in the core's mouth.
     let history: Vec<Message> = body.messages.iter().map(message_of).collect::<Result<_, _>>()?;
 
-    let mut sink = RecordingSink::default();
-    let (outcome, council) =
-        agent::run_chat_turn(&state, history, &mut sink).await.map_err(agent_error)?;
+    // On its own, so a person who stops waiting does not cut a read of the
+    // vehicle in half. This request is dropped with the connection, `_waiting`
+    // with it, and the turn ends at its next question to the model.
+    let (_waiting, wanted) = tokio::sync::watch::channel(());
+    let turn = tokio::spawn(async move {
+        let mut sink = RecordingSink::default();
+        let ended = agent::run_chat_turn(&state, history, wanted, &mut sink).await;
+        (ended, sink)
+    });
+    let (ended, sink) =
+        turn.await.map_err(|e| ApiError::internal(format!("the answer was cut short: {e}")))?;
+    let (outcome, council) = ended.map_err(agent_error)?;
 
     Ok(Json(json!({
         "text": outcome.text,

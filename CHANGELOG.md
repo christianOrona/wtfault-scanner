@@ -17,6 +17,11 @@ thing to do next, with no AI set up and no tab to pick.
   recorded as something the car reported. Where a picture was taken is removed
   before it is sent, and the first time, the app says where it is going.
   Automatic picks a free model that can see, and a model that cannot says so.
+- **Reply, edit, resend, copy and stop in *Ask*.** Reply says which answer you
+  mean. Editing or resending a question replaces it and what came after it, so
+  the assistant stops reading a wrong turn, and *Undo* brings that back. A
+  question that failed or was stopped has *Try again*. Stop ends the asking,
+  not only the waiting, and lets a read of the car finish first.
 - **A checkup that runs when you connect.** It names your car, asks every
   computer for its faults, and says what matters first, what it means and what
   to do. You can stop it. It asks every computer once a week and not while you

@@ -50,6 +50,13 @@ pub enum AgentError {
         detail: String,
     },
 
+    /// The person stopped waiting for the answer.
+    #[error("stopped before {provider} answered")]
+    Stopped {
+        /// Which provider.
+        provider: String,
+    },
+
     /// The provider answered, unhappily.
     #[error("{provider} answered HTTP {status}: {message}")]
     Api {
@@ -156,6 +163,7 @@ impl AgentError {
             AgentError::Unauthorized { .. } => "provider_unauthorized",
             AgentError::Unreachable { .. } => "provider_unreachable",
             AgentError::ConnectionLost { .. } => "provider_connection_lost",
+            AgentError::Stopped { .. } => "agent_stopped",
             AgentError::Api { .. } => "provider_error",
             AgentError::RateLimited { .. } => "provider_rate_limited",
             AgentError::DailyLimit { .. } => "provider_daily_limit",

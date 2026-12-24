@@ -105,7 +105,17 @@ async fn serve(app: Router) -> String {
 
 async fn answer(State(seen): State<Seen>, Json(body): Json<Value>) -> Json<Value> {
     let model = body["model"].clone();
+    // "keep reading" is answered slowly, and with a tool to run every time.
+    let keeps_reading = body["messages"].to_string().contains("keep reading");
     seen.lock().unwrap().push(body);
+    if keeps_reading {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        return Json(json!({"model": model, "usage": {},
+            "choices": [{"index": 0, "finish_reason": "tool_calls",
+                         "message": {"role": "assistant", "content": null, "tool_calls": [
+                             {"id": "c1", "type": "function",
+                              "function": {"name": "read_dtcs", "arguments": "{}"}}]}}]}));
+    }
     Json(json!({"model": model, "usage": {},
         "choices": [{"index": 0, "finish_reason": "stop",
                      "message": {"role": "assistant",
@@ -229,6 +239,27 @@ async fn eight_large_pictures_fit_in_one_request() {
     let (status, reply) =
         app.ask(json!([{"role": "user", "content": "look", "attachments": [video]}])).await;
     assert_eq!(status, 200, "{reply}");
+}
+
+/// Stop closes the connection, and that has to reach the model: a turn nobody
+/// waits for would go on spending the day's free requests.
+#[tokio::test]
+async fn stopping_asks_the_model_nothing_more() {
+    let app = App::start("auto:free").await;
+    let asked = json!({"messages": [{"role": "user", "content": "keep reading"}]});
+    let stopped = app
+        .client
+        .post(format!("{}/agent/messages", app.base))
+        .json(&asked)
+        .timeout(Duration::from_millis(800))
+        .send()
+        .await;
+    assert!(stopped.is_err(), "it was still working");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let by_then = app.seen.lock().unwrap().len();
+    assert!(by_then >= 2, "it was going round: {by_then}");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(app.seen.lock().unwrap().len(), by_then);
 }
 
 /// The page has to be able to say where a picture is about to go.
