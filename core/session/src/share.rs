@@ -27,6 +27,8 @@ const KNOWLEDGE: &[&str] = &[
     "dashboard_layouts",
     "checkups",
     "online_replies",
+    "chats",
+    "chat_turns",
 ];
 
 /// A recording, and what hangs off it. In an order that satisfies the foreign

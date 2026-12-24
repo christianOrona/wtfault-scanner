@@ -8,22 +8,29 @@ import { Glyph } from "./Instruments";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
-import type { AgentQuestion, AgentStatus, CouncilReport, ProposedChange, TraceEntry } from "../api/types";
+import type { AgentQuestion, AgentStatus, ChatInList, CouncilReport, ProposedChange, TraceEntry } from "../api/types";
 import { ChangeFlow } from "./ChangeFlow";
 import { ErrorBanner, Spinner } from "./primitives";
 import { PaneIntro } from "../explain";
 import { TraceList } from "./InspectPane";
-import { ActionMenu, Disclosure, Hint } from "./phone";
+import { ActionMenu, Disclosure, Hint, Sheet } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
+import { dateTime } from "./CompareSessions";
 import { MAX_PICTURES, picturesOf, toWire, type Attachment } from "../media/pictures";
 import { AttachButton, AttachmentTray, noticed, SentPictures } from "./AskPictures";
+import { PastChats } from "./PastChats";
 import { AboutBar, excerpt, MessageActions } from "./AskActions";
 
 interface Turn {
+  /** What it is kept as. */
+  id: string;
   role: "user" | "assistant";
   content: string;
   /** Photos or a video sent with it. Kept in this conversation only. */
   attachments?: Attachment[];
+  /** What was sent with it, when it comes from Past chats: "2 photos". The
+   *  pictures themselves are not kept. */
+  hadSent?: string;
   /** The part of an earlier answer this is about, when it was a reply. */
   replyTo?: string;
   trace?: TraceEntry[];
@@ -58,6 +65,27 @@ interface Again {
   attachments?: Attachment[];
 }
 
+/** An id nothing else has, for a chat or a turn. */
+function newId(kind: "chat" | "turn"): string {
+  const random = crypto.getRandomValues(new Uint8Array(12));
+  return `${kind}_${Array.from(random, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** Why a kept chat can only be read, or null when it can go on. */
+function whyNot(c: ChatInList): string | null {
+  if (c.can_continue) return null;
+  const about = `This chat is about ${c.car ? `your ${c.car}` : "another car"}`;
+  return c.car_unknown
+    ? `${about}, and the car that is connected has not been identified. You can read it here.`
+    : `${about}, and a different car is connected. You can read it here.`;
+}
+
+/** "a photo", "3 photos", "a video". */
+function sentWith(photos: number, videos: number): string | undefined {
+  const some = (n: number, one: string) => (n === 0 ? null : n === 1 ? `a ${one}` : `${n} ${one}s`);
+  return [some(photos, "photo"), some(videos, "video")].filter(Boolean).join(" and ") || undefined;
+}
+
 /** What is asked when a picture is sent with no words. */
 const JUST_LOOK = { photo: "What do you see in this photo?", video: "What do you see in this video?" };
 
@@ -76,7 +104,10 @@ function toMessages(turns: Turn[]) {
       role: t.role,
       content: t.replyTo
         ? `About this part of your earlier answer:\n"${t.replyTo}"\n\n${t.content}`
-        : t.content,
+        : t.hadSent
+          // Or it is asked about something it was never shown.
+          ? `${t.content}\n\n(${t.hadSent} came with this message and cannot be shown any more.)`
+          : t.content,
       ...(fits ? { attachments: t.attachments!.map(toWire) } : {}),
     };
   });
@@ -134,6 +165,10 @@ export function useConversation(connected: boolean) {
   const [before, setBefore] = useState<Turn[] | null>(null);
   /** Stops the answer being written. */
   const stopper = useRef<AbortController | null>(null);
+  /** What this conversation is kept as, once something was asked in it. */
+  const [chatId, setChatId] = useState<string | null>(null);
+  /** Why it cannot go on: it is about a car that is not known to be this one. */
+  const [otherCar, setOtherCar] = useState<string | null>(null);
   /** The seed already sent, so drawing the pane again does not resend it. */
   const seeded = useRef<number | null>(null);
   /** Goes up when a conversation ends, so a late answer to it is dropped. */
@@ -142,6 +177,8 @@ export function useConversation(connected: boolean) {
     ended.current += 1;
     stopper.current?.abort();
     setBefore(null);
+    setChatId(null);
+    setOtherCar(null);
     setTurns([]);
     setAttachments([]);
     setBusy(false);
@@ -154,7 +191,7 @@ export function useConversation(connected: boolean) {
   }, [connected, clear]);
   return {
     turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError,
-    before, setBefore, stopper, seeded, ended, clear,
+    before, setBefore, chatId, setChatId, otherCar, setOtherCar, stopper, seeded, ended, clear,
   };
 }
 
@@ -165,6 +202,7 @@ export function AskPane({
   onEvidence,
   onOpenSettings,
   onFinished,
+  car = null,
   seed,
 }: {
   agent: AgentStatus | null;
@@ -174,12 +212,17 @@ export function AskPane({
   onOpenSettings: () => void;
   /** A chat turn can scan the vehicle too, so the sidebar may be stale. */
   onFinished?: () => void;
+  /** The connected car's VIN, once it is known. */
+  car?: string | null;
   /** A conversation to start, from "Ask your mechanic" on the Codes screen.
    *  Sent once per id, as a new chat: it is about those codes, and what was
    *  said before about something else would only muddy the answer. */
   seed?: { id: number; text: string } | null;
 }) {
-  const { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, before, setBefore, stopper, seeded, ended } = conversation;
+  const { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, before, setBefore, chatId, setChatId, otherCar, setOtherCar, stopper, seeded, ended } = conversation;
+  /** The kept chats, and whether their list is open. */
+  const [past, setPast] = useState<ChatInList[]>([]);
+  const [listing, setListing] = useState(false);
   const [input, setInput] = useState("");
   /** The answer being replied to, or the question being changed. */
   const [about, setAbout] = useState<About | null>(null);
@@ -187,6 +230,26 @@ export function AskPane({
   const listRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const phone = useIsPhone();
+
+  // The list changes when something was answered, and what can be said about it
+  // ("this car") when a car comes or goes.
+  const refreshPast = useCallback(async () => {
+    try {
+      const { chats } = await api.chats();
+      setPast(chats);
+      return chats;
+    } catch {
+      // The pane works without it, and the list says so itself when opened.
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    if (busy) return;
+    void refreshPast().then((chats) => {
+      const open = chats?.find((c) => c.id === chatId);
+      if (open) setOtherCar(whyNot(open));
+    });
+  }, [busy, chatId, connected, car, listing, refreshPast, setOtherCar]);
 
   // Scroll the conversation itself to its end. `scrollIntoView` scrolls every
   // scrollable ancestor too, and on a phone that dragged the whole app shell -
@@ -239,9 +302,13 @@ export function AskPane({
     );
     const replyTo = from ? from.replyTo : typed && about?.kind === "reply" ? about.quote : undefined;
 
+    const chat = (!fresh && chatId) || newId("chat");
+    setChatId(chat);
+    if (fresh) setOtherCar(null);
+    const [questionId, answerId] = [newId("turn"), newId("turn")];
     const next: Turn[] = [
       ...history,
-      { role: "user", content: question, ...(replyTo ? { replyTo } : {}), ...(sending.length ? { attachments: sending } : {}) },
+      { id: questionId, role: "user", content: question, ...(replyTo ? { replyTo } : {}), ...(sending.length ? { attachments: sending } : {}) },
     ];
     // Its own answer is what asking again replaces. Anything later is more than
     // was asked for, so it can be brought back.
@@ -264,11 +331,19 @@ export function AskPane({
     const stop = new AbortController();
     stopper.current = stop;
     try {
-      const res = await api.ask(toMessages(next), stop.signal);
+      const res = await api.ask(toMessages(next), {
+        chat_id: chat,
+        question_id: questionId,
+        answer_id: answerId,
+        text: question,
+        reply_to: replyTo,
+        replaces: from ? turns.slice(from.index).map((t) => t.id) : [],
+      }, stop.signal);
       if (ended.current !== mine) return;
       setTurns([
         ...next,
         {
+          id: answerId,
           role: "assistant",
           content: res.text || "(the model returned nothing)",
           trace: res.trace,
@@ -291,6 +366,12 @@ export function AskPane({
 
   const askAgain = (i: number) => {
     const t = turns[i];
+    if (t.hadSent) {
+      // Without what it was about, the same question gets a guess.
+      edit(i);
+      setAttachProblem(`Add ${t.hadSent} again first. Photos and videos are not kept with a chat.`);
+      return;
+    }
     void send(t.content, undefined, false, { index: i, repeat: true, replyTo: t.replyTo, attachments: t.attachments });
   };
   const reply = (i: number) => {
@@ -306,6 +387,39 @@ export function AskPane({
     setAttachProblem(null);
     boxRef.current?.focus();
   };
+  /** Bring back what asking again took out, here and in the kept chat. */
+  const undo = () => {
+    if (!before) return;
+    const ids = (all: Turn[]) => all.map((t) => t.id);
+    const [show, hide] = [ids(before), ids(turns)];
+    if (chatId) {
+      void api.showTurns(chatId, show.filter((id) => !hide.includes(id)), hide.filter((id) => !show.includes(id)))
+        .then(refreshPast)
+        .catch((e) => setError(describeError(e)));
+    }
+    setTurns(before);
+    setBefore(null);
+    setError(null);
+  };
+  const openChat = async (id: string) => {
+    const kept = await api.chat(id);
+    clear();
+    setChatId(id);
+    setOtherCar(whyNot(kept));
+    setTurns(kept.turns.map((t) => ({
+      id: t.id,
+      role: t.role,
+      content: t.content,
+      ...(t.reply_to ? { replyTo: t.reply_to } : {}),
+      hadSent: sentWith(t.photos, t.videos),
+    })));
+    setListing(false);
+  };
+  const deleteChat = async (id: string) => {
+    await api.deleteChat(id);
+    if (id === chatId) clear();
+    await refreshPast();
+  };
   /** Drop the reply, or put back what was in the box before the edit. */
   function leaveAbout() {
     if (about?.kind === "edit") {
@@ -320,11 +434,12 @@ export function AskPane({
   const unanswered = !busy && turns[turns.length - 1]?.role === "user" ? turns.length - 1 : null;
 
   // Reading the vehicle needs one; looking at a picture does not, and neither
-  // does asking more about a picture already sent.
-  const canAsk = connected || attachments.length > 0 || turns.some((t) => t.attachments?.length);
+  // does asking more about what was already said.
+  const canAsk = !otherCar && (connected || attachments.length > 0 || turns.length > 0);
   const nothingToSend = !input.trim() && !attachments.length;
   const placeholder = connected
     ? "Ask about this vehicle…"
+    : turns.length ? "Ask more about this…"
     : canAsk ? "Ask about your picture…" : "Connect, or add a photo";
   const clear = () => { conversation.clear(); setAttachProblem(null); setAbout(null); setInput(""); };
   const aboutBar = <AboutBar about={about} onLeave={leaveAbout} />;
@@ -332,7 +447,7 @@ export function AskPane({
     <MessageActions
       from={t.role}
       text={t.content}
-      disabled={busy}
+      disabled={busy || !!otherCar}
       onEdit={() => edit(i)}
       onAgain={() => askAgain(i)}
       onReply={() => reply(i)}
@@ -353,6 +468,28 @@ export function AskPane({
       problem={attachProblem}
       onRemove={(id) => { setAttachments((all) => all.filter((a) => a.id !== id)); setAttachProblem(null); }}
     />
+  );
+  const pastChats = (
+    <PastChats chats={past} open={chatId} disabled={busy} onOpen={openChat} onDelete={deleteChat} />
+  );
+  /** Under an empty conversation: the way back into the last few. */
+  const recent = !turns.length && !listing && past.length > 0 && (
+    <div className="past-recent">
+      <h3>Pick up where you left off</h3>
+      {[...past].sort((a, b) => Number(b.this_car) - Number(a.this_car)).slice(0, 3).map((c) => (
+        <button key={c.id} className="menu-row" onClick={() => void openChat(c.id).catch((e) => setError(describeError(e)))}>
+          <span className="menu-label">{c.title || "A photo or video"}</span>
+          <span className="menu-detail">{[c.car, dateTime(c.updated_at)].filter(Boolean).join(" · ")}</span>
+        </button>
+      ))}
+      <button onClick={() => setListing(true)}><Glyph name="clock" size={18} />All past chats</button>
+    </div>
+  );
+  const aboutOther = otherCar && (
+    <div className="ask-other">
+      <span>{otherCar}</span>
+      <button onClick={clear}>New chat</button>
+    </div>
   );
   const looking = !!turns[turns.length - 1]?.attachments?.length;
 
@@ -391,17 +528,36 @@ export function AskPane({
             <ActionMenu
               items={[
                 {
-                  label: "New conversation",
-                  detail: "Clear this conversation and start again. Nothing on the vehicle changes.",
+                  label: "New chat",
+                  detail: "Start again. This one stays in Past chats.",
                   onSelect: clear,
                   disabled: busy,
+                },
+                {
+                  label: "Past chats",
+                  detail: "Open or delete one, about any car.",
+                  onSelect: () => setListing(true),
                 },
               ]}
             />
           )}
         </div>
       )}
-      <div ref={listRef} className="ask-list" style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
+      {phone && (
+        <Sheet open={listing} onClose={() => setListing(false)} title="Past chats" tall>{pastChats}</Sheet>
+      )}
+      {!phone && listing && (
+        <div className="ask-list past-pane" style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
+          <div className="card">
+            <div className="past-head">
+              <strong>Past chats</strong>
+              <button onClick={() => setListing(false)}>Back to the chat</button>
+            </div>
+            {pastChats}
+          </div>
+        </div>
+      )}
+      <div ref={listRef} hidden={!phone && listing} className="ask-list" style={{ flex: 1, overflowY: "auto", padding: 16, minHeight: 0 }}>
         <PaneIntro kind="concept" id="ask" />
         {!turns.length && phone && (
           <div className="ask-empty">
@@ -432,6 +588,8 @@ export function AskPane({
           </div>
         )}
 
+        {recent}
+
         {turns.map((t, i) => phone && t.role === "user" ? (
           // A question is a bubble on the right, the way every messaging app
           // draws the person's own side.
@@ -439,6 +597,7 @@ export function AskPane({
             <div className="ask-bubble-user">
               {t.replyTo && <div className="ask-quote">{t.replyTo}</div>}
               <SentPictures attachments={t.attachments} />{renderInline(t.content)}
+              {t.hadSent && <div className="ask-had">Sent with {t.hadSent}, not kept</div>}
             </div>
             {actions(t, i)}
           </div>
@@ -452,6 +611,7 @@ export function AskPane({
             {t.replyTo && <div className="ask-quote">{t.replyTo}</div>}
             <SentPictures attachments={t.attachments} />
             <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(t.content)}</div>
+            {t.hadSent && <div className="ask-had">Sent with {t.hadSent}, not kept</div>}
             {/* The change itself, where the request for it was answered. The
                 assistant chose which setting and which way; everything on the
                 card — bytes, checks, the button — comes from the core, read
@@ -506,7 +666,7 @@ export function AskPane({
         {!busy && !phone && <Suggestions turns={turns} connected={connected} busy={busy} onPick={send} />}
 
         <ErrorBanner error={error} />
-        {unanswered !== null && (
+        {unanswered !== null && !otherCar && (
           <div className="ask-unanswered">
             {!error && <span className="faint">No answer yet.</span>}
             <button className="primary" onClick={() => askAgain(unanswered)}><Glyph name="refresh" size={18} />Try again</button>
@@ -515,7 +675,7 @@ export function AskPane({
         {before && !busy && (
           <div className="ask-unanswered">
             <span className="faint">Asking that again took out what came after it.</span>
-            <button onClick={() => { setTurns(before); setBefore(null); setError(null); }}>Undo</button>
+            <button onClick={undo}>Undo</button>
           </div>
         )}
       </div>
@@ -533,7 +693,7 @@ export function AskPane({
           busy={busy}
           input={input}
           boxRef={boxRef}
-          aboutBar={aboutBar}
+          aboutBar={<>{aboutOther}{aboutBar}</>}
           onInput={setInput}
           onSend={sendTyped}
           onStop={() => stopper.current?.abort()}
@@ -542,6 +702,7 @@ export function AskPane({
 
       {!phone && (
       <div style={{ borderTop: "1px solid var(--line)", padding: 12, flex: "0 0 auto" }}>
+        {aboutOther}
         {aboutBar}
         {tray}
         <div className="row">
@@ -569,8 +730,11 @@ export function AskPane({
           )}
           {turns.length > 0 && (
             <button onClick={clear} disabled={busy}>
-              Clear
+              New chat
             </button>
+          )}
+          {(past.length > 0 || turns.length > 0) && !listing && (
+            <button onClick={() => setListing(true)}>Past chats</button>
           )}
         </div>
         {!!agent.council?.length && (

@@ -25,8 +25,8 @@ access for all of them, use Google's
 ## What is sent
 
 Everything the app has recorded: what it learned about each car, checkups, the
-names and dashboards you gave them, as-built files, NHTSA look-ups, and every
-recorded scan and drive. **VINs are included.** Google stores it as it stores
+names and dashboards you gave them, as-built files, NHTSA look-ups, your chats
+with your mechanic (without their photos), and every recorded scan and drive. **VINs are included.** Google stores it as it stores
 any file of yours; it is encrypted on the way, and not encrypted from Google.
 
 Never sent: API keys, provider settings, the report address, this sign-in.
@@ -41,6 +41,12 @@ Deleting it deletes nothing from the app: the next sync fills it again.
 
 Each is an ordinary WTFault database, compressed. *Import database* reads them
 once unpacked.
+
+A chat goes on from either device. One you delete is deleted on the others too,
+the next time they sync.
+
+**Keep every device up to date.** An older app cannot read what a newer one
+sends. It says which file it left out, and reads it once it is updated.
 
 ## How facts are merged
 

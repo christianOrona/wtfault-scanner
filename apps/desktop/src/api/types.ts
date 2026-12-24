@@ -1155,11 +1155,57 @@ export interface Reconciling {
   problem: string | null;
 }
 
+/** A kept chat, as the list shows it. */
+export interface ChatInList {
+  id: string;
+  /** The first question, shortened. */
+  title: string;
+  /** What the car is called. Null with none, or one that gave no VIN. */
+  car: string | null;
+  has_car: boolean;
+  /** It is about the car that is connected now. */
+  this_car: boolean;
+  /** False when another car is connected: the answer would be about that one. */
+  can_continue: boolean;
+  /** A car is connected and has not said which it is, yet or at all. */
+  car_unknown: boolean;
+  started_at: string;
+  updated_at: string;
+  questions: number;
+}
+
+/** A kept chat, with what was said. */
+export interface KeptChat extends ChatInList {
+  turns: {
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    reply_to: string | null;
+    /** How many were sent. They are not kept. */
+    photos: number;
+    videos: number;
+    tools: string[];
+    created_at: string;
+  }[];
+}
+
+/** How a question is to be kept. Ids are made here, so that an edit can say
+ *  what it replaces even when no answer ever came. */
+export interface KeepChat {
+  chat_id: string;
+  question_id: string;
+  answer_id: string;
+  text: string;
+  reply_to?: string;
+  replaces: string[];
+}
+
 export interface SyncReport {
   facts_received: number;
   decisions_received: number;
   vehicles_received: number;
   sessions_received: number;
+  chats_received: number;
   sessions_sent: number;
   knowledge_sent: boolean;
   recordings_waiting: number;

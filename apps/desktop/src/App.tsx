@@ -808,6 +808,7 @@ export default function App() {
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
                   onFinished={() => void refreshAfterAgent()}
+                  car={vin}
                   seed={askSeed}
                 />
               </div>

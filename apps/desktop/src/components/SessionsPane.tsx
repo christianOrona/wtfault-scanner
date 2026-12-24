@@ -495,7 +495,7 @@ function some(n: number, one: string): string {
 function isNothingNew(s: ImportSummary): boolean {
   return (
     !s.sessions_added && !s.sessions_extended && !s.vehicles_added && !s.captures_added &&
-    !s.findings_added && !s.findings_updated && !s.vehicle_records_taken
+    !s.findings_added && !s.findings_updated && !s.vehicle_records_taken && !s.chats_added
   );
 }
 
@@ -518,6 +518,7 @@ function importLines(s: ImportSummary): string[] {
   if (s.findings_updated) {
     out.push(`${some(s.findings_updated, "finding")} newer than the one here, which it replaces`);
   }
+  if (s.chats_added) out.push(`${some(s.chats_added, "chat")} with your mechanic`);
   if (s.captures_added) out.push(some(s.captures_added, "configuration capture"));
   if (s.vehicle_records_taken) {
     out.push(`${some(s.vehicle_records_taken, "vehicle record")} (as-built file or VIN lookup)`);

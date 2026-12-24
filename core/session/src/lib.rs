@@ -19,6 +19,7 @@
 
 #![warn(missing_docs)]
 
+pub mod chats;
 pub mod compare;
 pub mod import;
 pub mod ledger;
@@ -26,6 +27,7 @@ pub mod schema;
 pub mod share;
 pub mod store;
 
+pub use chats::{ChatPlace, ChatSummary, ChatTurn, NewTurn};
 pub use compare::{compare_sessions, FaultChange, FaultDelta, SessionComparison, SignalDelta};
 pub use import::{ImportSummary, SkippedSession};
 pub use ledger::{

@@ -136,7 +136,11 @@ them has to be inferred.
   with it, a video as still pictures without sound. Where and when they were
   taken, and on what, is removed first; what can be seen in them, such as a
   license plate, is not. They are kept in the open conversation only and are
-  never part of a report, a transcript or device sync.
+  never part of a report, a transcript or device sync. **The words of a chat
+  are kept** on the device, with the car they are about, until the person
+  deletes the chat in *Ask* → *Past chats*, and go to the provider again only
+  when that chat is continued. They are never part of a report or a
+  transcript.
 - **To OpenRouter, when the person has chosen it as the model provider**: the
   same data as for any hosted provider above, over HTTPS to `openrouter.ai`,
   which passes it on to whichever company serves the model. The VIN is withheld
@@ -179,7 +183,8 @@ them has to be inferred.
   → *Your devices*: everything the application has recorded, to a folder named
   WTFault, over HTTPS to `www.googleapis.com`. That includes **VINs**, what was
   learned about each vehicle, checkups, names and dashboards, as-built files,
-  and every recorded session. The screen says so before connecting. After that
+  the words of the person's chats with the assistant, and every recorded
+  session. The screen says so before connecting. After that
   it is sent and fetched by itself: after the application opens, every 15
   minutes while it is open, and after a vehicle is disconnected. **Sync by
   itself** in the same place turns that off, and **Disconnect this device** ends

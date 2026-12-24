@@ -17,6 +17,12 @@ thing to do next, with no AI set up and no tab to pick.
   recorded as something the car reported. Where a picture was taken is removed
   before it is sent, and the first time, the app says where it is going.
   Automatic picks a free model that can see, and a model that cannot says so.
+- **Your chats are kept.** They used to be gone when the app closed or the car
+  was disconnected. *Past chats* lists them, this car's first: open one, go on
+  with it, or delete it for good. They follow you to your other devices when
+  sync is on. Photos are not kept, and a chat about one car cannot go on with
+  another connected. **Update all your devices**: an older version cannot read
+  what this one syncs.
 - **Reply, edit, resend, copy and stop in *Ask*.** Reply says which answer you
   mean. Editing or resending a question replaces it and what came after it, so
   the assistant stops reading a wrong turn, and *Undo* brings that back. A

@@ -1313,6 +1313,24 @@ td .ask-mechanic { white-space: nowrap; font-size: 12px; padding: 4px 10px; }
 .ask-unanswered button { display: inline-flex; align-items: center; gap: 8px; }
 .ask-stop { display: block; width: 14px; height: 14px; border-radius: 3px; background: var(--text); }
 
+/* ---------- past chats ---------- */
+.past-chats-group h3, .past-recent h3 { margin: 14px 0 8px; font-size: 14px; font-weight: 600; color: var(--text-dim); }
+.past-chats-group:first-child h3 { margin-top: 0; }
+.past-chat { display: flex; align-items: stretch; gap: 6px; margin-bottom: 6px; }
+.past-chat .menu-row { flex: 1; min-width: 0; }
+.past-chat .menu-label, .past-recent .menu-label { overflow-wrap: anywhere; }
+.past-chat-off { flex: 0 0 auto; width: 48px; padding: 0; display: grid; place-items: center; color: var(--text-dim); }
+.past-chat-sure { margin-bottom: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.past-chat-sure .row { margin-top: 10px; gap: 8px; }
+.past-chat-sure button { min-height: 44px; }
+.past-recent { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.past-recent > button:last-child { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.past-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.ask-had { margin-top: 6px; font-size: 13px; color: var(--text-dim); }
+.ask-other { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 14px; color: var(--caution); }
+.ask-other span { flex: 1 1 200px; }
+.ask-other button { min-height: 44px; }
+
 /* ---------- photos and videos in Ask ---------- */
 .ask-attach { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto; }
 .ask-tray { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; }

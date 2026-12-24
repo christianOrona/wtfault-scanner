@@ -20,7 +20,7 @@ import type {
   Health, IdentifyData, Measurement, ModuleIdentity, ModuleRecord, PortsResponse,
   SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
   VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
-  AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
+  AgentStatus, InspectResponse, ChatResponse as AgentChatResponse, ChatInList, KeepChat, KeptChat,
   ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, KnownSubject, KnowledgeQuestions, Reconciling, SyncStatus, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport, CheckupRun,
 } from "./types";
 
@@ -330,6 +330,7 @@ export interface ImportSummary {
   findings_updated: number;
   findings_kept: number;
   vehicle_records_taken: number;
+  chats_added: number;
 }
 
 type WireAttachment = ReturnType<typeof toWire>;
@@ -601,8 +602,16 @@ export const api = {
   /** Aborting `signal` stops the model too, not only the wait for it. */
   ask: (
     messages: { role: "user" | "assistant"; content: string; attachments?: WireAttachment[] }[],
+    keep: KeepChat,
     signal?: AbortSignal,
-  ) => post<AgentChatResponse>("/agent/messages", { messages }, signal),
+  ) => post<AgentChatResponse>("/agent/messages", { messages, keep }, signal),
+
+  chats: () => request<{ chats: ChatInList[] }>("/chats"),
+  chat: (id: string) => request<KeptChat>(`/chats/${enc(id)}`),
+  deleteChat: (id: string) => request<{ deleted: boolean }>(`/chats/${enc(id)}`, { method: "DELETE" }),
+  /** Undo having asked something again. */
+  showTurns: (id: string, show: string[], hide: string[]) =>
+    post<{ done: boolean }>(`/chats/${enc(id)}/turns`, { show, hide }),
 
   // ---- providers ----
 

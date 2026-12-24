@@ -16,6 +16,7 @@
 pub mod agent;
 pub mod agent_routes;
 pub mod calibration_routes;
+pub mod chat_routes;
 pub mod checkup;
 pub mod error;
 pub mod garage_routes;

@@ -2427,6 +2427,40 @@ person by way of the model, and the model has no route to `write-gate` or
 
 ---
 
+### Past chats
+
+#### `GET /chats`
+
+Every kept chat, the last spoken in first. No VIN is in it.
+
+```json
+{ "chats": [ { "id": "chat_...", "title": "Why does it shake at 45?", "car": "2019 Ford F-250",
+  "has_car": true, "this_car": true, "can_continue": true, "car_unknown": false,
+  "started_at": "...", "updated_at": "...", "questions": 3 } ] }
+```
+
+`title` is the first question, shortened. `can_continue` is false while a car is
+connected that is not known to be this chat's; `car_unknown` says that is
+because it has not been identified.
+
+#### `GET /chats/{id}`
+
+The same, with `turns`: each `id`, `role`, `content`, `reply_to`, `photos`,
+`videos`, `model`, `tools` (names) and `created_at`. Turns that were replaced
+are left out.
+
+#### `DELETE /chats/{id}`
+
+Deletes every word of it, here and on the person's other devices when they next
+sync. `404` when there is none.
+
+#### `POST /chats/{id}/turns`
+
+`{ "show": ["turn_..."], "hide": ["turn_..."] }`: undoes having asked something
+again.
+
+---
+
 ### Sessions
 
 Session history is readable whether or not an adapter is connected.
@@ -2674,6 +2708,22 @@ says where each model runs in `provider.runs_on` (`this_machine`,
 replayed from the client: the client is not the authority on what the vehicle
 said, and accepting tool results from it would be a way to put words in the
 core's mouth. The model re-reads what it needs.
+
+`keep`, beside `messages`, keeps the new message and its answer in *Past chats*:
+
+```json
+{ "chat_id": "chat_6f1c...", "question_id": "turn_81aa...", "answer_id": "turn_c03e...",
+  "text": "What is leaking here?", "reply_to": null, "replaces": ["turn_...", "turn_..."] }
+```
+
+The client makes the ids up (8 to 64 letters, digits and `_`). `text` is what
+the person typed. `replaces` names the turns an edited question takes the place
+of. The question is kept before it is asked, so one nobody answers is still
+there. The core writes the answer itself, from what the model said. Pictures
+are never kept, only how many there were. `kept` in the reply is `true`, `false`
+when the chat has been deleted, or `null` without `keep`. A chat about a car
+goes on with that car or with none; with another connected, or one not
+identified, it is `409`.
 
 Closing the connection stops the turn: the model is asked nothing more. A read
 of the vehicle that has begun is finished first.

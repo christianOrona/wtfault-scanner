@@ -546,6 +546,9 @@ fn message_of(turn: &WireTurn) -> Result<Message, ApiError> {
 pub struct ChatBody {
     /// The conversation so far, oldest first, ending with the new user message.
     pub messages: Vec<WireTurn>,
+    /// How to keep the new message and its answer. Without it, neither is.
+    #[serde(default)]
+    pub keep: Option<crate::chat_routes::Keep>,
 }
 
 /// `POST /api/v1/agent/messages`
@@ -563,6 +566,16 @@ pub async fn messages(
     // way to put words in the core's mouth.
     let history: Vec<Message> = body.messages.iter().map(message_of).collect::<Result<_, _>>()?;
 
+    let mut kept = None;
+    if let (Some(keep), Some(new)) = (&body.keep, body.messages.last()) {
+        keep.check(&state).await?;
+        let photos =
+            new.attachments.iter().filter(|a| matches!(a, WireAttachment::Photo { .. })).count();
+        let videos = new.attachments.len() - photos;
+        // Before it is asked, so that one nobody answers is there to ask again.
+        kept = Some(keep.question(&state, photos as u32, videos as u32).await);
+    }
+
     // On its own, so a person who stops waiting does not cut a read of the
     // vehicle in half. This request is dropped with the connection, `_waiting`
     // with it, and the turn ends at its next question to the model.
@@ -570,9 +583,15 @@ pub async fn messages(
     let turn = tokio::spawn(async move {
         let mut sink = RecordingSink::default();
         let ended = agent::run_chat_turn(&state, history, wanted, &mut sink).await;
-        (ended, sink)
+        if let (Ok((outcome, _)), Some(keep), Some(true)) = (&ended, &body.keep, kept) {
+            let (text, tools) = as_kept(&outcome.text, &sink);
+            if !text.is_empty() {
+                kept = Some(keep.answer(&state, text, tools).await);
+            }
+        }
+        (ended, sink, kept)
     });
-    let (ended, sink) =
+    let (ended, sink, kept) =
         turn.await.map_err(|e| ApiError::internal(format!("the answer was cut short: {e}")))?;
     let (outcome, council) = ended.map_err(agent_error)?;
 
@@ -593,7 +612,32 @@ pub async fn messages(
         // Present only when a council answered: who sat, what each said, and
         // whether the text above is their merge or the lead's draft alone.
         "council": council,
+        // Whether it is in Past chats. Null when that was not asked for, false
+        // when the chat was deleted meanwhile, here or on another device.
+        "kept": kept,
     })))
+}
+
+/// An answer as it is kept: the words, with anything it asked the person at
+/// the end, and the names of the tools it used. Not what the tools returned:
+/// that is in the visit's recording, and this is what was said.
+fn as_kept(text: &str, sink: &RecordingSink) -> (String, Vec<String>) {
+    let mut words = text.trim().to_string();
+    let asked = agent::pending_question(sink);
+    if let Some(q) = asked.as_ref().and_then(|q| q["question"].as_str()) {
+        if !words.contains(q) {
+            words = format!("{words}\n\n{q}").trim().to_string();
+        }
+    }
+    let mut tools = Vec::new();
+    for e in &sink.events {
+        if let AgentEvent::ToolStarted { name, .. } = e {
+            if name != agent::ASK_THE_PERSON && !tools.contains(name) {
+                tools.push(name.clone());
+            }
+        }
+    }
+    (words, tools)
 }
 
 /// Render the run's events so the UI can show what the agent actually did.

@@ -91,6 +91,28 @@ impl App {
         self.post("/agent/messages", json!({ "messages": messages })).await
     }
 
+    async fn get(&self, path: &str) -> (u16, Value) {
+        let r = self.client.get(format!("{}{path}", self.base)).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap())
+    }
+
+    /// Ask as the page does, to be kept in `chat` as question and answer `n`.
+    async fn ask_kept(&self, chat: &str, n: u32, message: Value, replaces: &[&str]) -> Value {
+        let keep = json!({"chat_id": chat, "question_id": format!("turn_q_{n}"),
+                          "answer_id": format!("turn_a_{n}"), "text": message["content"],
+                          "replaces": replaces});
+        let body = json!({"messages": [message], "keep": keep});
+        let (status, reply) = self.post("/agent/messages", body).await;
+        assert_eq!(status, 200, "{reply}");
+        reply["kept"].clone()
+    }
+
+    async fn words(&self, chat: &str) -> Vec<String> {
+        let (_, c) = self.get(&format!("/chats/{chat}")).await;
+        let turns = c["turns"].as_array().cloned().unwrap_or_default();
+        turns.iter().map(|t| t["content"].as_str().unwrap().to_string()).collect()
+    }
+
     fn last_request(&self) -> Value {
         self.seen.lock().unwrap().last().expect("a model was asked").clone()
     }
@@ -270,4 +292,81 @@ async fn the_status_says_where_the_model_runs() {
         app.client.get(format!("{}/agent", app.base)).send().await.unwrap().json().await.unwrap();
     assert!(["this_machine", "your_network", "somebody_else"]
         .contains(&status["provider"]["runs_on"].as_str().unwrap()));
+}
+
+fn text(words: &str) -> Value {
+    json!({"role": "user", "content": words})
+}
+
+const ANSWER: &str = "In your photo this looks like a wet hose.";
+
+#[tokio::test]
+async fn a_chat_is_kept_without_its_photo_and_filed_under_the_car_that_comes() {
+    let app = App::start("auto:free").await;
+    assert_eq!(app.ask_kept("chat_one", 1, photo("What is this?"), &[]).await, true);
+    // Not asked for, not kept.
+    app.ask(json!([text("Something else")])).await;
+
+    let (_, list) = app.get("/chats").await;
+    let chats = list["chats"].as_array().unwrap();
+    assert_eq!(chats.len(), 1, "{list}");
+    assert_eq!(chats[0]["title"], "What is this?");
+    assert_eq!((&chats[0]["has_car"], &chats[0]["can_continue"]), (&json!(false), &json!(true)));
+    let (_, chat) = app.get("/chats/chat_one").await;
+    assert_eq!(
+        (&chat["turns"][0]["photos"], &chat["turns"][1]["role"]),
+        (&json!(1), &json!("assistant"))
+    );
+    assert_eq!(app.words("chat_one").await, ["What is this?", ANSWER]);
+    assert!(!chat.to_string().contains(&PHOTO_CLEAN[..12]), "the photo is not kept");
+
+    let connect = json!({"transport": "simulator", "scenario": "dpf_regen"});
+    assert_eq!(app.post("/adapter/connect", connect).await.0, 200);
+    app.post("/vehicles/identify", json!({})).await;
+    app.ask_kept("chat_one", 2, text("And on my truck?"), &[]).await;
+    let (_, list) = app.get("/chats").await;
+    let chat = &list["chats"][0];
+    assert_eq!((&chat["has_car"], &chat["this_car"]), (&json!(true), &json!(true)), "{chat}");
+    assert!(chat["car"].as_str().is_some_and(|c| !c.is_empty()), "{chat}");
+    assert!(chat.get("vin").is_none());
+}
+
+#[tokio::test]
+async fn a_question_asked_again_replaces_the_old_one_until_that_is_undone() {
+    let app = App::start("auto:free").await;
+    app.ask_kept("chat_one", 1, text("Wat?"), &[]).await;
+    app.ask_kept("chat_one", 2, text("What?"), &["turn_q_1", "turn_a_1"]).await;
+    assert_eq!(app.words("chat_one").await, ["What?", ANSWER]);
+    let undo = json!({"show": ["turn_q_1", "turn_a_1"], "hide": ["turn_q_2", "turn_a_2"]});
+    assert_eq!(app.post("/chats/chat_one/turns", undo).await.0, 200);
+    assert_eq!(app.words("chat_one").await, ["Wat?", ANSWER]);
+}
+
+#[tokio::test]
+async fn a_question_nobody_answered_is_still_there_to_ask_again() {
+    let app = App::start("auto:free").await;
+    let keep = json!({"chat_id": "chat_one", "question_id": "turn_q_1", "answer_id": "turn_a_1",
+                      "text": "keep reading"});
+    let stopped = app
+        .client
+        .post(format!("{}/agent/messages", app.base))
+        .json(&json!({"messages": [text("keep reading")], "keep": keep}))
+        .timeout(Duration::from_millis(700))
+        .send()
+        .await;
+    assert!(stopped.is_err());
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(app.words("chat_one").await, ["keep reading"]);
+}
+
+#[tokio::test]
+async fn a_deleted_chat_is_gone_and_what_is_asked_in_it_is_still_answered() {
+    let app = App::start("auto:free").await;
+    app.ask_kept("chat_one", 1, text("Hello?"), &[]).await;
+    let url = format!("{}/chats/chat_one", app.base);
+    assert_eq!(app.client.delete(&url).send().await.unwrap().status(), 200);
+    assert_eq!(app.client.delete(&url).send().await.unwrap().status(), 404);
+    assert_eq!(app.get("/chats/chat_one").await.0, 404);
+    assert_eq!(app.ask_kept("chat_one", 2, text("Still there?"), &[]).await, false);
+    assert_eq!(app.get("/chats").await.1["chats"], json!([]));
 }
