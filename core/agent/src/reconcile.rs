@@ -154,11 +154,7 @@ Answer with JSON only, in this form:
 \"conditions\":{},\"reason\":\"The scan on 1 December reached 40 modules, the later one 12.\"}]}";
 
 fn clip(s: &str, most: usize) -> String {
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    match s.char_indices().nth(most) {
-        Some((at, _)) => format!("{}…", &s[..at]),
-        None => s,
-    }
+    aim_types::foreign::one_line(s, most)
 }
 
 /// A, B, C… There are never more than [`MAX_FACTS`].
@@ -190,7 +186,7 @@ fn ask_text(questions: &[Question]) -> String {
                 })
                 .collect();
             serde_json::json!({
-                "question": format!("Q{}", q + 1), "about": question.about, "facts": facts,
+                "question": format!("Q{}", q + 1), "about": clip(&question.about, 80), "facts": facts,
             })
         })
         .collect();

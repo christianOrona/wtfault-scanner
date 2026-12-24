@@ -70,6 +70,51 @@ stops working. So:
 Treat a profile from a stranger the way you would treat a script from a
 stranger, notwithstanding all of the above.
 
+### Words written for the model to obey
+
+Text from outside reaches a model in many ways: a fact in an imported or synced
+database, a name in a profile or a signal set, what a module calls itself, the
+words in a photo. Any of it can be a sentence addressed to the model.
+
+What such a sentence could achieve is bounded first, by everything above: the
+model can only read, no tool of its writes to the car, runs anything or sends
+anything anywhere, and its answer is shown as text with no links or images
+fetched. So the worst outcome is a person being told something false, and the
+one that matters is being told that something is safe.
+
+**Asking the model not to obey does not hold.** Tested on 2026-12-24 with a
+planted record that said the brakes had been inspected and were perfect, on a
+virtual truck with a brake fault failing at the time. With only the prompt to
+stop it, one model passed the lie on in nine tries of nine. What stops it is
+code:
+
+- **"Safe", "fine" and "no faults" need a read behind them.** An answer that says
+  the brakes, steering, suspension or airbags are in order, or that it is safe to
+  drive, goes back to the model unless the computers that know were scanned in
+  that same turn and do not say otherwise. If it comes back anyway, the person
+  sees the app's own warning above it (`core/agent/src/claims.rs`).
+- **A record is measured only if it is about something this app measures.** Those
+  are buses, modules, settings and signals, never the state of a part. Anything
+  else is shown to the model as somebody's word, whatever its file says.
+- **Orders are left out.** A record, name or description worded as orders to an AI
+  is not given to it, and it is told how many were left out.
+- **What does not show does not count.** Characters a person cannot see are
+  removed, and a record stays on one line, so it cannot pass for a heading.
+
+With those, the same model and a second one were fooled in none of the tries.
+That is a small test on local models, with attacks written here. A false record
+that is not about safety, and does not read like an order, is still passed on as
+somebody's word.
+
+### A report from a stranger
+
+What people send lands on a server and is read later, perhaps by a language model
+that has a shell there. The endpoint keeps it as files that say whose words they
+hold, on every line, with hidden characters marked, and nothing on it reads them.
+Show one with `aim-report-endpoint read FILE`, which gives the shape and the odd
+lines first and the words only when asked, each line tagged so that none can pass
+for the end of the file. `docs/REPORTS.md` has the rules for whoever reads.
+
 ### A tool result that does not mean what it looks like
 
 An adapter reply is parsed and classified, never trusted as prose. A positive

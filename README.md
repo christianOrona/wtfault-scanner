@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/21eae0df-2827-42c1-aaa1-b24b397f2591
 
 | It checks the car by itself | Show it a photo | Watch it live |
 |:---:|:---:|:---:|
-| <img src="docs/screenshots/phone/check.png" alt="The checkup of a 2019 Ford F-250: five active problems, the worst first, and a What to do button" width="250"> | <img src="docs/screenshots/phone/ask.png" alt="A photo of a check engine light sent to the mechanic, who says it is solid rather than flashing, so driving home is fine" width="250"> | <img src="docs/screenshots/phone/live-running.png" alt="Four live gauges on a phone: engine speed, road speed, coolant and load" width="250"> |
+| <img src="docs/screenshots/phone/check.png" alt="The checkup of a 2019 Ford F-250: five active problems, the worst first, and a What to do button" width="250"> | <img src="docs/screenshots/phone/ask.png" alt="A photo of a check engine light sent to the mechanic, who says what it is and offers to scan the car for the reason" width="250"> | <img src="docs/screenshots/phone/live-running.png" alt="Four live gauges on a phone: engine speed, road speed, coolant and load" width="250"> |
 
 - 🔌 **One answer, no AI needed.** Every computer's faults, worst first, and what to do next.
 - 📸 **Ask your mechanic.** In your own words, with a photo or a short video. It reads the car to answer, and remembers the chat.
