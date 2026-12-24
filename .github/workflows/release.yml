@@ -187,7 +187,7 @@ jobs:
           # The Google client that syncing between devices signs in with, compiled
           # into the app. Unset, the app says sync is not set up and takes a
           # person's own client in Settings. See docs/SYNC.md.
-          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID }}
+          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID || secrets.AIM_GOOGLE_CLIENT_ID }}
           AIM_GOOGLE_CLIENT_SECRET: ${{ secrets.AIM_GOOGLE_CLIENT_SECRET }}
         run: npx tauri build --no-bundle --ci -- --locked
 
@@ -448,7 +448,7 @@ jobs:
           # The Google client that syncing between devices signs in with, compiled
           # into the app. Unset, the app says sync is not set up and takes a
           # person's own client in Settings. See docs/SYNC.md.
-          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID }}
+          AIM_GOOGLE_CLIENT_ID: ${{ vars.AIM_GOOGLE_CLIENT_ID || secrets.AIM_GOOGLE_CLIENT_ID }}
           AIM_GOOGLE_CLIENT_SECRET: ${{ secrets.AIM_GOOGLE_CLIENT_SECRET }}
         run: npx tauri android build --apk --target aarch64 --target armv7 --ci
 

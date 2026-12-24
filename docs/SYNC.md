@@ -92,7 +92,7 @@ Then either type both into the app on **each** device, or build them in:
 
 - **Releases:** in the GitHub repository, *Settings* → *Secrets and variables* →
   *Actions*, set the variable `AIM_GOOGLE_CLIENT_ID` and the secret
-  `AIM_GOOGLE_CLIENT_SECRET`.
+  `AIM_GOOGLE_CLIENT_SECRET`. The ID works saved as a secret too.
 - **A build of your own:** set the environment variables of the same names when
   building, or when starting the app.
 
