@@ -198,9 +198,15 @@ them has to be inferred.
   connected Drive it happens only when the person presses **Sort out with AI**.
 
 Problem reports, what a vehicle taught and transcripts go to **one report address**: the one the person saved in
-Settings, or otherwise the one the application was started or built with. With
-no address there are no Send buttons. Whoever runs that address receives what
-is sent. It is sent over HTTPS, with two exceptions: an address on the same
+Settings, or otherwise the one the application was started or built with.
+**Releases from 0.9.1 on are built with `https://reports.christianorona.com`**, a
+server run by the project's owner at home and reached through Cloudflare, which
+passes it on. Only the owner can read what arrives there. It is used to fix the
+app, may be read with the help of an AI model, and a recording may become one of
+the project's public tests. It is kept until the owner deletes it: to have
+something deleted, open an issue with the reference shown after sending. A build
+with no address has no Send buttons. Whoever runs an address receives what is
+sent. It is sent over HTTPS, with two exceptions: an address on the same
 computer, and, only if the person turns on **Allow an address on my own network
 without HTTPS**, an address on their own network. What is sent to the second is
 not encrypted on the way, and the application says so beside the address and

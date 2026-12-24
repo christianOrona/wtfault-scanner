@@ -71,9 +71,10 @@ person's record from a service they signed in to, and it is never shared
 
 ## Giving the app an address
 
-Sending is optional, and off until the app has somewhere to send to. With no
-address there are no Send buttons, and nothing leaves except as a file the
-person saves.
+Sending is always a button somebody presses. Releases from 0.9.1 on come with the
+project's own address, `https://reports.christianorona.com`, and the button names
+it. A build with no address has no Send buttons, and nothing leaves it except as
+a file the person saves.
 
 The address is a setting: *Settings* → *Sending what you share*. Type the
 address of a report endpoint and save it; *Remove* restores the runtime or build default, if any. It is

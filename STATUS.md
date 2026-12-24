@@ -522,9 +522,6 @@ Needs the vehicle or the owner (steps in `docs/AT-THE-CAR.md`):
 - #65 repeat the OpenRouter inspection on the F-250 with the fixes above. The
   first ran on 2026-12-21. Rotation and the daily cap are still tested only
   against a fake OpenRouter.
-- #50 run the report endpoint on Jarvis (Cloudflare Tunnel or Traefik files
-  ready in `apps/report-endpoint/`), then save the address in Settings or set the `AIM_REPORT_ENDPOINT`
-  repository variable and build a release.
 - A way to sign releases, then #48's unattended install. The SignPath
   Foundation route did not go ahead (#62 is closed), and none is chosen yet.
 - Pre-CAN support has only met the simulator; the first K-line or J1850 car
@@ -655,11 +652,15 @@ Honest gaps, in the order they matter.
   machine without one the key stays in the settings file in plain text, and the
   Settings screen says so against that key rather than leaving anyone to assume
   otherwise.
-- **A release has no address for problem reports.** Send posts the report, with
-  identifiers withheld by default, to an address compiled into the build or saved
-  in Settings. The owner's own endpoint has received them since 2026-12-22
-  (`apps/report-endpoint`); no release is built with its address, so Send stays
-  hidden until one is saved.
+- **Problem reports have only come from the owner.** Releases send them to the
+  owner's server from 0.9.1 on, when somebody presses Send. It has run since
+  2026-12-22 and nobody else has used it yet, so how it holds up to strangers is
+  known from tests: what it refuses, and that a report written to give an AI
+  orders is kept and shown as a stranger's words.
+- **A false record that is not about safety is still passed on.** The assistant no
+  longer calls a car safe on the strength of a record, and orders planted in one
+  are left out (`docs/SECURITY.md`). A plain lie about something else reaches the
+  person as somebody's word.
 
 ## Permanently out of scope
 

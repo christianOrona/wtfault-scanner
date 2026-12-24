@@ -15,7 +15,7 @@ name = "aim-report-endpoint"
 path = "src/main.rs"
 
 [dependencies]
-aim-types = { version = "0.9.0", path = "../../core/types" }
+aim-types = { version = "0.9.1", path = "../../core/types" }
 axum = "0.8.7"
 clap = { version = "4.5.53", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }

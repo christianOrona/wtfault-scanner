@@ -3,7 +3,19 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
-## [Unreleased]
+## [0.9.1] — 2026-12-24
+
+You can send a problem report without setting anything up, and your assistant has
+to look before it says your car is safe.
+
+### Added
+
+- **Send a problem report with one button.** *Send* used to be hidden until you
+  typed in an address. Now it goes to the project's own server, and the button
+  says so. Nothing is ever sent by itself. You see the exact text first, with
+  VINs and your name taken out unless you choose to leave them in. A session you
+  send always has its VIN replaced. *Settings* → *Sending what you share* takes
+  another address if you would rather use your own.
 
 ### Changed
 

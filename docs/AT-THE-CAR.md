@@ -154,7 +154,3 @@ needs touching while the vehicle moves.
   7. Android: steps 2 to 5 again in the emulator or on the phone.
 - **Signing** is not decided: the SignPath Foundation route did not go ahead
   (#62, closed). #48's unattended install waits on whichever is chosen.
-- **The report endpoint (#50)** is built (`apps/report-endpoint`, see
-  `docs/REPORTS.md`) and needs somewhere to run. Its address then goes in
-  *Settings* → *Sending what you share*, or into a release through
-  `AIM_REPORT_ENDPOINT`.
