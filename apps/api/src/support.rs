@@ -335,7 +335,25 @@ pub fn endpoint_place(address: &str) -> Option<EndpointPlace> {
 /// person's own network as well, which is the one case where a report leaves
 /// the machine unencrypted and so is never the default.
 pub fn acceptable_endpoint(configured: &str, your_network: bool) -> Option<String> {
-    let url = reqwest::Url::parse(configured.trim()).ok()?;
+    let address = configured.trim();
+    if address.len() > 2048
+        || configured.chars().any(char::is_control)
+        || address.contains('\\')
+        || address.contains(char::is_whitespace)
+        || !address.split_once("://").is_some_and(|(_, rest)| {
+            !rest.starts_with('/') && !rest.split('/').next().unwrap_or("").contains('@')
+        })
+    {
+        return None;
+    }
+    let url = reqwest::Url::parse(address).ok()?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
     let ok = match (url.scheme(), endpoint_place(configured)?) {
         ("https", _) => true,
         ("http", EndpointPlace::ThisMachine) => true,
@@ -555,7 +573,11 @@ async fn post_to_endpoint(
         "platform": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         field: text,
     });
-    let client = match reqwest::Client::builder().timeout(patience).build() {
+    let client = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(patience)
+        .build()
+    {
         Ok(c) => c,
         Err(e) => return failed(format!("could not prepare the request: {e}")),
     };
@@ -644,51 +666,54 @@ pub fn report(choice: &ReportChoice) -> SupportReport {
 /// configuration, so there is nothing a caller can point it at.
 pub fn reveal_logs() -> Result<String, String> {
     let paths = paths().ok_or_else(|| String::from("this build is not keeping logs on disk"))?;
-    let dir = &paths.log_dir;
-
-    #[cfg(target_os = "windows")]
-    let command = ("explorer.exe", dir.as_os_str().to_os_string());
-    #[cfg(target_os = "macos")]
-    let command = ("open", dir.as_os_str().to_os_string());
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let command = ("xdg-open", dir.as_os_str().to_os_string());
-
-    // Explorer answers 1 for a perfectly successful open, so the exit status is
-    // not worth reading; failing to start the program at all is the real error.
-    std::process::Command::new(command.0)
-        .arg(command.1)
-        .spawn()
-        .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+    let dir = std::path::absolute(&paths.log_dir).map_err(|e| e.to_string())?;
+    if !dir.is_dir() {
+        return Err("log folder is unavailable".into());
+    }
+    opener()?.arg(&dir).spawn().map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
 
     Ok(dir.display().to_string())
 }
 
-/// The only places this app will open a browser at: its own project pages, its
-/// author's profile, and the two Google pages a sync needs: where a code is
-/// typed in, and where access is taken away.
-const OPENABLE: [&str; 4] = [
-    "https://github.com/christianOrona/wtfault-scanner",
-    "https://www.linkedin.com/in/",
-    "https://www.google.com/device",
-    "https://myaccount.google.com/connections",
-];
+// The operating system environment is trusted. Never search PATH or the
+// current working directory for system utilities.
+pub(crate) fn windows_root() -> Result<PathBuf, String> {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| "missing Windows system directory".into())
+}
 
-/// Whether `url` is one of the app's own links, written plainly.
-///
-/// The check is a prefix and an alphabet. The prefix keeps this from being a
-/// way to send a browser anywhere; the alphabet keeps the string from being
-/// anything but an address when it is handed to another program.
+fn opener() -> Result<std::process::Command, String> {
+    #[cfg(windows)]
+    let program = windows_root()?.join("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let program = "/usr/bin/open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "/usr/bin/xdg-open";
+    Ok(std::process::Command::new(program))
+}
+
+/// Only canonical HTTPS links. Reject path normalization (including dot
+/// segments), escape sequences, credentials, ports and extra arguments.
 pub fn is_openable(url: &str) -> bool {
-    let plain = url
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/' | b':'));
-    let ours = OPENABLE.iter().any(|p| {
-        // The prefix, then nothing or a path under it: not a longer host or
-        // account that merely starts the same way.
-        url.strip_prefix(p)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || p.ends_with('/'))
-    });
-    plain && ours && url.len() <= 200
+    if url.len() > 200 || !url.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/:".contains(&b))
+    {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    if parsed.scheme() != "https" || parsed.as_str() != url {
+        return false;
+    }
+    let project = "https://github.com/christianOrona/wtfault-scanner";
+    url == project
+        || url.strip_prefix(project).is_some_and(|rest| rest.starts_with('/'))
+        || matches!(
+            url.trim_end_matches('/'),
+            "https://www.linkedin.com/in/christian-orona-30957335"
+                | "https://www.google.com/device"
+                | "https://myaccount.google.com/connections"
+        )
 }
 
 /// Open one of the app's own links in the person's default browser.
@@ -702,19 +727,7 @@ pub fn open_link(url: &str) -> Result<(), String> {
         return Err(String::from("that is not one of this app's own links"));
     }
 
-    #[cfg(target_os = "windows")]
-    let program = "explorer.exe";
-    #[cfg(target_os = "macos")]
-    let program = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let program = "xdg-open";
-
-    // Explorer answers 1 for a successful open; only failing to start counts.
-    std::process::Command::new(program)
-        .arg(url)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("cannot open a browser: {e}"))
+    opener()?.arg(url).spawn().map(|_| ()).map_err(|e| format!("cannot open a browser: {e}"))
 }
 
 #[cfg(test)]
@@ -734,6 +747,10 @@ mod tests {
             assert!(is_openable(ok), "{ok}");
         }
         for no in [
+            "https://github.com/christianOrona/wtfault-scanner/../../evil",
+            "https://www.linkedin.com/in/other/",
+            "https://www.google.com/device/other",
+            "https://github.com/christianOrona/wtfault-scanner/%2e%2e",
             "https://example.com/",
             "https://www.google.com/search",
             "https://www.google.com/devices-evil",
@@ -825,6 +842,16 @@ mod tests {
 
     #[test]
     fn an_endpoint_must_be_https_unless_it_is_this_machine() {
+        for bad in [
+            "https://user:pass@example.org",
+            "https://example.org/?redirect=x",
+            "https://example.org/#fragment",
+            "https://example.\norg",
+            "https:\\example.org",
+        ] {
+            assert!(acceptable_endpoint(bad, true).is_none(), "{bad}");
+        }
+        assert!(Path::new(opener().unwrap().get_program()).is_absolute());
         assert_eq!(acceptable_endpoint("http://example.com", false), None);
         assert_eq!(
             acceptable_endpoint("https://reports.example.com/", false).as_deref(),

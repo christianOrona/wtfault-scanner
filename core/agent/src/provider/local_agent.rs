@@ -83,10 +83,10 @@ impl LocalAgentProvider {
         {
             Some((p, _)) => Ok(p),
             None => Err(self.fail(match &self.executable {
-                Some(p) => format!("no executable at {p}. Check the path in Settings."),
+                Some(p) => format!("No trusted installation at {p}. Check the path in Settings."),
                 None => format!(
                     "{} is not installed, or it is somewhere this app does not look. Install it \
-                     and sign in, or set the full path to it in Settings.",
+                     and sign in, then add its folder to PATH.",
                     self.kind.label()
                 ),
             })),
@@ -95,6 +95,9 @@ impl LocalAgentProvider {
 
     /// Run the CLI once and return the text of its reply.
     async fn ask(&self, prompt: String) -> Result<(String, Usage), AgentError> {
+        if !local_agents::valid_model(&self.model) {
+            return Err(self.fail("invalid local agent model identifier"));
+        }
         let program = self.program().await?;
         let n = self.calls.fetch_add(1, Ordering::Relaxed);
         let dir = ScratchDir::new(&self.id, n)
@@ -102,6 +105,7 @@ impl LocalAgentProvider {
         let output_file = dir.path.join("answer.txt");
         let model = Some(self.model.as_str());
         let invocation = Invocation {
+            kind: self.kind,
             program,
             args: self.kind.args(model, &dir.path, &output_file),
             stdin: prompt,
@@ -322,7 +326,7 @@ impl ScratchDir {
         let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
         let path = std::env::temp_dir()
             .join(format!("wtfault-agent-{safe}-{}-{n}-{nanos}", std::process::id()));
-        std::fs::create_dir_all(&path)?;
+        std::fs::create_dir(&path)?;
         Ok(ScratchDir { path })
     }
 }
@@ -354,6 +358,9 @@ mod tests {
 
     #[async_trait::async_trait]
     impl CliRunner for FakeCli {
+        fn installations(&self, _: LocalAgentKind) -> Vec<PathBuf> {
+            vec![std::env::current_exe().unwrap()]
+        }
         async fn run(&self, inv: Invocation) -> std::io::Result<Finished> {
             let mut r = self.replies.lock().unwrap();
             self.seen.lock().unwrap().push(inv.clone());
@@ -495,6 +502,9 @@ mod tests {
         struct SignedOut;
         #[async_trait::async_trait]
         impl CliRunner for SignedOut {
+            fn installations(&self, _: LocalAgentKind) -> Vec<PathBuf> {
+                vec![std::env::current_exe().unwrap()]
+            }
             async fn run(&self, inv: Invocation) -> std::io::Result<Finished> {
                 Ok(match inv.args.first().map(String::as_str) {
                     Some("--version") => {

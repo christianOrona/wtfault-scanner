@@ -19,9 +19,9 @@
 //! least one required. Both come from responses other than the download, so a
 //! download cut short, corrupted or swapped on the way is caught; neither
 //! survives the release itself being replaced, because whoever can do that
-//! can rewrite them too. That is what a code signature is for, and this build
-//! is unsigned; it is worth saying so plainly rather than implying a chain of
-//! trust that does not exist.
+//! can rewrite them too. A separate Ed25519 key pinned at build time
+//! authenticates the release tag, installer name and exact file digest.
+//! Recheck the signed digest under a Windows sharing lock through spawn.
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -39,7 +39,8 @@ const REPO: &str = "christianOrona/wtfault-scanner";
 /// every real download while passing a test suite full of CDN URLs. Measured
 /// on 2026-09-11: the 0.3.1 banner offered 0.3.2, the person pressed the
 /// button, and the app refused its own installer.
-const ALLOWED_HOSTS: [&str; 3] = ["github.com", "api.github.com", "objects.githubusercontent.com"];
+const ALLOWED_HOSTS: [&str; 3] =
+    ["api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 
 /// How long to stay alive after starting the installer.
 ///
@@ -202,10 +203,10 @@ fn is_newer(latest: &str, current: &str) -> bool {
 ///
 /// Only the Windows installer can. On Android an update is an APK, and Android
 /// installs one only through its own prompt, from the release page.
-const SELF_INSTALL: bool = !cfg!(target_os = "android");
+const SELF_INSTALL: bool = cfg!(windows);
 
 const NOT_HERE: &str =
-    "this app cannot install updates itself on this platform; install the new version from the      release page";
+    "this app cannot install updates itself on this platform; install the new version from the release page";
 
 /// The Windows installer among a release's assets.
 fn installer(assets: &[Asset]) -> Option<Asset> {
@@ -217,21 +218,71 @@ fn installer(assets: &[Asset]) -> Option<Asset> {
 }
 
 fn host_allowed(url: &str) -> bool {
-    let rest = match url.strip_prefix("https://") {
-        Some(r) => r,
-        None => return false,
-    };
-    let host = rest.split('/').next().unwrap_or("");
-
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || url.contains('\\')
+    {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else { return false };
     // On `github.com` the host alone is not enough. Anyone can publish a
     // release on github.com, so a bare host check there would accept an
     // installer from any repository on the site. The path has to be this
     // project's own releases — which costs nothing, because that is the only
     // shape GitHub ever produces for our assets.
     if host == "github.com" {
-        return url.starts_with(&format!("https://github.com/{REPO}/releases/download/"));
+        return parsed.path().starts_with(&format!("/{REPO}/releases/download/"));
     }
-    ALLOWED_HOSTS.contains(&host) || host.ends_with(".githubusercontent.com")
+    ALLOWED_HOSTS.contains(&host)
+}
+
+fn update_key(pin: Option<&str>) -> Result<[u8; 32], String> {
+    let hex =
+        pin.filter(|s| is_sha256_hex(s)).ok_or("no valid update signing key in this build")?;
+    let mut key = [0; 32];
+    for (byte, pair) in key.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+    }
+    Ok(key)
+}
+
+const PIN: Option<&str> = option_env!("WTFAULT_UPDATE_PUBLIC_KEY");
+
+fn signature_asset<'a>(assets: &'a [Asset], name: &str) -> Result<&'a Asset, String> {
+    let file = format!("{name}.sig");
+    let mut matches = assets.iter().filter(|a| a.name == file);
+    let asset = matches.next().ok_or("missing installer signature")?;
+    if matches.next().is_some() || asset.size != 64 || !host_allowed(&asset.browser_download_url) {
+        return Err("invalid installer signature asset".into());
+    }
+    Ok(asset)
+}
+
+// Keep the format in sync with scripts/sign-update.mjs.
+fn authenticate(
+    key: &[u8; 32],
+    tag: &str,
+    name: &str,
+    digest: &str,
+    signature: &[u8],
+) -> Result<(), String> {
+    let message = format!("wtfault-update-v1\n{tag}\n{name}\n{digest}\n");
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+        .verify(message.as_bytes(), signature)
+        .map_err(|_| "installer signature verification failed".into())
+}
+
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() < 5 && host_allowed(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            attempt.error("unexpected update redirect")
+        }
+    })
 }
 
 /// Ask GitHub whether there is a newer release.
@@ -241,6 +292,7 @@ fn host_allowed(url: &str) -> bool {
 /// an error that colours the whole screen red.
 pub async fn check() -> UpdateStatus {
     let client = match reqwest::Client::builder()
+        .redirect(redirects())
         .timeout(Duration::from_secs(15))
         .user_agent(format!("wtfault-scanner/{}", current_version()))
         .build()
@@ -285,7 +337,7 @@ pub async fn check() -> UpdateStatus {
             size: None,
             error: newer.then(|| {
                 format!(
-                    "{} is out. This app cannot install it itself here: open the release page and                      install the APK from it.",
+                    "{} is out. This app cannot install it itself here: open the release page to update.",
                     release.tag_name
                 )
             }),
@@ -293,17 +345,25 @@ pub async fn check() -> UpdateStatus {
     }
 
     let asset = installer(&release.assets);
+    let newer = is_newer(&release.tag_name, current_version());
+    let error = if newer {
+        asset
+            .as_ref()
+            .ok_or_else(|| "no Windows installer attached".to_string())
+            .and_then(|a| signature_asset(&release.assets, &a.name))
+            .and_then(|_| update_key(PIN))
+            .err()
+    } else {
+        None
+    };
     UpdateStatus {
         current: current_version().to_string(),
-        update_available: is_newer(&release.tag_name, current_version()) && asset.is_some(),
+        update_available: newer && error.is_none(),
         latest: Some(release.tag_name.clone()),
         notes: release.body.clone(),
         url: release.html_url.clone(),
         size: asset.as_ref().map(|a| a.size),
-        error: asset.is_none().then(|| {
-            "the newest release has no Windows installer attached, so there is nothing to install"
-                .to_string()
-        }),
+        error,
     }
 }
 
@@ -320,7 +380,7 @@ pub enum Stage {
     Idle,
     /// Fetching the installer.
     Downloading,
-    /// On disk, size checked, waiting for somebody to say when.
+    /// On disk, size, digests and signature checked, awaiting approval.
     Ready,
     /// It did not finish. `error` says why.
     Failed,
@@ -341,6 +401,9 @@ pub struct DownloadState {
     pub path: Option<String>,
     /// What its SHA-256 was checked against, once it is `Ready`.
     pub verified_against: Vec<String>,
+    // Populated only after authentication. Never accepted from the client.
+    #[serde(skip)]
+    signed_digest: Option<String>,
     /// Why it stopped, when it stopped badly.
     pub error: Option<String>,
 }
@@ -354,6 +417,7 @@ impl Default for DownloadState {
             total: None,
             path: None,
             verified_against: Vec::new(),
+            signed_digest: None,
             error: None,
         }
     }
@@ -411,6 +475,7 @@ pub async fn download() -> DownloadState {
 
 async fn fetch_installer() -> Result<DownloadState, String> {
     let client = reqwest::Client::builder()
+        .redirect(redirects())
         .timeout(Duration::from_secs(600))
         .user_agent(format!("wtfault-scanner/{}", current_version()))
         .build()
@@ -449,6 +514,24 @@ async fn fetch_installer() -> Result<DownloadState, String> {
         ));
     }
 
+    let key = update_key(PIN)?;
+    let sig = signature_asset(&release.assets, &asset.name)?;
+    let mut response = client
+        .get(&sig.browser_download_url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| e.to_string())?;
+    let mut signature = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if signature.len() + chunk.len() > 64 {
+            return Err("oversized signature".into());
+        }
+        signature.extend_from_slice(&chunk);
+    }
+    if asset.size == 0 || asset.size > 512 * 1024 * 1024 {
+        return Err("invalid installer size".into());
+    }
     let mut response = client
         .get(&asset.browser_download_url)
         .send()
@@ -464,6 +547,9 @@ async fn fetch_installer() -> Result<DownloadState, String> {
     while let Some(chunk) =
         response.chunk().await.map_err(|e| format!("the download did not complete: {e}"))?
     {
+        if (bytes.len() + chunk.len()) as u64 > asset.size {
+            return Err("oversized installer".into());
+        }
         bytes.extend_from_slice(&chunk);
         set_state(DownloadState {
             stage: Stage::Downloading,
@@ -472,6 +558,7 @@ async fn fetch_installer() -> Result<DownloadState, String> {
             total: Some(asset.size),
             path: None,
             verified_against: Vec::new(),
+            signed_digest: None,
             error: None,
         });
     }
@@ -496,10 +583,23 @@ async fn fetch_installer() -> Result<DownloadState, String> {
     }
     let verified = verify(&bytes, &asset.name, &expected)?;
 
-    let dir = std::env::temp_dir().join("wtfault-scanner-update");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(&asset.name);
-    std::fs::write(&path, &bytes).map_err(|e| format!("could not save the installer: {e}"))?;
+    let digest = sha256_hex(&bytes);
+    authenticate(&key, &release.tag_name, &asset.name, &digest, &signature)?;
+
+    // Never use remote metadata as a filesystem path.
+    use ring::rand::SecureRandom;
+    use std::io::Write;
+    let mut nonce = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut nonce).map_err(|e| e.to_string())?;
+    let dir = std::env::temp_dir().join(format!("wtfault-{:032x}", u128::from_le_bytes(nonce)));
+    if !dir.is_absolute() {
+        return Err("invalid temporary directory".into());
+    }
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(if asset.name.ends_with(".msi") { "setup.msi" } else { "setup.exe" });
+    std::fs::File::create_new(&path)
+        .and_then(|mut f| f.write_all(&bytes))
+        .map_err(|e| format!("could not save the installer: {e}"))?;
 
     tracing::info!(version = %release.tag_name, path = %path.display(), "an update is downloaded and ready to install");
 
@@ -508,7 +608,8 @@ async fn fetch_installer() -> Result<DownloadState, String> {
         version: Some(release.tag_name),
         downloaded: bytes.len() as u64,
         total: Some(asset.size),
-        path: Some(path.display().to_string()),
+        path: Some(path.to_str().ok_or("invalid installer path")?.to_owned()),
+        signed_digest: Some(digest),
         verified_against: verified.into_iter().map(String::from).collect(),
         error: None,
     };
@@ -557,6 +658,30 @@ async fn checksums(client: &reqwest::Client, assets: &[Asset]) -> Result<Option<
 /// inside the application being replaced.
 const SILENT_INSTALL_ARGS: [&str; 3] = ["/S", "/UPDATE", "/R"];
 
+// Hold the file open without write or delete sharing until CreateProcess returns.
+fn checked_file(
+    path: &std::path::Path,
+    size: u64,
+    digest: Option<&str>,
+) -> Result<std::fs::File, String> {
+    use std::io::Read;
+    let digest = digest.ok_or("missing authenticated installer digest")?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(1); // FILE_SHARE_READ
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    (&mut file).take(size + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != size || sha256_hex(&bytes) != digest {
+        return Err("installer changed after signature verification".into());
+    }
+    Ok(file)
+}
+
 /// Install what has been downloaded, and get out of the way.
 ///
 /// Downloads first if nobody has already, so this is still one call for anyone
@@ -579,6 +704,25 @@ pub async fn apply() -> Result<String, String> {
         }
     };
 
+    let _guard = checked_file(path.as_ref(), state.downloaded, state.signed_digest.as_deref())
+        .inspect_err(|error| {
+            set_state(DownloadState {
+                stage: Stage::Failed,
+                error: Some(error.clone()),
+                ..Default::default()
+            })
+        })?;
+    let mut command = if path.ends_with(".msi") {
+        let root = crate::support::windows_root()?;
+        let mut cmd = std::process::Command::new(root.join("System32/msiexec.exe"));
+        cmd.arg("/i").arg(&path);
+        cmd
+    } else {
+        let mut cmd = std::process::Command::new(&path);
+        cmd.args(SILENT_INSTALL_ARGS);
+        cmd
+    };
+
     // Before the installer starts, not after.
     //
     // In silent mode the installer closes this application itself, and it does
@@ -589,10 +733,7 @@ pub async fn apply() -> Result<String, String> {
     // that matters gets trained out of somebody.
     crate::support::end_run();
 
-    std::process::Command::new(&path)
-        .args(SILENT_INSTALL_ARGS)
-        .spawn()
-        .map_err(|e| format!("could not start the installer: {e}"))?;
+    command.spawn().map_err(|e| format!("could not start the installer: {e}"))?;
 
     tracing::info!(installer = %path, "handing over to the installer");
 
@@ -611,6 +752,78 @@ pub async fn apply() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_signer_interoperates_with_the_updater() {
+        // Generated by scripts/sign-update.mjs with a disposable key.
+        let key =
+            update_key(Some("3dfe030ee0ce58135ea828dce895ef759e939b5f5ccc4b5ad72c57e770aa2350"))
+                .unwrap();
+        let sig = [
+            update_key(Some("3a3b5dca547ae6bebf5b2e43c25d6750081b412ef94f86532913a627bc4aa18e"))
+                .unwrap(),
+            update_key(Some("a60c5829c17a0f9e435e0dbb92618fc29ce6fb4c9e7a8e8055c68db56d0fc007"))
+                .unwrap(),
+        ]
+        .concat();
+        authenticate(&key, "v0.6.0", SETUP, &sha256_hex(b"installer"), &sig).unwrap();
+    }
+
+    #[test]
+    fn signature_binds_bytes_version_and_name() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
+        let key = pair.public_key().as_ref().try_into().unwrap();
+        let hash = sha256_hex(b"installer");
+        let sig = pair.sign(format!("wtfault-update-v1\nv1\n{SETUP}\n{hash}\n").as_bytes());
+        let check = |tag: &str, name: &str, digest: &str, signature: &[u8]| {
+            authenticate(&key, tag, name, digest, signature)
+        };
+        check("v1", SETUP, &hash, sig.as_ref()).unwrap();
+        assert!(check("v2", SETUP, &hash, sig.as_ref()).is_err());
+        assert!(check("v1", "other.msi", &hash, sig.as_ref()).is_err());
+        assert!(check("v1", SETUP, &sha256_hex(b"changed"), sig.as_ref()).is_err());
+        assert!(check("v1", SETUP, &hash, &[]).is_err());
+        assert!(check("v1", SETUP, &hash, &[0; 64]).is_err());
+        assert!(signature_asset(&[], SETUP).is_err());
+        assert!(update_key(None).is_err());
+        assert!(update_key(Some("bad")).is_err());
+        assert_eq!(update_key(Some(&"ab".repeat(32))).unwrap(), [0xab; 32]);
+    }
+
+    #[test]
+    fn only_one_exact_signature_asset_is_accepted() {
+        let mut sig = Asset {
+            name: format!("{SETUP}.sig"),
+            browser_download_url: format!(
+                "https://github.com/{REPO}/releases/download/v1/{SETUP}.sig"
+            ),
+            size: 64,
+            digest: None,
+        };
+        assert!(signature_asset(std::slice::from_ref(&sig), SETUP).is_ok());
+        assert!(signature_asset(&[sig.clone(), sig.clone()], SETUP).is_err());
+        sig.size = 65;
+        assert!(signature_asset(std::slice::from_ref(&sig), SETUP).is_err());
+        sig.size = 64;
+        sig.browser_download_url = "https://example.com/installer.sig".into();
+        assert!(signature_asset(&[sig], SETUP).is_err());
+    }
+
+    #[test]
+    fn launch_requires_unchanged_authenticated_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("setup.exe");
+        std::fs::write(&path, b"good").unwrap();
+        let digest = sha256_hex(b"good");
+        assert!(checked_file(&path, 4, None).is_err());
+        let guard = checked_file(&path, 4, Some(&digest)).unwrap();
+        #[cfg(windows)]
+        assert!(std::fs::write(&path, b"evil").is_err());
+        drop(guard);
+        std::fs::write(&path, b"evil").unwrap();
+        assert!(checked_file(&path, 4, Some(&digest)).is_err());
+    }
 
     /// The bug every hand-rolled updater has: string comparison stops offering
     /// updates the moment a version number reaches double digits.
@@ -637,6 +850,9 @@ mod tests {
         assert!(host_allowed("https://objects.githubusercontent.com/x"));
         assert!(host_allowed("https://release-assets.githubusercontent.com/y"));
         assert!(!host_allowed("https://example.com/evil.exe"));
+        assert!(!host_allowed("https://evil.example\\a.githubusercontent.com/x"));
+        assert!(!host_allowed("https://user@objects.githubusercontent.com/x"));
+        assert!(!host_allowed(&format!("https://github.com/{REPO}/releases/download/../../other")));
         assert!(!host_allowed("http://objects.githubusercontent.com/x"));
         assert!(!host_allowed("https://githubusercontent.com.evil.com/x"));
     }
