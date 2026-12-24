@@ -3,6 +3,18 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
+## [Unreleased]
+
+### Changed
+
+- **Windows updates have to be signed by this project.** The app installs an
+  update by itself only if it carries a signature made with a key that is not on
+  the download page, so somebody who got into that page could not send you a
+  fake one.
+- **Only Claude Code, Codex and Gemini can be started as a local AI**, from the
+  folders they install into or a folder on PATH. A path in *Settings* that points
+  at anything else is refused.
+
 ## [0.9.1] — 2026-12-24
 
 You can send a problem report without setting anything up, and your assistant has

@@ -9,6 +9,15 @@ The short version: write the changelog entry, review `STATUS.md`, bump the
 version everywhere it appears, run the full check, tag, push. CI does the rest
 and leaves a **draft** that a person publishes.
 
+## 0. The update key, once
+
+Every tagged Windows build is signed for the in-app updater and stops without the
+key. If `gh variable list --env release-signing` does not show
+`WTFAULT_UPDATE_PUBLIC_KEY`, the maintainer runs `node scripts/new-update-key.mjs`
+and backs up the file it names. See
+[SECURITY.md](SECURITY.md#windows-updates-and-release-configuration). The draft
+must hold a `.sig` beside each Windows installer.
+
 ## 1. Pick the version
 
 Below 1.0 everything is allowed to move, but the convention so far has been:
