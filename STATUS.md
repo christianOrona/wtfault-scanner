@@ -3,7 +3,7 @@
 Where the project actually is, updated when something significant changes.
 Not a changelog — see `CHANGELOG.md` for releases — and not a diary.
 
-Last reviewed: **2026-12-22**
+Last reviewed: **2026-12-23**
 
 ---
 
@@ -15,7 +15,7 @@ Evidence, not intention. Everything here has run against a vehicle.
 |---|---|
 | Vehicles seen | 5 real (2019 F-250 ×2, 2012 F-250, 2023 Honda Odyssey, 2016 Mazda3), plus three virtual ones: the truck, a 29-bit petrol Honda, and a 2004 Toyota on the K-line |
 | Adapters | FTDI USB at 500000 baud, Bluetooth ELM327 clone at 38400, OBDLink MX+ (STN) |
-| Phones | Pixel 9 (Android 17) over Bluetooth to the STN adapter: one 71-minute drive in the 2019 F-250 |
+| Phones | Pixel 9 (Android 17) over Bluetooth to the STN adapter: one 71-minute drive and one checkup in the 2019 F-250 |
 | Sessions recorded | 44 on a real adapter |
 | Adapter exchanges logged | ~74,400 |
 
@@ -392,8 +392,11 @@ removed, not yet against the 2012 truck.
   main computers, asks every computer, and ranks what it found into one answer
   with what to do next (`core/diagnostics/src/checkup.rs`). Every computer is
   asked by itself only once a week and never while moving, because it holds the
-  adapter for minutes. Run on all three virtual vehicles with real look-ups;
-  **not yet on a real car**, so how long it takes there is not known.
+  adapter for minutes. Run on all three virtual vehicles with real look-ups, and
+  on the 2019 F-250 on 2026-12-23: it started by itself, took 164 seconds, 100
+  of them searching for computers, and the tire pressures it showed matched the
+  dash. Later checks now ask only the computers already found; **not yet timed
+  on the truck**.
 - **Three outside sources, asked on connecting.** NHTSA vPIC for the model,
   engine and body, OBDb for what else that model answers, NHTSA's recall service
   for that model and year. The VIN is sent without its serial number. On unless
@@ -414,7 +417,18 @@ removed, not yet against the 2012 truck.
   its VIN, the newer finding wins, and a session exported while still open is
   finished by a later export. Measured on a copy of the development database:
   78 sessions and 177,235 events came across identical, and a second import of
-  the same file added nothing. No file from a real phone has been imported.
+  the same file added nothing.
+- **Two devices kept in step through the owner's Google Drive.** Run against
+  Google itself on 2026-12-23, a Pixel 9 and a Windows PC on one account: eight
+  recordings sent by the phone arrived complete on the PC, one from the PC
+  arrived on the phone, and a chat begun on the phone was read on the PC. Facts
+  that disagree have been settled only between test devices.
+- **Photos and short videos in *Ask*.** A photo from the phone's camera was
+  answered by a model on the owner's own PC (Gemma 4 12B through Ollama): it
+  read three fault codes off a picture of a screen, all right, in 8 seconds. A
+  video has been sent only in tests.
+- **Chats that are kept**, continued later and synced, without their photos
+  (#85).
 - **Which software a module runs, and whether a file is that software.** A
   module's calibration identification and verification number are read with
   their evidence. Every identifier it does not give is kept with why: not
@@ -482,8 +496,10 @@ removed, not yet against the 2012 truck.
   discovery paths are unit-tested only (`docs/MECHANIC-COUNCIL.md`).
 - **Free models through OpenRouter.** A key with no credit uses free models,
   picks the next when one fails or is withdrawn, and stops at the daily
-  allowance with the reset time. Tested against a fake OpenRouter; one real
-  inspection has run on a real key (2026-12-21, on the F-250).
+  allowance with the reset time. One real inspection has run on a real key
+  (2026-12-21, on the F-250). On the evening of 2026-12-23 all five free models
+  that accept a picture were busy, failing or silent, so a photo got no answer
+  from them. The list of what each did is in the app's log.
 - **Updates are checked before they are kept.** A downloaded installer must
   match the SHA-256 its release states, in `SHA256SUMS.txt` and in GitHub's
   record of the file. That catches a damaged or swapped download; it does not
@@ -639,10 +655,11 @@ Honest gaps, in the order they matter.
   machine without one the key stays in the settings file in plain text, and the
   Settings screen says so against that key rather than leaving anyone to assume
   otherwise.
-- **Problem reports can be sent, but nowhere receives them yet.** Send posts
-  the report to an address compiled into the build, with identifiers withheld
-  by default, and the endpoint that receives it is in `apps/report-endpoint`.
-  No release has been given an address, because no endpoint is running.
+- **A release has no address for problem reports.** Send posts the report, with
+  identifiers withheld by default, to an address compiled into the build or saved
+  in Settings. The owner's own endpoint has received them since 2026-12-22
+  (`apps/report-endpoint`); no release is built with its address, so Send stays
+  hidden until one is saved.
 
 ## Permanently out of scope
 
