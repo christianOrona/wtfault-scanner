@@ -23,6 +23,7 @@
 //!
 //! * [`provider`] — the vendor-neutral seam: Anthropic, OpenAI-compatible, Ollama.
 //! * [`local_agents`] — agent CLIs installed on this computer, found and run.
+//! * [`pictures`] — photos and videos a person attaches, and who can be shown them.
 //! * [`council`] — several models answering one question together.
 //! * [`claims`] — a chat answer that says "no faults", checked against what was read.
 //! * [`reconcile`] — how facts that do not agree fit together, proposed and checked.
@@ -37,6 +38,7 @@ pub mod council;
 pub mod credentials;
 pub mod error;
 pub mod local_agents;
+pub mod pictures;
 pub mod privacy;
 pub mod prompts;
 pub mod provider;

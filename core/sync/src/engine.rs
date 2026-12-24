@@ -73,6 +73,8 @@ pub struct Report {
     pub vehicles_received: u64,
     /// Recorded sessions taken in, new or finished.
     pub sessions_received: u64,
+    /// Chats with the assistant that this device did not have.
+    pub chats_received: u64,
     /// Recorded sessions sent.
     pub sessions_sent: u64,
     /// Whether what this device knows was sent. Not when nothing had changed.
@@ -92,6 +94,7 @@ impl Report {
             + self.decisions_received
             + self.vehicles_received
             + self.sessions_received
+            + self.chats_received
             > 0
     }
 }
@@ -281,6 +284,7 @@ impl Run<'_> {
                 self.report.facts_received += summary.findings_added;
                 self.report.decisions_received += summary.decisions_added;
                 self.report.vehicles_received += summary.vehicles_added;
+                self.report.chats_received += summary.chats_added;
                 self.report.sessions_received += summary.sessions_added + summary.sessions_extended;
                 summary.sessions_skipped.first().map(|s| s.reason.clone())
             }

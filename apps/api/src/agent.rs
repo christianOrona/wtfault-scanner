@@ -7,7 +7,8 @@
 //! trusted to the prompt.
 
 use crate::state::AppState;
-use aim_agent::provider::ToolSpec;
+use aim_agent::pictures::Sight;
+use aim_agent::provider::{ChatRequest, ChatResponse, ProviderInfo, ToolSpec};
 use aim_agent::tools::spec_from_schema;
 use aim_agent::{
     prompts, Agent, AgentError, AgentEvent, AgentOutcome, EventSink, LlmProvider, Message,
@@ -15,6 +16,46 @@ use aim_agent::{
 };
 use aim_tools::ToolCall;
 use serde_json::Value;
+use tokio::sync::watch;
+
+/// A model that is asked nothing more once nobody wants the answer.
+///
+/// Only the wait for the model ends early. A tool that is reading the vehicle
+/// runs to its end, because half an exchange with the adapter would leave its
+/// reply for the next read to trip over; the turn then ends at the next
+/// question to the model.
+struct WhileWanted {
+    inner: Box<dyn LlmProvider>,
+    /// Ends when the other half is dropped, with the request it belongs to.
+    wanted: watch::Receiver<()>,
+}
+
+#[async_trait::async_trait]
+impl LlmProvider for WhileWanted {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+    fn label(&self) -> &str {
+        self.inner.label()
+    }
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, AgentError> {
+        let mut wanted = self.wanted.clone();
+        tokio::select! {
+            biased;
+            _ = wanted.changed() => Err(AgentError::Stopped { provider: self.label().into() }),
+            answer = self.inner.chat(request) => answer,
+        }
+    }
+    async fn probe(&self) -> Result<ProviderInfo, AgentError> {
+        self.inner.probe().await
+    }
+    async fn sees_pictures(&self) -> Sight {
+        self.inner.sees_pictures().await
+    }
+}
 
 /// Executes tool calls against the connected vehicle.
 pub struct CoreExecutor {
@@ -481,18 +522,19 @@ pub struct CouncilReport {
 pub async fn run_chat_turn(
     state: &AppState,
     history: Vec<Message>,
+    wanted: watch::Receiver<()>,
     sink: &mut dyn EventSink,
 ) -> Result<(AgentOutcome, Option<CouncilReport>), AgentError> {
     let settings = state.settings.load()?;
     let configured = settings.council_members();
     if configured.is_empty() {
-        return Ok((run_chat(state, history, sink).await?, None));
+        return Ok((run_chat(state, history, wanted, sink).await?, None));
     }
     let mut built: Vec<Box<dyn aim_agent::LlmProvider>> = Vec::new();
     let mut unbuildable: Vec<aim_agent::council::Opinion> = Vec::new();
     for config in configured {
         match config.build() {
-            Ok(p) => built.push(p),
+            Ok(inner) => built.push(Box::new(WhileWanted { inner, wanted: wanted.clone() })),
             Err(e) => unbuildable.push(aim_agent::council::Opinion {
                 member: config.label.clone(),
                 model: config.model.clone(),
@@ -503,10 +545,11 @@ pub async fn run_chat_turn(
     }
 
     let ActiveProvider { provider, max_steps, max_tokens, purpose, tone } = active_provider(state)?;
+    let provider = WhileWanted { inner: provider, wanted };
     let system = prompts::chat_system_prompt(&describe_context(state).await, purpose, tone);
     let mut executor = CoreExecutor::new(state);
     let members: Vec<&dyn aim_agent::LlmProvider> = built.iter().map(|b| b.as_ref()).collect();
-    let council = aim_agent::council::Council::new(provider.as_ref(), members)
+    let council = aim_agent::council::Council::new(&provider, members)
         .with_max_steps(max_steps)
         .with_max_tokens(max_tokens);
     let run = council.chat(&system, history, &mut executor, sink).await?;
@@ -522,12 +565,14 @@ pub async fn run_chat_turn(
 pub async fn run_chat(
     state: &AppState,
     history: Vec<Message>,
+    wanted: watch::Receiver<()>,
     sink: &mut dyn EventSink,
 ) -> Result<AgentOutcome, AgentError> {
     let ActiveProvider { provider, max_steps, max_tokens, purpose, tone } = active_provider(state)?;
+    let provider = WhileWanted { inner: provider, wanted };
     let system = prompts::chat_system_prompt(&describe_context(state).await, purpose, tone);
     let mut executor = CoreExecutor::new(state);
-    let mut agent = Agent::new(provider.as_ref());
+    let mut agent = Agent::new(&provider);
     if let Some(n) = max_steps {
         agent = agent.with_max_steps(n);
     }

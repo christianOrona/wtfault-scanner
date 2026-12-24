@@ -178,6 +178,18 @@ scripts/android-device-tests.sh
   running once Back closes it. Screenshots of the sheet go to
   `gen/android/app/build/reports/share-sheet/`.
 
+## Photos and videos for Ask
+
+The WebView opens the camera app itself (wry's `RustWebChromeClient`), and falls
+back to choosing a file without saying so when it cannot. It needs two things
+from this app, and `FileProviderTest` checks both: `<queries>` for the two
+camera actions in the manifest, because Android 11 hides other apps, and the
+`Pictures/` folder in `res/xml/file_paths.xml`, because that is where it makes
+the file the camera writes to. The `CAMERA` permission is not declared: the
+camera app takes the picture. Once an app declares it, Android insists on it
+being granted even for this. `MainActivity` deletes the full-size photos at the
+next start. Recorded videos are the camera app's and stay in the gallery.
+
 ## Release signing
 
 Android refuses an update signed by a different key than the installed app. So

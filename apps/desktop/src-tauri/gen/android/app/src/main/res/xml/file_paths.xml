@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only folder SharePlugin may hand another app a read of: where the core
-     stages an export (src/android_share.rs). The database itself lives in the
+<!-- The only folders another app may be handed. "exports" is where the core
+     stages a file to share (src/android_share.rs), read only. "camera" is where
+     the camera app writes the photo a person takes for Ask: the WebView makes
+     the file and hands over that one address, and MainActivity deletes it at
+     the next start. The database itself lives in the
      app's data folder and is outside this on purpose; so is the rest of the
      cache. Checked by FileProviderTest in src/androidTest. -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
   <cache-path name="exports" path="exports/" />
+  <external-files-path name="camera" path="Pictures/" />
 </paths>

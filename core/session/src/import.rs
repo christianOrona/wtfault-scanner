@@ -197,6 +197,25 @@ pub(crate) const CARRIED: &[(&str, &[&str])] = &[
     ("dashboard_layouts", &["vehicle_key", "tiles", "updated_at"]),
     ("checkups", &["vin", "taken_at", "body"]),
     ("online_replies", &["subject", "fetched_at", "source_url", "body"]),
+    ("chats", &["id", "vin", "session_id", "started_at", "device_id"]),
+    (
+        "chat_turns",
+        &[
+            "id",
+            "chat_id",
+            "seq",
+            "role",
+            "content",
+            "reply_to",
+            "photos",
+            "videos",
+            "model",
+            "tools",
+            "created_at",
+            "replaced",
+            "changed_at",
+        ],
+    ),
 ];
 
 /// Tables an import leaves alone, because they are about one device.
@@ -239,6 +258,8 @@ pub struct ImportSummary {
     pub decisions_added: u64,
     /// As-built files and VIN lookups taken, new or newer.
     pub vehicle_records_taken: u64,
+    /// Chats with the assistant that this database did not have.
+    pub chats_added: u64,
 }
 
 impl ImportSummary {
@@ -252,6 +273,7 @@ impl ImportSummary {
             && self.findings_updated == 0
             && self.decisions_added == 0
             && self.vehicle_records_taken == 0
+            && self.chats_added == 0
     }
 }
 
@@ -745,6 +767,7 @@ fn merge(conn: &Connection, dry_run: bool, not_as: Option<&str>) -> AimResult<Im
          DROP TABLE temp.import_take;",
     )
     .map_err(storage)?;
+    summary.chats_added = crate::chats::merge_chats(&tx)?;
     fold_merged_vehicles(&tx)?;
     summary.vehicles_added = count(&tx, "vehicles")?.saturating_sub(vehicles_before);
     summary.vehicle_records_taken = (count(&tx, "as_built")? + count(&tx, "vpic_replies")?)

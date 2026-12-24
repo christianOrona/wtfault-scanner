@@ -16,7 +16,7 @@ import { SessionsPane } from "./components/SessionsPane";
 import { GaragePane } from "./components/GaragePane";
 import { useAsking } from "./hooks/useAsking";
 import { InspectPane } from "./components/InspectPane";
-import { AskPane } from "./components/AskPane";
+import { AskPane, useConversation } from "./components/AskPane";
 import { SettingsPane } from "./components/SettingsPane";
 import { FeaturesPane } from "./components/FeaturesPane";
 import { FullScanPane } from "./components/FullScanPane";
@@ -339,6 +339,7 @@ export default function App() {
     return words || null;
   })();
   /** A conversation for Ask to start: "Ask your mechanic" on the Codes screen. */
+  const conversation = useConversation(connected);
   const [askSeed, setAskSeed] = useState<{ id: number; text: string } | null>(null);
   const askMechanic = useCallback((text: string) => {
     setAskSeed({ id: Date.now(), text });
@@ -404,6 +405,16 @@ export default function App() {
     phone && connected && !moreList && (tab === "inspect" || tab === "codes" || tab === "live");
   /** Whether a tab's pane is the one on screen. On a phone the More list
    *  covers whichever tab was last open, without unmounting anything. */
+  // Without a car, for a photo or a video.
+  const askOffline = (
+    <AskPane
+      agent={agent}
+      connected={false}
+      conversation={conversation}
+      onEvidence={showEvidence}
+      onOpenSettings={() => goTab("settings")}
+    />
+  );
   const shown = (t: Tab) => tab === t && !(phone && moreList);
 
   /** The errors and warnings from connecting. One block on the desktop; on a
@@ -644,6 +655,7 @@ export default function App() {
               : tab === "sessions" ? <SessionsPane health={health} />
               : tab === "garage" ? <GaragePane />
               : tab === "settings" ? <SettingsPane onChanged={refreshAgent} health={health} />
+              : tab === "ask" ? askOffline
               : (
                 <NotConnected
                   dest={dest}
@@ -655,7 +667,7 @@ export default function App() {
             <div className="pane">
               {!suppressBootError && <ErrorBanner error={error} />}
               {suppressBootError && error && <Spinner label="Starting the diagnostic core" />}
-              {booted && !error && (tab==="garage"?<GaragePane/>:tab==="settings"?<SettingsPane onChanged={refreshAgent} health={health}/>:<SessionsPane health={health}/>) }
+              {booted && !error && (tab==="garage"?<GaragePane/>:tab==="settings"?<SettingsPane onChanged={refreshAgent} health={health}/>:tab==="ask"?askOffline:<SessionsPane health={health}/>) }
             </div>
             )
           ) : (
@@ -792,9 +804,11 @@ export default function App() {
                 <AskPane
                   agent={agent}
                   connected={connected}
+                  conversation={conversation}
                   onEvidence={showEvidence}
                   onOpenSettings={() => goTab("settings")}
                   onFinished={() => void refreshAfterAgent()}
+                  car={vin}
                   seed={askSeed}
                 />
               </div>
@@ -901,6 +915,10 @@ export default function App() {
             setBrowsing(true);
             // The phone's button says "Browse past scans", so it goes there.
             goTab("sessions");
+          }}
+          onAsk={() => {
+            setBrowsing(true);
+            goTab("ask");
           }}
           // Android Back closes the dialog and stays where it was.
           onBack={() => setBrowsing(true)}

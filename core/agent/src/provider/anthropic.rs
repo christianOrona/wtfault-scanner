@@ -10,6 +10,7 @@ use super::{
     ProviderInfo, Role, StopReason, ToolSpec, Usage,
 };
 use crate::error::{AgentError, Secret};
+use crate::pictures::{Picture, Sight};
 use crate::settings::Speed;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -160,6 +161,10 @@ impl LlmProvider for AnthropicProvider {
         })
     }
 
+    async fn sees_pictures(&self) -> Sight {
+        Sight::Yes
+    }
+
     async fn probe(&self) -> Result<ProviderInfo, AgentError> {
         // `GET /v1/models` verifies the key and the endpoint without spending
         // output tokens, which matters when someone is testing a paste.
@@ -222,6 +227,10 @@ fn to_wire_message(m: &Message) -> serde_json::Value {
 fn to_wire_content(c: &Content) -> serde_json::Value {
     match c {
         Content::Text { text } => json!({ "type": "text", "text": text }),
+        Content::Image(p) => json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": Picture::MEDIA_TYPE, "data": p.base64() },
+        }),
         Content::ToolUse { id, name, input } => {
             json!({ "type": "tool_use", "id": id, "name": name, "input": input })
         }
@@ -350,5 +359,22 @@ mod tests {
         let content: Vec<Content> =
             parsed.content.into_iter().filter_map(from_wire_content).collect();
         assert_eq!(content, vec![Content::text("ok")]);
+    }
+
+    #[test]
+    fn a_picture_is_an_image_block_beside_its_words() {
+        let m = crate::pictures::user_message(
+            "what is this?",
+            vec![crate::pictures::Attachment::Photo(
+                crate::pictures::Picture::from_base64("/9j/2wAFAQID/9oAAwkR/wAi/9k=").unwrap(),
+            )],
+        );
+        let wire = to_wire_message(&m);
+        assert_eq!(wire["content"][0]["text"], "what is this?");
+        assert_eq!(
+            wire["content"][2],
+            json!({ "type": "image", "source": {
+                "type": "base64", "media_type": "image/jpeg", "data": "/9j/2wAFAQID/9oAAwkR/wAi/9k=" } })
+        );
     }
 }

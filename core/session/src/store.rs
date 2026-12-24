@@ -203,6 +203,10 @@ impl SessionStore {
             let _ = conn.pragma_update(None, "busy_timeout", 5000);
         }
         conn.pragma_update(None, "foreign_keys", "ON").map_err(storage)?;
+        // What is deleted is overwritten, not only unlinked. A chat or a
+        // configuration file somebody deleted has to be gone from the disk,
+        // whether it was deleted here or by a sync.
+        conn.pragma_update(None, "secure_delete", "ON").map_err(storage)?;
         schema::migrate(&mut conn)?;
         let (events, _) = broadcast::channel(EVENT_CHANNEL_CAPACITY);
         Ok(SessionStore {
@@ -2341,7 +2345,7 @@ pub struct Finding {
 
 /// Note that something was removed, so a sync does not bring back the copy
 /// another device still has. A newer one is still taken.
-fn remember_forgotten(conn: &Connection, kind: &str, vin: &str) -> AimResult<()> {
+pub(crate) fn remember_forgotten(conn: &Connection, kind: &str, vin: &str) -> AimResult<()> {
     conn.execute(
         "INSERT INTO forgotten (kind, key, forgotten_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(kind, key) DO UPDATE SET forgotten_at = excluded.forgotten_at",

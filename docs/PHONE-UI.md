@@ -53,7 +53,11 @@ What the guidance agrees on, and what each point means here:
     "Whole car" (the full scan, with one verdict line first).
   - **Live**: "Live data" (tiles, a sheet to choose what to watch, Start at
     the bottom) and "Guided tests" (a list, then a detail screen).
-  - **Ask**: a chat, with the box at the bottom.
+  - **Ask**: a chat, with the box at the bottom and a camera button beside it.
+    The one screen here that works with no car, for a photo or a video. Under
+    each message are its actions (Reply, Edit, Resend, Copy), and Send turns
+    into Stop while an answer is being written. An empty chat offers the last
+    three; *Past chats*, in the menu, has the rest.
   - **More**: Settings on the car, Adapter, Flight recorder, Sessions, App
     settings. Each opens as its own screen with a back arrow.
 - **Holograms** load only when you tap "Where is it?", one at a time.

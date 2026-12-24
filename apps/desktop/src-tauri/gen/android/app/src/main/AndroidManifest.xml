@@ -20,6 +20,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
+    <!-- Android hides other apps unless we say what we look for. Without this
+         the camera is "not installed", and Ask falls back to choosing a file.
+         The CAMERA permission stays undeclared on purpose: the camera app
+         takes the picture, and declaring it would make us have to ask. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
+
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="${applicationLabel}"

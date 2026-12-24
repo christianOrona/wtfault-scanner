@@ -13,6 +13,7 @@ use super::{
     ProviderInfo, Role, StopReason, ToolSpec, Usage,
 };
 use crate::error::AgentError;
+use crate::pictures::Sight;
 use crate::settings::Speed;
 use serde::Deserialize;
 use serde_json::json;
@@ -186,6 +187,25 @@ impl LlmProvider for OllamaProvider {
         })
     }
 
+    /// What `/api/show` says the model can do. Asked first because Ollama
+    /// answers as if there were no picture when a model cannot take one.
+    async fn sees_pictures(&self) -> Sight {
+        let asked = self
+            .http
+            .post(format!("{}/api/show", self.base_url))
+            .timeout(Duration::from_secs(20))
+            .json(&json!({ "model": self.model }))
+            .send()
+            .await;
+        let Ok(res) = asked else { return Sight::Unknown };
+        let shown: serde_json::Value = res.json().await.unwrap_or_default();
+        match shown["capabilities"].as_array() {
+            Some(can) if can.iter().any(|c| c == "vision") => Sight::Yes,
+            Some(_) => Sight::No,
+            None => Sight::Unknown,
+        }
+    }
+
     async fn probe(&self) -> Result<ProviderInfo, AgentError> {
         let endpoint = format!("{}/api/tags", self.base_url);
         let started = Instant::now();
@@ -284,7 +304,19 @@ fn to_wire_messages(m: &Message) -> Vec<serde_json::Value> {
                 }
             }
             if !any_result || !text.is_empty() {
-                out.push(json!({ "role": "user", "content": text }));
+                let mut msg = json!({ "role": "user", "content": text });
+                let images: Vec<&str> = m
+                    .content
+                    .iter()
+                    .filter_map(|c| match c {
+                        Content::Image(p) => Some(p.base64()),
+                        _ => None,
+                    })
+                    .collect();
+                if !images.is_empty() {
+                    msg["images"] = json!(images);
+                }
+                out.push(msg);
             }
         }
     }
@@ -406,5 +438,20 @@ mod tests {
         let stem = |s: &str| s.split(':').next().unwrap_or(s).to_string();
         assert_eq!(stem("llama3.1:latest"), stem("llama3.1"));
         assert_ne!(stem("llama3.1"), stem("qwen2.5"));
+    }
+
+    #[test]
+    fn a_picture_goes_in_the_images_field_without_a_prefix() {
+        let m = crate::pictures::user_message(
+            "what is this?",
+            vec![crate::pictures::Attachment::Photo(
+                crate::pictures::Picture::from_base64("/9j/2wAFAQID/9oAAwkR/wAi/9k=").unwrap(),
+            )],
+        );
+        let wire = to_wire_messages(&m);
+        assert_eq!(wire.len(), 1);
+        assert_eq!(wire[0]["images"], json!(["/9j/2wAFAQID/9oAAwkR/wAi/9k="]));
+        assert!(wire[0]["content"].as_str().unwrap().starts_with("what is this?"));
+        assert!(to_wire_messages(&Message::user("hi"))[0].get("images").is_none());
     }
 }

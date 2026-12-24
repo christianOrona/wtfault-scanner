@@ -48,6 +48,8 @@ pub enum Content {
         /// model that is not told a read failed will reason as though it worked.
         is_error: bool,
     },
+    /// A picture the person attached. Only ever in a user turn.
+    Image(crate::pictures::Picture),
 }
 
 impl Content {
@@ -238,14 +240,39 @@ pub trait LlmProvider: Send + Sync {
     /// Separate from [`LlmProvider::chat`] so the settings UI can verify a
     /// configuration without spending tokens.
     async fn probe(&self) -> Result<ProviderInfo, AgentError>;
+
+    /// Whether the model this will ask can look at a picture.
+    ///
+    /// Asked only when a conversation has one, so it may make a request.
+    async fn sees_pictures(&self) -> crate::pictures::Sight {
+        crate::pictures::Sight::Unknown
+    }
 }
 
 /// Shared helper: turn a `reqwest` failure into the right [`AgentError`].
 pub(crate) fn transport_error(provider: &str, endpoint: &str, e: reqwest::Error) -> AgentError {
-    AgentError::Unreachable {
-        provider: provider.to_string(),
-        endpoint: endpoint.to_string(),
-        detail: e.to_string(),
+    // reqwest's own text is "error sending request for url (...)", whatever
+    // went wrong. The reason is in what caused it.
+    let mut detail = String::new();
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        let c_text = c.to_string();
+        if !detail.contains(&c_text) {
+            if !detail.is_empty() {
+                detail.push_str(": ");
+            }
+            detail.push_str(&c_text);
+        }
+        cause = c.source();
+    }
+    if detail.is_empty() {
+        detail = e.to_string();
+    }
+    let provider = provider.to_string();
+    if e.is_connect() || e.is_builder() {
+        AgentError::Unreachable { provider, endpoint: endpoint.to_string(), detail }
+    } else {
+        AgentError::ConnectionLost { provider, detail }
     }
 }
 

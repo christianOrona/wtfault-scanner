@@ -33,7 +33,7 @@ are waiting on exactly this.
 
 Everything the app knows about vehicles is data: PID scalings, code
 descriptions, module names, configurable settings. A profile is a YAML file,
-and the README's *Vehicle profiles* section shows the shape.
+and [the tour](docs/TOUR.md#it-gets-smarter-without-a-new-version) shows the shape.
 
 - Say where each thing came from: the standard, a document, or a measurement
   on a vehicle you can name by make, model and year.
@@ -60,7 +60,7 @@ installs the toolchain; the Rust version is pinned by `rust-toolchain.toml`.
 The core also builds and tests on Linux, which CI proves on every push.
 
 You do not need a car or an adapter. `scripts\dev-core.ps1` runs the core
-against a virtual vehicle, and the README's *Try it without a car* lists the
+against a virtual vehicle, and [the tour](docs/TOUR.md#no-car-try-it-anyway) lists the
 three that are built in. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the
 map of the crates, [docs/API.md](docs/API.md) the contract between the core and
 the interface, and [docs/ANDROID.md](docs/ANDROID.md) covers the phone build.
@@ -106,8 +106,8 @@ by adjusting an assertion until it passes.
 
 - **Code from a GPL or other copyleft project cannot be used here.** What a
   vehicle or an adapter does is a fact and can be learned from anywhere; the
-  code that handles it has to be written independently. The README's
-  *Standing on other people's work* shows how that has been done so far.
+  code that handles it has to be written independently. [The
+  credits](docs/CREDITS.md) show how that has been done so far.
 - **Data needs a licence that allows redistribution**, and its attribution
   shipped with it, as OBDb's is. A dataset with no licence is all rights
   reserved, however public it is.

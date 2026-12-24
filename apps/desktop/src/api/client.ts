@@ -9,6 +9,7 @@
 // So `request` throws only for the second kind. A truck that answers NO DATA is
 // a diagnostic outcome with evidence attached, and it comes back as a value.
 
+import { toWire } from "../media/pictures";
 import type {
   Contribution,
   ReportSettings,
@@ -19,7 +20,7 @@ import type {
   Health, IdentifyData, Measurement, ModuleIdentity, ModuleRecord, PortsResponse,
   SessionEvent, SessionSummary, GarageResponse, DashboardLayout, DashTile, SignalsData, ToolResult, ApiError, Dtc, MonitorTestsData,
   VpicHeld, VpicLookup, ObdbStatus, ObdbFetch, ApprovalAnswer, ApprovalChallenge,
-  AgentStatus, InspectResponse, ChatResponse as AgentChatResponse,
+  AgentStatus, InspectResponse, ChatResponse as AgentChatResponse, ChatInList, KeepChat, KeptChat,
   ProvidersResponse, ProviderView, ProviderKindId, LocalAgentKind, LocalAgentsResponse, CouncilSettings, ProbeResult, Speed, ExplanationsResponse, FeaturesData, ChangePlan, ApplyResult, WriteGateResult, ProfilesResponse, ClearResult, ReadinessData, ScanPurpose, Tone, KnownSubject, KnowledgeQuestions, Reconciling, SyncStatus, FullScanData, ComparisonResponse, UpdateStatus, DownloadState, ModuleProbeData, VehicleKnowledge, SupportReport, AsBuiltStatus, AsBuiltImport, CheckupRun,
 } from "./types";
 
@@ -116,8 +117,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+const post = <T>(path: string, body?: unknown, signal?: AbortSignal) =>
+  request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body), signal });
 
 /** Where an export went. On a phone it is handed to the share sheet
  *  (`shared`) and `path` is inside the app, which is no use to a person. */
@@ -329,7 +330,10 @@ export interface ImportSummary {
   findings_updated: number;
   findings_kept: number;
   vehicle_records_taken: number;
+  chats_added: number;
 }
+
+type WireAttachment = ReturnType<typeof toWire>;
 
 export const api = {
   health: () => request<Health>("/health"),
@@ -595,8 +599,19 @@ export const api = {
   inspect: (userRequest?: string) =>
     post<InspectResponse>("/agent/inspect", { request: userRequest ?? null }),
 
-  ask: (messages: { role: "user" | "assistant"; content: string }[]) =>
-    post<AgentChatResponse>("/agent/messages", { messages }),
+  /** Aborting `signal` stops the model too, not only the wait for it. */
+  ask: (
+    messages: { role: "user" | "assistant"; content: string; attachments?: WireAttachment[] }[],
+    keep: KeepChat,
+    signal?: AbortSignal,
+  ) => post<AgentChatResponse>("/agent/messages", { messages, keep }, signal),
+
+  chats: () => request<{ chats: ChatInList[] }>("/chats"),
+  chat: (id: string) => request<KeptChat>(`/chats/${enc(id)}`),
+  deleteChat: (id: string) => request<{ deleted: boolean }>(`/chats/${enc(id)}`, { method: "DELETE" }),
+  /** Undo having asked something again. */
+  showTurns: (id: string, show: string[], hide: string[]) =>
+    post<{ done: boolean }>(`/chats/${enc(id)}/turns`, { show, hide }),
 
   // ---- providers ----
 

@@ -42,6 +42,7 @@ function outcome(r: SyncReport): string {
   const got = [
     r.vehicles_received > 0 && `${r.vehicles_received} new car${r.vehicles_received === 1 ? "" : "s"}`,
     r.facts_received > 0 && `${r.facts_received} fact${r.facts_received === 1 ? "" : "s"}`,
+    r.chats_received > 0 && `${r.chats_received} chat${r.chats_received === 1 ? "" : "s"}`,
     r.sessions_received > 0 && `${r.sessions_received} recording${r.sessions_received === 1 ? "" : "s"}`,
   ].filter(Boolean);
   const parts = [];
@@ -107,7 +108,7 @@ function SyncCard() {
           <div className="explain">
             {s.needs_sign_in
               ? "Google no longer accepts this sign-in. Connect again to carry on; nothing was lost."
-              : "Your phone and computer end up knowing the same about every car, through a WTFault folder in your own Google Drive. It includes VINs and every recording."}
+              : "Your phone and computer end up knowing the same about every car, through a WTFault folder in your own Google Drive. It includes VINs, every recording and your chats with your mechanic."}
           </div>
           <button className="primary" style={{ marginTop: 10 }} disabled={busy} onClick={() => void act(api.syncConnect)}>
             {busy ? <Spinner label="Asking Google" /> : s.needs_sign_in ? "Connect again" : "Connect Google Drive"}

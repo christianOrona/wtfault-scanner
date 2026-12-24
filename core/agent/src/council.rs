@@ -18,6 +18,7 @@
 //! fails is named and skipped; the person still gets an answer.
 
 use crate::error::AgentError;
+use crate::pictures::{self, Picture, Sight};
 use crate::provider::{ChatRequest, Content, LlmProvider, Message, Role, Usage};
 use crate::run::{Agent, AgentEvent, AgentOutcome, EventSink};
 use crate::tools::ToolExecutor;
@@ -105,6 +106,8 @@ impl<'a> Council<'a> {
             return Ok(CouncilOutcome { outcome, draft, opinions: Vec::new(), merged: false });
         }
 
+        // What the lead was shown, and nothing it was not.
+        let seen = pictures::all(&pictures::fit(self.lead, history.clone()).await?);
         let conversation = conversation_of(&history);
         let evidence = evidence_of(&outcome.messages[earlier.min(outcome.messages.len())..]);
 
@@ -112,13 +115,17 @@ impl<'a> Council<'a> {
         //    this stage, so one cannot anchor the rest.
         let member_system = format!("{system}\n\n{MEMBER_ROLE}");
         let ask = |m: &'a dyn LlmProvider| {
-            let request = ChatRequest {
-                system: member_system.clone(),
-                messages: vec![Message::user(member_prompt(&conversation, &evidence, &draft))],
-                tools: Vec::new(),
-                max_tokens: self.max_tokens,
-            };
-            async move { (m, m.chat(&request).await) }
+            let mut message = Message::user(member_prompt(&conversation, &evidence, &draft));
+            let system = member_system.clone();
+            let (seen, max_tokens) = (&seen, self.max_tokens);
+            async move {
+                if !seen.is_empty() {
+                    show(&mut message, seen, m.sees_pictures().await != Sight::No);
+                }
+                let request =
+                    ChatRequest { system, messages: vec![message], tools: Vec::new(), max_tokens };
+                (m, m.chat(&request).await)
+            }
         };
         let answers = futures_util::future::join_all(self.members.iter().map(|m| ask(*m))).await;
 
@@ -165,9 +172,13 @@ impl<'a> Council<'a> {
 
         // 3. Merge, by the lead, still with no tools: everything it may cite
         //    is already in front of it.
+        let mut message = Message::user(merge_prompt(&conversation, &evidence, &draft, &heard));
+        if !seen.is_empty() {
+            show(&mut message, &seen, true);
+        }
         let request = ChatRequest {
             system: format!("{system}\n\n{MERGE_ROLE}"),
-            messages: vec![Message::user(merge_prompt(&conversation, &evidence, &draft, &heard))],
+            messages: vec![message],
             tools: Vec::new(),
             max_tokens: self.max_tokens,
         };
@@ -197,6 +208,19 @@ impl<'a> Council<'a> {
             *last = Message::assistant(text);
         }
         Ok(CouncilOutcome { outcome, draft, opinions, merged: true })
+    }
+}
+
+/// Put the person's pictures in front of a member, or say it cannot see them.
+fn show(message: &mut Message, seen: &[Picture], can_see: bool) {
+    if can_see {
+        message.content.push(Content::text("## The person's pictures, oldest first"));
+        message.content.extend(seen.iter().cloned().map(Content::Image));
+    } else {
+        message.content.push(Content::text(
+            "The person attached pictures that you cannot see. Judge only what the draft says is \
+             in them, and say that you have not seen them yourself.",
+        ));
     }
 }
 
@@ -266,7 +290,7 @@ fn evidence_of(turn: &[Message]) -> String {
                     let cut = if content.chars().count() > RESULT_CHARS { " …(cut)" } else { "" };
                     out.push_str(&format!("### {name} {input} — {state}\n{shown}{cut}\n\n"));
                 }
-                Content::Text { .. } => {}
+                Content::Text { .. } | Content::Image(_) => {}
             }
         }
         if out.chars().count() > EVIDENCE_CHARS {
@@ -319,11 +343,17 @@ mod tests {
         name: &'static str,
         turns: Mutex<Vec<Result<ChatResponse, AgentError>>>,
         seen: Mutex<Vec<ChatRequest>>,
+        sight: Sight,
     }
 
     impl Scripted {
         fn new(name: &'static str, turns: Vec<Result<ChatResponse, AgentError>>) -> Self {
-            Scripted { name, turns: Mutex::new(turns), seen: Mutex::new(vec![]) }
+            let sight = Sight::Unknown;
+            Scripted { name, turns: Mutex::new(turns), seen: Mutex::new(vec![]), sight }
+        }
+
+        fn blind(self) -> Self {
+            Scripted { sight: Sight::No, ..self }
         }
     }
 
@@ -370,6 +400,9 @@ mod tests {
         }
         async fn probe(&self) -> Result<ProviderInfo, AgentError> {
             Ok(ProviderInfo { reachable: true, models: vec![], elapsed_ms: 0, detail: None })
+        }
+        async fn sees_pictures(&self) -> Sight {
+            self.sight
         }
     }
 
@@ -480,6 +513,27 @@ mod tests {
             .await
             .unwrap();
         assert!(out.outcome.text.starts_with("A note from the app"), "{}", out.outcome.text);
+    }
+
+    /// Everyone judges the same picture, and a member that cannot see it is
+    /// told so rather than left to agree with a draft about something unseen.
+    #[tokio::test]
+    async fn members_are_shown_the_picture_or_told_they_cannot_see_it() {
+        let lead = Scripted::new("Lead", vec![say("A wet hose."), say("MERGED")]);
+        let sees = Scripted::new("Sees", vec![say("Agreed.")]);
+        let blind = Scripted::new("Blind", vec![say("I have not seen it.")]).blind();
+        let photo = Picture::from_base64("/9j/2wAFAQID/9oAAwkR/wAi/9k=").unwrap();
+        let asked = pictures::user_message("what is it?", vec![pictures::Attachment::Photo(photo)]);
+        let out = Council::new(&lead, vec![&sees, &blind])
+            .chat("sys", vec![asked], &mut Truck, &mut NullSink)
+            .await
+            .unwrap();
+        assert!(out.merged);
+        let shown =
+            |p: &Scripted, i: usize| pictures::all(&p.seen.lock().unwrap()[i].messages).len();
+        assert_eq!((shown(&sees, 0), shown(&blind, 0)), (1, 0));
+        assert_eq!((shown(&lead, 0), shown(&lead, 1)), (1, 1), "the draft and the merge");
+        assert!(blind.seen.lock().unwrap()[0].messages[0].text().contains("you cannot see"));
     }
 
     #[tokio::test]

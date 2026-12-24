@@ -148,6 +148,7 @@ impl<'a> Agent<'a> {
         executor: &mut dyn ToolExecutor,
         sink: &mut dyn EventSink,
     ) -> Result<AgentOutcome, AgentError> {
+        let history = crate::pictures::fit(self.provider, history).await?;
         self.drive(system, history, executor.specs(), executor, sink, false).await
     }
 
@@ -257,7 +258,11 @@ impl<'a> Agent<'a> {
                 max_tokens: self.max_tokens,
             };
 
-            let response = self.provider.chat(&request).await?;
+            let response = self
+                .provider
+                .chat(&request)
+                .await
+                .map_err(|e| crate::pictures::explain(e, self.provider, &request))?;
             usage.input_tokens += response.usage.input_tokens;
             usage.output_tokens += response.usage.output_tokens;
             usage.cache_read_tokens += response.usage.cache_read_tokens;

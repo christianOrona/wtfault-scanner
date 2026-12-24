@@ -170,9 +170,20 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/settings/online",
             get(crate::lookup::online_setting).post(crate::lookup::set_online_setting),
         )
+        // ---- past chats ----
+        .route("/api/v1/chats", get(crate::chat_routes::list))
+        .route(
+            "/api/v1/chats/{id}",
+            get(crate::chat_routes::read).delete(crate::chat_routes::delete),
+        )
+        .route("/api/v1/chats/{id}/turns", post(crate::chat_routes::set_shown))
         // ---- agent seam ----
         .route("/api/v1/agent", get(crate::agent_routes::agent_status))
-        .route("/api/v1/agent/messages", post(crate::agent_routes::messages))
+        .route(
+            "/api/v1/agent/messages",
+            post(crate::agent_routes::messages)
+                .layer(axum::extract::DefaultBodyLimit::max(crate::agent_routes::MAX_CHAT_BYTES)),
+        )
         .route("/api/v1/agent/inspect", post(crate::agent_routes::inspect))
         .route(
             "/api/v1/settings/providers",

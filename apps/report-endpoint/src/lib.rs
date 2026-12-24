@@ -248,6 +248,36 @@ fn date_of(days: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Write what was sent under `reference`, or under the next free name after it.
+/// Returns the name it got.
+///
+/// The number in a reference counts within one running server, so two of them
+/// over one folder can both reach the same one in the same millisecond. What is
+/// already there is never written over.
+fn write_new(
+    folder: &std::path::Path,
+    reference: &str,
+    extension: &str,
+    contents: &[u8],
+) -> std::io::Result<String> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(folder)?;
+    let mut name = reference.to_string();
+    for n in 2.. {
+        match std::fs::File::create_new(folder.join(format!("{name}.{extension}"))) {
+            Ok(mut file) => {
+                file.write_all(contents)?;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                name = format!("{reference}-{n}");
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(name)
+}
+
 /// Printable labels only: these end up in a file someone reads.
 fn label_ok(s: &str) -> bool {
     !s.is_empty()
@@ -534,14 +564,14 @@ async fn keep(
     let reference = format!("{}-{:03}-{sequence}", stamp.as_secs(), stamp.subsec_millis());
     let folder = state.config.dir.join(date_of(today));
     let contents = contents(stamp);
-    let written = async {
-        tokio::fs::create_dir_all(&folder).await?;
-        tokio::fs::write(folder.join(format!("{reference}.{extension}")), contents).await
-    }
-    .await;
+    let written = tokio::task::spawn_blocking(move || {
+        write_new(&folder, &reference, extension, contents.as_ref())
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
 
     match written {
-        Ok(()) => {
+        Ok(reference) => {
             tracing::info!(reference, extension, bytes, "kept");
             (
                 StatusCode::CREATED,
@@ -567,6 +597,19 @@ mod tests {
         assert_eq!(date_of(0), "1970-01-01");
         assert_eq!(date_of(20_727), "2026-10-01");
         assert_eq!(date_of(11_016), "2000-02-29");
+    }
+
+    #[test]
+    fn a_name_that_is_taken_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let day = dir.path().join("2026-12-24");
+        let names: Vec<String> = ["one", "two", "three"]
+            .iter()
+            .map(|c| write_new(&day, "5-001-1", "json", c.as_bytes()).unwrap())
+            .collect();
+        assert_eq!(names, ["5-001-1", "5-001-1-2", "5-001-1-3"]);
+        assert_eq!(std::fs::read_to_string(day.join("5-001-1.json")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(day.join("5-001-1-3.json")).unwrap(), "three");
     }
 
     #[test]

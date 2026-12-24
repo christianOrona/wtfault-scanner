@@ -114,7 +114,7 @@ impl OpenAiProvider {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        let text = res.text().await.unwrap_or_default();
+        let text = res.text().await.map_err(|e| transport_error(&self.label, &endpoint, e))?;
 
         if !(200..300).contains(&status) {
             return Err(status_error(&self.label, status, &text, retry_after));
@@ -301,7 +301,22 @@ fn to_wire_messages(m: &Message) -> Vec<serde_json::Value> {
             let results: Vec<&Content> =
                 m.content.iter().filter(|c| matches!(c, Content::ToolResult { .. })).collect();
 
-            if results.is_empty() {
+            if m.content.iter().any(|c| matches!(c, Content::Image(_))) {
+                // Parts, in the order given, so each picture stays beside the
+                // words that introduce it.
+                let parts: Vec<serde_json::Value> = m
+                    .content
+                    .iter()
+                    .filter_map(|c| match c {
+                        Content::Text { text } => Some(json!({ "type": "text", "text": text })),
+                        Content::Image(p) => Some(json!({
+                            "type": "image_url", "image_url": { "url": p.data_url() },
+                        })),
+                        _ => None,
+                    })
+                    .collect();
+                out.push(json!({ "role": "user", "content": parts }));
+            } else if results.is_empty() {
                 out.push(json!({ "role": "user", "content": text }));
             } else {
                 for c in results {

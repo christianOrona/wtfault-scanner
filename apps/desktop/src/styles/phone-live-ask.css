@@ -310,8 +310,12 @@
   .ask-empty { padding: 8px 4px 4px; }
   .ask-empty p { margin: 6px 0 0; font-size: 14px; }
 
+  .ask-mine { margin: 12px 0; }
+  .ask-mine .ask-acts { justify-content: flex-end; margin-top: 2px; }
+  .ask-acts button { min-height: 44px; padding: 4px 10px; }
+  .ask-unanswered button { min-height: 44px; }
   .ask-bubble-user {
-    margin: 12px 0 12px auto;
+    margin: 0 0 0 auto;
     max-width: 85%;
     width: fit-content;
     padding: 10px 14px;
@@ -387,6 +391,15 @@
     border: 1px solid var(--line);
     overflow-y: auto;
   }
+  .ask-attach {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .ask-tray { padding-top: 6px; }
+  .connect-ask { width: 100%; }
   .ask-send {
     flex: 0 0 auto;
     width: 44px;

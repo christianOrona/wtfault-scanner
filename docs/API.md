@@ -2427,6 +2427,40 @@ person by way of the model, and the model has no route to `write-gate` or
 
 ---
 
+### Past chats
+
+#### `GET /chats`
+
+Every kept chat, the last spoken in first. No VIN is in it.
+
+```json
+{ "chats": [ { "id": "chat_...", "title": "Why does it shake at 45?", "car": "2019 Ford F-250",
+  "has_car": true, "this_car": true, "can_continue": true, "car_unknown": false,
+  "started_at": "...", "updated_at": "...", "questions": 3 } ] }
+```
+
+`title` is the first question, shortened. `can_continue` is false while a car is
+connected that is not known to be this chat's; `car_unknown` says that is
+because it has not been identified.
+
+#### `GET /chats/{id}`
+
+The same, with `turns`: each `id`, `role`, `content`, `reply_to`, `photos`,
+`videos`, `model`, `tools` (names) and `created_at`. Turns that were replaced
+are left out.
+
+#### `DELETE /chats/{id}`
+
+Deletes every word of it, here and on the person's other devices when they next
+sync. `404` when there is none.
+
+#### `POST /chats/{id}/turns`
+
+`{ "show": ["turn_..."], "hide": ["turn_..."] }`: undoes having asked something
+again.
+
+---
+
 ### Sessions
 
 Session history is readable whether or not an adapter is connected.
@@ -2649,10 +2683,50 @@ decision or a maintenance one.
 The conversation so far, oldest first, ending with the new message. An empty
 list is `400`.
 
-**Only prose crosses this boundary.** Tool traffic from earlier turns is not
+A user message can also carry what the person attached:
+
+```json
+{ "role": "user", "content": "What is leaking here?",
+  "attachments": [
+    { "kind": "photo", "data": "<base64 JPEG>" },
+    { "kind": "video", "seconds": 12.0, "stills": ["<base64 JPEG>", "..."] }
+  ] }
+```
+
+Every picture is a complete JPEG of 2 MB at most, and a message has 8 at most;
+anything else is `400`. A video is sent as stills, in order. The core removes
+everything a camera wrote beside the image, including where it was taken,
+before it goes to a model. Only the newest 8 pictures of a conversation go,
+whole messages at a time. No vehicle has to be connected.
+
+When the model in use cannot see and the new message has a picture, nothing is
+sent and the error's `details.agent_code` is `model_cannot_see`. `GET /agent`
+says where each model runs in `provider.runs_on` (`this_machine`,
+`your_network`, `somebody_else`), so a client can say where a picture will go.
+
+**Only prose and the person's own pictures cross this boundary.** Tool traffic from earlier turns is not
 replayed from the client: the client is not the authority on what the vehicle
 said, and accepting tool results from it would be a way to put words in the
 core's mouth. The model re-reads what it needs.
+
+`keep`, beside `messages`, keeps the new message and its answer in *Past chats*:
+
+```json
+{ "chat_id": "chat_6f1c...", "question_id": "turn_81aa...", "answer_id": "turn_c03e...",
+  "text": "What is leaking here?", "reply_to": null, "replaces": ["turn_...", "turn_..."] }
+```
+
+The client makes the ids up (8 to 64 letters, digits and `_`). `text` is what
+the person typed. `replaces` names the turns an edited question takes the place
+of. The question is kept before it is asked, so one nobody answers is still
+there. The core writes the answer itself, from what the model said. Pictures
+are never kept, only how many there were. `kept` in the reply is `true`, `false`
+when the chat has been deleted, or `null` without `keep`. A chat about a car
+goes on with that car or with none; with another connected, or one not
+identified, it is `409`.
+
+Closing the connection stops the turn: the model is asked nothing more. A read
+of the vehicle that has begun is finished first.
 
 ```json
 {
@@ -2784,8 +2858,12 @@ it. Keys go to the operating system's credential store where there is one.
 
 `default_model` and `key_url` appear only where a kind has one. An OpenRouter
 provider whose model is `auto:free` picks the newest free model that can call
-tools and moves to the next when one is busy; its `test` lists `auto:free`
-followed by those models. When the account's free requests for the day are
+tools and moves to the next when one is busy or its connection drops. A model
+that has not answered after 30 seconds is left running while the next is asked
+as well, the first answer wins, and after 5 minutes the turn fails. Its `test`
+lists `auto:free` followed by those models. A connection that ends before the
+answer is `provider_connection_lost`, and one that never opened is
+`provider_unreachable`. When the account's free requests for the day are
 used up, the agent fails with `provider_daily_limit` rather than
 `provider_rate_limited`, because no retry helps until the allowance resets.
 

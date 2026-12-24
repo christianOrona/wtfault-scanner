@@ -2,6 +2,7 @@ import type { DashTile } from "../api/types";
 
 const paths: Record<string, string> = {
   scan:"M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M5 12h14",
+  camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   spark:"M10 3q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9M19 2v6m-3-3h6",
   chip:"M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
   link:"M9 15l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",
@@ -15,6 +16,9 @@ const paths: Record<string, string> = {
   alert: "M12 3L1.8 21h20.4zM12 10v4m0 3v.1",
   phone: "M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2",
   back: "M20 12H4m7-7-7 7 7 7",
+  reply: "M9 5L3 11l6 6M3 11h11q7 0 7 8",
+  edit: "M4 20l1-5L16 4l4 4L9 19zM13 7l4 4",
+  copy: "M9 9h12v12H9zM5 15H3V3h12v2",
   refresh: "M20 4v6h-6M20 10a8.5 8.5 0 1 0-.6 6",
   gear: "M10 2h4l1 3 3 1 3-1 2 4-3 2v2l3 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 3-2v-2L1 9l2-4 3 1 3-1zM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",

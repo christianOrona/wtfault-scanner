@@ -495,6 +495,47 @@ CREATE TABLE sync_files (
 );
 "#,
     },
+    Migration {
+        version: 10,
+        name: "keep what was asked and answered",
+        sql: r#"
+-- ------------------------------------------------------------------ chats
+-- Not in `agent_traces`: that belongs to a visit, and showing the assistant a
+-- photo needs none. Nothing here refers to another table by foreign key,
+-- because a chat outlives the visit it was had in and is kept without it.
+CREATE TABLE chats (
+    id         TEXT PRIMARY KEY,
+    -- The car, once one is known. Null for a chat about a photo.
+    vin        TEXT,
+    session_id TEXT,
+    started_at TEXT NOT NULL,
+    device_id  TEXT NOT NULL
+);
+
+CREATE TABLE chat_turns (
+    id         TEXT PRIMARY KEY,
+    chat_id    TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    -- user | assistant
+    role       TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    -- The part of an earlier answer it is about.
+    reply_to   TEXT,
+    -- How many were sent. They are not kept.
+    photos     INTEGER NOT NULL DEFAULT 0,
+    videos     INTEGER NOT NULL DEFAULT 0,
+    model      TEXT,
+    -- JSON array: the names of the tools used to answer.
+    tools      TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    -- 1 when its question was asked again. Kept, not shown, and put back by
+    -- undoing that. The only thing about a turn that changes.
+    replaced   INTEGER NOT NULL DEFAULT 0,
+    changed_at TEXT NOT NULL
+);
+CREATE INDEX idx_chat_turns_chat ON chat_turns(chat_id, seq);
+"#,
+    },
 ];
 
 /// Bring `conn` up to the latest schema version, returning that version.

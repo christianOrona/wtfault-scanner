@@ -3,7 +3,7 @@
 //! Everything here goes through the real sign-in and Drive code, over HTTP,
 //! to a stand-in for Google.
 
-use aim_session::{Finding, FindingOutcome, SessionStore};
+use aim_session::{ChatPlace, Finding, FindingOutcome, NewTurn, SessionStore};
 use aim_sync::fake::FakeGoogle;
 use aim_sync::google::{finish_sign_in, start_sign_in, Drive, SignInError};
 use aim_sync::{sync_once, Options, Remote, Report, SyncError};
@@ -84,6 +84,32 @@ async fn pair() -> (FakeGoogle, tempfile::TempDir, Device, Device) {
         Device::new(&google, &dir, "dev_desk")
     );
     (google, dir, phone, desk)
+}
+
+#[tokio::test]
+async fn a_chat_follows_the_person_and_a_deleted_one_leaves_both_devices() {
+    let (_google, _dir, phone, desk) = pair().await;
+    let say = |d: &Device, id: &str, words: &str| {
+        let place = ChatPlace { vin: Some(VIN.into()), session_id: None };
+        let turn = NewTurn { id: id.into(), content: words.into(), ..NewTurn::default() };
+        d.store.add_chat_turn("chat_1", &place, &turn).unwrap();
+    };
+    say(&phone, "turn_1", "Why does it shake?");
+    phone.sync().await;
+    assert_eq!(desk.sync().await.chats_received, 1);
+    say(&desk, "turn_2", "Only at 45, by the way.");
+    desk.sync().await;
+    phone.sync().await;
+    let (_, turns) = phone.store.chat("chat_1").unwrap().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].content, "Only at 45, by the way.");
+
+    phone.store.delete_chat("chat_1").unwrap();
+    phone.sync().await;
+    desk.sync().await;
+    phone.sync().await;
+    assert!(phone.store.chats().unwrap().is_empty() && desk.store.chats().unwrap().is_empty());
+    assert!(!desk.sync().await.received_anything());
 }
 
 #[tokio::test]
