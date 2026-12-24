@@ -45,6 +45,7 @@ aim-sync = { version = "0.8.0", path = "../../core/sync", features = ["fake-goog
 aim-report-endpoint = { version = "0.8.0", path = "../report-endpoint" }
 tokio-tungstenite = "0.30.0"
 futures-util = "0.3.31"
+base64 = "0.22.1"
 tempfile = "3.24.0"
 
 [features]

@@ -132,7 +132,11 @@ them has to be inferred.
   withheld from any other. A hosted provider (for example Anthropic or xAI)
   receives this data under its own privacy policy; a local one (for example
   Ollama) keeps it on hardware the person controls. No provider is configured
-  after installation.
+  after installation. **Photos and videos the person attaches to a question** go
+  with it, a video as still pictures without sound. Where and when they were
+  taken, and on what, is removed first; what can be seen in them, such as a
+  license plate, is not. They are kept in the open conversation only and are
+  never part of a report, a transcript or device sync.
 - **To OpenRouter, when the person has chosen it as the model provider**: the
   same data as for any hosted provider above, over HTTPS to `openrouter.ai`,
   which passes it on to whichever company serves the model. The VIN is withheld

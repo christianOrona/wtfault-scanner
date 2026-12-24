@@ -575,16 +575,19 @@ export interface ProbeResult {
   error?: { code: string; message: string };
 }
 
+/** Whose computer a model runs on, so what is sent to it can be said plainly. */
+export type RunsOn = "this_machine" | "your_network" | "somebody_else";
+
 export interface AgentStatus {
   /** Whether the user owns this vehicle or is considering buying it. */
   purpose?: ScanPurpose;
   /** How direct the agent should be. */
   tone?: Tone;
   ready: boolean;
-  provider: { id: string; label: string; model: string } | null;
+  provider: { id: string; label: string; model: string; runs_on?: RunsOn } | null;
   reason: string | null;
   /** The members sitting on this turn's council; empty when it is off. */
-  council?: { id: string; label: string }[];
+  council?: { id: string; label: string; runs_on?: RunsOn }[];
 }
 
 /** Where a claim came from. Drives how it is presented, and it always is. */

@@ -12,6 +12,7 @@ use super::{
 };
 use crate::error::AgentError;
 use crate::local_agents::{self, CliRunner, Finished, Invocation, LocalAgentKind, ProcessRunner};
+use crate::pictures::Sight;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -246,6 +247,11 @@ impl LlmProvider for LocalAgentProvider {
             stop_reason: if wants_tools { StopReason::ToolUse } else { StopReason::EndTurn },
             usage,
         })
+    }
+
+    /// A prompt goes to these as text on standard input, with nowhere for one.
+    async fn sees_pictures(&self) -> Sight {
+        Sight::No
     }
 
     async fn probe(&self) -> Result<ProviderInfo, AgentError> {

@@ -293,7 +293,6 @@ const OFFLINE_LINE: Partial<Record<PhoneDest, string>> = {
   check: "Plug the adapter in, turn the key on, and connect. The app then checks the car and tells you what matters first.",
   codes: "Fault codes are read from the car itself, so this needs a connection.",
   live: "Live readings come from the car while it runs, so this needs a connection.",
-  ask: "The assistant answers from what it reads off the car, so connect first.",
   more: "This screen reads from the car, so it needs a connection.",
 };
 

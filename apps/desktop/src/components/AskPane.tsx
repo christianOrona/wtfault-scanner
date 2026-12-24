@@ -1,12 +1,12 @@
 import { Glyph } from "./Instruments";
 // Ask the agent anything, and let it read the vehicle to answer.
 //
-// Only prose is sent back to the server. The tool traffic from previous turns
-// is deliberately not replayed from here: the client is not the authority on
-// what the truck said, and letting it post tool results would be a way to put
-// words in the diagnostic core's mouth.
+// Only prose and the person's own pictures are sent back to the server. The
+// tool traffic from previous turns is deliberately not replayed from here: the
+// client is not the authority on what the truck said, and letting it post tool
+// results would be a way to put words in the diagnostic core's mouth.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "../api/client";
 import type { AgentQuestion, AgentStatus, CouncilReport, ProposedChange, TraceEntry } from "../api/types";
 import { ChangeFlow } from "./ChangeFlow";
@@ -15,10 +15,14 @@ import { PaneIntro } from "../explain";
 import { TraceList } from "./InspectPane";
 import { ActionMenu, Disclosure, Hint } from "./phone";
 import { useIsPhone } from "../hooks/useIsPhone";
+import { MAX_PICTURES, picturesOf, toWire, type Attachment } from "../media/pictures";
+import { AttachButton, AttachmentTray, noticed, SentPictures } from "./AskPictures";
 
 interface Turn {
   role: "user" | "assistant";
   content: string;
+  /** Photos or a video sent with it. Kept in this conversation only. */
+  attachments?: Attachment[];
   trace?: TraceEntry[];
   /** A question the agent put to the person, with answers to choose between. */
   question?: AgentQuestion | null;
@@ -29,6 +33,29 @@ interface Turn {
   proposal?: ProposedChange | null;
   /** What each council member said, when the council answered. */
   council?: CouncilReport | null;
+}
+
+/** What is asked when a picture is sent with no words. */
+const JUST_LOOK = { photo: "What do you see in this photo?", video: "What do you see in this video?" };
+
+/**
+ * The conversation as the core takes it, with only the pictures it would pass
+ * on: the newest, a message's together. Older ones would be sent to be thrown
+ * away, and on a long conversation that is most of what is sent.
+ */
+function toMessages(turns: Turn[]) {
+  let left = MAX_PICTURES;
+  const out = [...turns].reverse().map((t) => {
+    const n = (t.attachments ?? []).flatMap(picturesOf).length;
+    const fits = n > 0 && n <= left;
+    left = n > left ? 0 : left - n;
+    return {
+      role: t.role,
+      content: t.content,
+      ...(fits ? { attachments: t.attachments!.map(toWire) } : {}),
+    };
+  });
+  return out.reverse();
 }
 
 /**
@@ -64,9 +91,42 @@ const SUGGESTIONS = [
   "What would it cost to fix?",
 ];
 
+/**
+ * The conversation itself, held by the app rather than by the pane.
+ *
+ * The pane is drawn in one place with a car and in another without, so its own
+ * state would be lost by connecting, which is what somebody who has just shown
+ * it a leak does next. It ends when the car is disconnected: the next one may
+ * be a different car.
+ */
+export function useConversation(connected: boolean) {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  /** The seed already sent, so drawing the pane again does not resend it. */
+  const seeded = useRef<number | null>(null);
+  /** Goes up when a conversation ends, so a late answer to it is dropped. */
+  const ended = useRef(0);
+  const clear = useCallback(() => {
+    ended.current += 1;
+    setTurns([]);
+    setAttachments([]);
+    setBusy(false);
+    setError(null);
+  }, []);
+  const was = useRef(connected);
+  useEffect(() => {
+    if (was.current && !connected) clear();
+    was.current = connected;
+  }, [connected, clear]);
+  return { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, seeded, ended, clear };
+}
+
 export function AskPane({
   agent,
   connected,
+  conversation,
   onEvidence,
   onOpenSettings,
   onFinished,
@@ -74,6 +134,7 @@ export function AskPane({
 }: {
   agent: AgentStatus | null;
   connected: boolean;
+  conversation: ReturnType<typeof useConversation>;
   onEvidence: (ref: number) => void;
   onOpenSettings: () => void;
   /** A chat turn can scan the vehicle too, so the sidebar may be stale. */
@@ -83,10 +144,9 @@ export function AskPane({
    *  said before about something else would only muddy the answer. */
   seed?: { id: number; text: string } | null;
 }) {
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const { turns, setTurns, attachments, setAttachments, busy, setBusy, error, setError, seeded, ended } = conversation;
   const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ code: string; message: string } | null>(null);
+  const [attachProblem, setAttachProblem] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const phone = useIsPhone();
@@ -112,7 +172,6 @@ export function AskPane({
 
   // Start the seeded conversation once the pane is free. If a reply is still
   // being written, it waits for that rather than being dropped.
-  const seeded = useRef<number | null>(null);
   useEffect(() => {
     if (!seed || seed.id === seeded.current || busy || !agent?.ready) return;
     seeded.current = seed.id;
@@ -121,7 +180,11 @@ export function AskPane({
   }, [seed?.id, busy, agent?.ready]);
 
   async function send(text: string, answering?: number, fresh = false) {
-    const question = text.trim();
+    // Only what the person typed or left blank takes the pictures with it. A
+    // question from the Codes screen, or an answer picked from a button, is
+    // about something else, and they are still there afterwards.
+    const sending = fresh || answering !== undefined ? [] : attachments;
+    const question = text.trim() || (sending.length ? JUST_LOOK[sending[0].kind] : "");
     if (!question || busy) return;
 
     // Mark the turn whose question this answers, so the buttons stay on screen
@@ -131,14 +194,21 @@ export function AskPane({
       i === answering ? { ...t, answered: question } : t,
     );
 
-    const next: Turn[] = [...history, { role: "user", content: question }];
+    const next: Turn[] = [...history, { role: "user", content: question, ...(sending.length ? { attachments: sending } : {}) }];
     setTurns(next);
     setInput("");
+    if (sending.length) {
+      noticed(agent);
+      setAttachments([]);
+    }
+    setAttachProblem(null);
     setBusy(true);
     setError(null);
 
+    const mine = ended.current;
     try {
-      const res = await api.ask(next.map((t) => ({ role: t.role, content: t.content })));
+      const res = await api.ask(toMessages(next));
+      if (ended.current !== mine) return;
       setTurns([
         ...next,
         {
@@ -152,14 +222,41 @@ export function AskPane({
       ]);
       onFinished?.();
     } catch (e) {
+      if (ended.current !== mine) return;
       setError(describeError(e));
       // Keep the question on screen: retyping it after a provider hiccup is
       // pure friction.
       setTurns(next);
     } finally {
-      setBusy(false);
+      if (ended.current === mine) setBusy(false);
     }
   }
+
+  // Reading the vehicle needs one; looking at a picture does not, and neither
+  // does asking more about a picture already sent.
+  const canAsk = connected || attachments.length > 0 || turns.some((t) => t.attachments?.length);
+  const nothingToSend = !input.trim() && !attachments.length;
+  const placeholder = connected
+    ? "Ask about this vehicle…"
+    : canAsk ? "Ask about your picture…" : "Connect, or add a photo";
+  const clear = () => { conversation.clear(); setAttachProblem(null); };
+  const attachButton = (
+    <AttachButton
+      phone={phone}
+      disabled={busy}
+      attachments={attachments}
+      onChange={(next, problem) => { setAttachments(next); setAttachProblem(problem); }}
+    />
+  );
+  const tray = (
+    <AttachmentTray
+      agent={agent}
+      attachments={attachments}
+      problem={attachProblem}
+      onRemove={(id) => { setAttachments((all) => all.filter((a) => a.id !== id)); setAttachProblem(null); }}
+    />
+  );
+  const looking = !!turns[turns.length - 1]?.attachments?.length;
 
   if (!agent?.ready) {
     return (
@@ -198,7 +295,7 @@ export function AskPane({
                 {
                   label: "New conversation",
                   detail: "Clear this conversation and start again. Nothing on the vehicle changes.",
-                  onSelect: () => { setTurns([]); setError(null); },
+                  onSelect: clear,
                   disabled: busy,
                 },
               ]}
@@ -213,7 +310,7 @@ export function AskPane({
             <strong>Ask about this vehicle</strong>
             <p className="muted">
               It reads whatever it needs to answer, and says so when it is going on general
-              knowledge instead of a measurement.
+              knowledge instead of a measurement. You can also show it a photo or a short video.
             </p>
           </div>
         )}
@@ -231,7 +328,7 @@ export function AskPane({
             </div>
             {!connected && (
               <div className="faint" style={{ marginTop: 8 }}>
-                Connect to a vehicle first.
+                Connect to a vehicle first, or add a photo or video below.
               </div>
             )}
           </div>
@@ -240,7 +337,7 @@ export function AskPane({
         {turns.map((t, i) => phone && t.role === "user" ? (
           // A question is a bubble on the right, the way every messaging app
           // draws the person's own side.
-          <div key={i} className="ask-bubble-user">{renderInline(t.content)}</div>
+          <div key={i} className="ask-bubble-user"><SentPictures attachments={t.attachments} />{renderInline(t.content)}</div>
         ) : (
           <div key={i} className={`card${phone ? " ask-card" : ""}`} style={phone ? undefined : {
             borderLeft: t.role === "user" ? "3px solid var(--accent)" : "3px solid var(--line)",
@@ -248,6 +345,7 @@ export function AskPane({
             <div className="faint ask-who" style={phone ? undefined : { fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>
               {t.role === "user" ? "you" : "ai mechanic"}
             </div>
+            <SentPictures attachments={t.attachments} />
             <div style={{ whiteSpace: "pre-wrap" }}>{renderInline(t.content)}</div>
             {/* The change itself, where the request for it was answered. The
                 assistant chose which setting and which way; everything on the
@@ -292,7 +390,7 @@ export function AskPane({
         {busy && (
           <div className={`card${phone ? " ask-card" : ""}`}>
             <Spinner
-              label={agent.council?.length ? "Reading the vehicle and asking the council" : "Reading the vehicle and thinking"}
+              label={looking ? "Looking at what you sent and thinking" : agent.council?.length ? "Reading the vehicle and asking the council" : "Reading the vehicle and thinking"}
             />
           </div>
         )}
@@ -308,6 +406,12 @@ export function AskPane({
         <PhoneComposer
           turns={turns}
           connected={connected}
+          canAsk={canAsk}
+          canSend={canAsk && !nothingToSend}
+          placeholder={placeholder}
+          attachButton={attachButton}
+          tray={tray}
+          showChips={!attachments.length}
           busy={busy}
           input={input}
           boxRef={boxRef}
@@ -318,13 +422,15 @@ export function AskPane({
 
       {!phone && (
       <div style={{ borderTop: "1px solid var(--line)", padding: 12, flex: "0 0 auto" }}>
+        {tray}
         <div className="row">
+          {attachButton}
           <input
             type="text"
             style={{ flex: 1 }}
             value={input}
-            placeholder={connected ? "Ask anything about this vehicle…" : "Connect to a vehicle first"}
-            disabled={busy || !connected}
+            placeholder={connected ? "Ask anything about this vehicle…" : placeholder}
+            disabled={busy || !canAsk}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -336,12 +442,12 @@ export function AskPane({
           <button
             className="primary"
             onClick={() => void send(input)}
-            disabled={busy || !connected || !input.trim()}
+            disabled={busy || !canAsk || nothingToSend}
           >
             Ask
           </button>
           {turns.length > 0 && (
-            <button onClick={() => { setTurns([]); setError(null); }} disabled={busy}>
+            <button onClick={clear} disabled={busy}>
               Clear
             </button>
           )}
@@ -368,6 +474,12 @@ export function AskPane({
 function PhoneComposer({
   turns,
   connected,
+  canAsk,
+  canSend,
+  placeholder,
+  attachButton,
+  tray,
+  showChips,
   busy,
   input,
   boxRef,
@@ -376,13 +488,20 @@ function PhoneComposer({
 }: {
   turns: Turn[];
   connected: boolean;
+  canAsk: boolean;
+  canSend: boolean;
+  placeholder: string;
+  attachButton: React.ReactNode;
+  tray: React.ReactNode;
+  /** Off while a picture is attached: the chips ask about readings. */
+  showChips: boolean;
   busy: boolean;
   input: string;
   boxRef: React.RefObject<HTMLTextAreaElement>;
   onInput: (text: string) => void;
   onSend: () => void;
 }) {
-  const chips: Suggestion[] = !connected || busy
+  const chips: Suggestion[] = !connected || busy || !showChips
     ? []
     : turns.length
       ? suggest(turns, connected)
@@ -406,16 +525,18 @@ function PhoneComposer({
           ))}
         </div>
       )}
+      {tray}
       <div className="ask-compose-row">
+        {attachButton}
         <textarea
           ref={boxRef}
           rows={1}
           className="ask-box"
           value={input}
           enterKeyHint="send"
-          placeholder={connected ? "Ask about this vehicle…" : "Connect to a vehicle first"}
+          placeholder={placeholder}
           aria-label="Your question"
-          disabled={busy || !connected}
+          disabled={busy || !canAsk}
           onChange={(e) => onInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -428,7 +549,7 @@ function PhoneComposer({
           className="primary ask-send"
           aria-label="Send"
           onClick={onSend}
-          disabled={busy || !connected || !input.trim()}
+          disabled={busy || !canSend}
         >
           {busy ? <span className="spin" /> : <span aria-hidden="true">↑</span>}
         </button>

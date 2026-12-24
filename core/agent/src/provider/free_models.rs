@@ -155,6 +155,22 @@ pub fn free_tool_models_on(body: &str, today: i64) -> Result<Vec<FreeModel>, ser
     Ok(models)
 }
 
+/// Which models in the same list accept an image, by id.
+///
+/// Every model, not only the free ones: a person may have picked a paid one. A
+/// model the list says nothing about is left out rather than guessed at.
+pub fn image_input(body: &str) -> std::collections::HashMap<String, bool> {
+    let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+    let models = parsed["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+    models
+        .iter()
+        .filter_map(|m| {
+            let takes = m["architecture"]["input_modalities"].as_array()?;
+            Some((m["id"].as_str()?.to_string(), takes.iter().any(|t| t == "image")))
+        })
+        .collect()
+}
+
 /// Days since 1970-01-01 of a date written `YYYY-MM-DD`, with or without a
 /// time after it.
 fn day_of(date: &str) -> Option<i64> {

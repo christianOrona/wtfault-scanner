@@ -101,6 +101,10 @@ fn render_message(out: &mut String, m: &Message, names: &std::collections::HashM
                 out.push_str(text.trim());
                 out.push('\n');
             }
+            // Never reached in practice: these providers say they cannot see.
+            (_, Content::Image(_)) => {
+                out.push_str("\n[A picture is attached here that you cannot see.]\n");
+            }
             (_, Content::ToolUse { name, input, .. }) => {
                 out.push_str(&format!(
                     "\n## Assistant called a tool\n{OPEN}\n[{{\"name\": {}, \"input\": {}}}]\n{CLOSE}\n",

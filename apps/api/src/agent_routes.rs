@@ -7,10 +7,10 @@ use crate::agent::{self, RecordingSink};
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use aim_agent::local_agents::LocalAgentKind;
-use aim_agent::provider::Role;
+use aim_agent::pictures::{self, Attachment, Picture};
 use aim_agent::settings::Speed;
 use aim_agent::settings::{CouncilSettings, MAX_COUNCIL_MEMBERS};
-use aim_agent::{AgentError, AgentEvent, Content, Message, ProviderConfig, ProviderKind, Secret};
+use aim_agent::{AgentError, AgentEvent, Message, ProviderConfig, ProviderKind, Secret};
 use axum::extract::{Path, State};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,9 @@ fn agent_error(e: AgentError) -> ApiError {
         AgentError::Unauthorized { .. } => (ErrorCode::OperationNotAllowed, "check the API key"),
         AgentError::Unreachable { .. } => (ErrorCode::TransportOpenFailed, "check the endpoint"),
         AgentError::Refused { .. } => (ErrorCode::OperationNotAllowed, "the model declined"),
+        AgentError::CannotSeePictures { .. } => {
+            (ErrorCode::PreconditionFailed, "pick a model that can see pictures")
+        }
         AgentError::Settings(_) => (ErrorCode::BadRequest, "check the settings file"),
         AgentError::LocalAgent { .. } => {
             (ErrorCode::PreconditionFailed, "check the local agent is installed and signed in")
@@ -386,7 +389,10 @@ pub async fn agent_status(State(state): State<AppState>) -> ApiResult<Json<Value
     Ok(Json(json!({
         "ready": active.is_some(),
         "provider": active.map(|p| json!({ "id": p.id, "label": p.label, "model": p.model,
-                                          "speed": p.speed, "max_steps": p.max_steps })),
+                                          "speed": p.speed, "max_steps": p.max_steps,
+                                          // So a picture is not sent without
+                                          // saying where it goes.
+                                          "runs_on": aim_agent::privacy::locality_of(p).as_str() })),
         "reason": if active.is_some() { Value::Null } else {
             json!("no model provider is configured")
         },
@@ -396,7 +402,8 @@ pub async fn agent_status(State(state): State<AppState>) -> ApiResult<Json<Value
         "tone": settings.tone,
         // Who answers alongside the lead in Ask. Empty when the council is off.
         "council": settings.council_members().iter()
-            .map(|p| json!({ "id": p.id, "label": p.label })).collect::<Vec<_>>(),
+            .map(|p| json!({ "id": p.id, "label": p.label,
+                "runs_on": aim_agent::privacy::locality_of(p).as_str() })).collect::<Vec<_>>(),
     })))
 }
 
@@ -470,6 +477,67 @@ pub struct WireTurn {
     pub role: String,
     /// What was said.
     pub content: String,
+    /// Photos or a video sent with it. A user turn only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<WireAttachment>,
+}
+
+/// A photo or a video, as the UI sends it. Every picture is a base64 JPEG.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WireAttachment {
+    /// One photo.
+    Photo {
+        /// The picture.
+        data: String,
+    },
+    /// A video, already turned into stills.
+    Video {
+        /// How much of it the stills cover.
+        seconds: f32,
+        /// The stills, in order.
+        stills: Vec<String>,
+    },
+}
+
+/// Room for a full set of the largest pictures, as base64, and the prose.
+pub const MAX_CHAT_BYTES: usize = pictures::MAX_PICTURES * pictures::MAX_PICTURE_BYTES * 3 / 2;
+
+/// A turn as the agent takes it. Its pictures are checked, and stripped of
+/// where they were taken, on the way through.
+fn message_of(turn: &WireTurn) -> Result<Message, ApiError> {
+    if turn.role == "assistant" {
+        if !turn.attachments.is_empty() {
+            return Err(ApiError::bad_request("only the person's messages can have pictures"));
+        }
+        return Ok(Message::assistant(&turn.content));
+    }
+    let picture = |data: &String| Picture::from_base64(data).map_err(ApiError::bad_request);
+    let mut count = 0;
+    let mut attachments = Vec::new();
+    for a in &turn.attachments {
+        attachments.push(match a {
+            WireAttachment::Photo { data } => {
+                count += 1;
+                Attachment::Photo(picture(data)?)
+            }
+            WireAttachment::Video { seconds, stills } => {
+                if stills.is_empty() || !seconds.is_finite() || *seconds < 0.0 {
+                    return Err(ApiError::bad_request("the video has nothing in it"));
+                }
+                count += stills.len();
+                let stills = stills.iter().map(picture).collect::<Result<_, _>>()?;
+                Attachment::Video { seconds: *seconds, stills }
+            }
+        });
+    }
+    if count > pictures::MAX_PICTURES {
+        return Err(ApiError::bad_request(format!(
+            "one message can have {} pictures at most",
+            pictures::MAX_PICTURES
+        )));
+    }
+    Ok(pictures::user_message(&turn.content, attachments))
 }
 
 /// Body for a chat turn.
@@ -488,18 +556,11 @@ pub async fn messages(
         return Err(ApiError::bad_request("send at least one message"));
     }
 
-    // Only prose crosses this boundary. Tool traffic from a previous turn is
+    // Only prose, and the person's own pictures, cross this boundary. Tool traffic from a previous turn is
     // not replayed from the client: the client is not the authority on what the
     // vehicle said, and accepting fabricated tool results from it would be a
     // way to put words in the core's mouth.
-    let history: Vec<Message> = body
-        .messages
-        .iter()
-        .map(|t| Message {
-            role: if t.role == "assistant" { Role::Assistant } else { Role::User },
-            content: vec![Content::text(&t.content)],
-        })
-        .collect();
+    let history: Vec<Message> = body.messages.iter().map(message_of).collect::<Result<_, _>>()?;
 
     let mut sink = RecordingSink::default();
     let (outcome, council) =

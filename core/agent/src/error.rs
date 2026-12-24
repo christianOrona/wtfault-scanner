@@ -100,6 +100,15 @@ pub enum AgentError {
         steps: usize,
     },
 
+    /// The question has a picture and the model answering cannot look at it.
+    #[error("{provider}: {detail}")]
+    CannotSeePictures {
+        /// Which provider.
+        provider: String,
+        /// Why, and what to do about it, for a person.
+        detail: String,
+    },
+
     /// Reading or writing the provider settings failed.
     #[error("provider settings: {0}")]
     Settings(String),
@@ -141,6 +150,7 @@ impl AgentError {
             AgentError::MalformedResponse { .. } => "provider_malformed_response",
             AgentError::Refused { .. } => "model_refused",
             AgentError::StepLimit { .. } => "agent_step_limit",
+            AgentError::CannotSeePictures { .. } => "model_cannot_see",
             AgentError::Settings(_) => "settings_error",
             AgentError::LocalAgent { .. } => "local_agent_failed",
         }

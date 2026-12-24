@@ -194,7 +194,8 @@ legislated services cannot tell you at all.
 
 ![Asking whether it is safe to drive home. The assistant asks which warning lights are lit before answering.](docs/screenshots/ask.png)
 
-**Ask it anything.** Plain questions, in your own words. It reads whatever it
+**Ask it anything.** Plain questions, in your own words, with a photo or a
+short video if that says it better. It reads whatever it
 needs from the car to answer, shows you what it read, and asks you back when
 the answer depends on something only you can see.
 

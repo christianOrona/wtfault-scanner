@@ -10,6 +10,13 @@ thing to do next, with no AI set up and no tab to pick.
 
 ### Added
 
+- **Show your mechanic a photo or a short video.** *Ask* has a camera button:
+  take a photo, record up to 15 seconds, or choose one from your phone. It works
+  with no car connected, from the Connect screen too. A video is sent as 8 still
+  pictures, without sound. What the assistant sees is its opinion and is never
+  recorded as something the car reported. Where a picture was taken is removed
+  before it is sent, and the first time, the app says where it is going.
+  Automatic picks a free model that can see, and a model that cannot says so.
 - **A checkup that runs when you connect.** It names your car, asks every
   computer for its faults, and says what matters first, what it means and what
   to do. You can stop it. It asks every computer once a week and not while you

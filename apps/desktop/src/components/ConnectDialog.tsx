@@ -24,12 +24,15 @@ export function ConnectDialog({
   health,
   onConnected,
   onDismiss,
+  onAsk,
   onBack,
 }: {
   health: Health | null;
   onConnected: () => void;
   /** Close without connecting, to browse stored sessions. */
   onDismiss?: () => void;
+  /** Close without connecting, to show the assistant a photo or a video. */
+  onAsk?: () => void;
   /** What Android Back does while this is open. Defaults to `onDismiss`. */
   onBack?: () => void;
 }) {
@@ -301,6 +304,12 @@ export function ConnectDialog({
             onChange={(e) => setLabel(e.target.value)}
           />
         </div>
+
+        {onAsk && (
+          <button className="connect-ask" onClick={onAsk}>
+            <Glyph name="camera" size={20} /> Ask about a photo or video instead
+          </button>
+        )}
 
         {/* On a phone this row is pinned to the bottom of the screen and the
             button takes its width, so it is never scrolled out of reach. */}

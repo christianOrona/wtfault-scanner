@@ -2,6 +2,7 @@ package com.wtfault.scanner
 
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Environment
 import android.view.View
 import android.webkit.WebView
 import java.lang.ref.WeakReference
@@ -36,6 +37,15 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Photos taken for Ask are written here by the camera app, full size and
+    // with where they were taken. The page keeps its own small copy, so these
+    // are finished with. Not when the activity is being restored: Android may
+    // have closed the app to make room for the camera that is writing one.
+    if (savedInstanceState == null) {
+      getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        ?.listFiles { f -> f.name.startsWith("JPEG_") && f.name.endsWith(".jpg") }
+        ?.forEach { it.delete() }
+    }
     // Edge to edge, the page is drawn under the status bar, the gesture bar
     // and the keyboard, and the WebView on most phones reports none of them
     // to CSS (env(safe-area-inset-*) reads 0). So the page is kept inside

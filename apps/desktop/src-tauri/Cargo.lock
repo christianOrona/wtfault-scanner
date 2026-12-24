@@ -59,6 +59,7 @@ version = "0.8.0"
 dependencies = [
  "aim-types",
  "async-trait",
+ "base64 0.22.1",
  "futures-util",
  "keyring",
  "reqwest 0.12.28",

@@ -2,6 +2,7 @@ import type { DashTile } from "../api/types";
 
 const paths: Record<string, string> = {
   scan:"M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M5 12h14",
+  camera: "M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   spark:"M10 3q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9M19 2v6m-3-3h6",
   chip:"M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
   link:"M9 15l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",

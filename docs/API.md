@@ -2649,7 +2649,28 @@ decision or a maintenance one.
 The conversation so far, oldest first, ending with the new message. An empty
 list is `400`.
 
-**Only prose crosses this boundary.** Tool traffic from earlier turns is not
+A user message can also carry what the person attached:
+
+```json
+{ "role": "user", "content": "What is leaking here?",
+  "attachments": [
+    { "kind": "photo", "data": "<base64 JPEG>" },
+    { "kind": "video", "seconds": 12.0, "stills": ["<base64 JPEG>", "..."] }
+  ] }
+```
+
+Every picture is a complete JPEG of 2 MB at most, and a message has 8 at most;
+anything else is `400`. A video is sent as stills, in order. The core removes
+everything a camera wrote beside the image, including where it was taken,
+before it goes to a model. Only the newest 8 pictures of a conversation go,
+whole messages at a time. No vehicle has to be connected.
+
+When the model in use cannot see and the new message has a picture, nothing is
+sent and the error's `details.agent_code` is `model_cannot_see`. `GET /agent`
+says where each model runs in `provider.runs_on` (`this_machine`,
+`your_network`, `somebody_else`), so a client can say where a picture will go.
+
+**Only prose and the person's own pictures cross this boundary.** Tool traffic from earlier turns is not
 replayed from the client: the client is not the authority on what the vehicle
 said, and accepting tool results from it would be a way to put words in the
 core's mouth. The model re-reads what it needs.

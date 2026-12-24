@@ -15,10 +15,12 @@
 //!   up, so trying the others would only burn time and print five failures.
 //!   It stops at once and says what ran out and when it comes back.
 
-use super::free_models::free_tool_models;
+use super::free_models::{free_tool_models, image_input};
 use super::openai::OpenAiProvider;
 use super::{status_error, transport_error, ChatRequest, ChatResponse, LlmProvider, ProviderInfo};
 use crate::error::{AgentError, Secret};
+use crate::pictures::{self, Sight};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -57,6 +59,8 @@ pub struct OpenRouterProvider {
 struct Rotation {
     /// Free model ids, best first.
     catalogue: Vec<String>,
+    /// Whether each listed model, free or not, accepts an image.
+    image_input: HashMap<String, bool>,
     fetched: Option<Instant>,
     /// The model that answered last, tried first next time.
     preferred: Option<String>,
@@ -129,14 +133,28 @@ impl OpenRouterProvider {
 
         if let Ok(mut r) = self.rotation.lock() {
             r.catalogue = ids.clone();
+            r.image_input = image_input(&text);
             r.fetched = Some(Instant::now());
         }
         Ok(ids)
     }
 
-    /// The order to try models in for the next turn.
-    async fn candidates(&self) -> Result<Vec<String>, AgentError> {
-        let catalogue = self.catalogue().await?;
+    /// Whether `model` accepts an image, by the list last fetched.
+    fn listed_sight(&self, model: &str) -> Sight {
+        match self.rotation.lock().ok().and_then(|r| r.image_input.get(model).copied()) {
+            Some(true) => Sight::Yes,
+            Some(false) => Sight::No,
+            None => Sight::Unknown,
+        }
+    }
+
+    /// The order to try models in for the next turn. With `pictures`, only
+    /// those known to accept one.
+    async fn candidates(&self, pictures: bool) -> Result<Vec<String>, AgentError> {
+        let mut catalogue = self.catalogue().await?;
+        if pictures {
+            catalogue.retain(|m| self.listed_sight(m) == Sight::Yes);
+        }
         if catalogue.is_empty() {
             return Err(AgentError::Api {
                 provider: self.label.clone(),
@@ -246,8 +264,9 @@ impl LlmProvider for OpenRouterProvider {
             return self.inner.chat_with(&self.model, request).await.map_err(|e| self.explain(e));
         }
 
+        let pictures = !pictures::all(&request.messages).is_empty();
         let mut last = None;
-        for model in self.candidates().await?.into_iter().take(MAX_ATTEMPTS) {
+        for model in self.candidates(pictures).await?.into_iter().take(MAX_ATTEMPTS) {
             match self.inner.chat_with(&model, request).await {
                 Ok(response) => {
                     self.remember(&model);
@@ -271,6 +290,19 @@ impl LlmProvider for OpenRouterProvider {
             status: 503,
             message: "no free model answered".into(),
         }))
+    }
+
+    async fn sees_pictures(&self) -> Sight {
+        // A list that cannot be fetched settles nothing here: the turn itself
+        // is about to fail for the same reason, and says it better.
+        let Ok(catalogue) = self.catalogue().await else { return Sight::Unknown };
+        if !self.is_auto() {
+            return self.listed_sight(&self.model);
+        }
+        match catalogue.iter().any(|m| self.listed_sight(m) == Sight::Yes) {
+            true => Sight::Yes,
+            false => Sight::No,
+        }
     }
 
     /// Check the key, and list what `auto:free` would choose from.

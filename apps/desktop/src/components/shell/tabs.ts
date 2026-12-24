@@ -70,9 +70,10 @@ export const PHONE_TITLE: Record<Tab, string> = {
 /** The rows of the More screen, in the order they are listed. */
 export const MORE_TABS: Tab[] = ["garage", "features", "adapter", "recorder", "sessions", "settings"];
 
-/** Screens that read from the car, so they have nothing to show offline. */
+/** Screens that read from the car, so they have nothing to show offline. Ask is
+ *  not one: it can look at a photo without a car. */
 export const NEEDS_CAR: ReadonlySet<Tab> = new Set<Tab>([
-  "inspect", "ask", "codes", "fullscan", "live", "tests", "features", "adapter", "recorder",
+  "inspect", "codes", "fullscan", "live", "tests", "features", "adapter", "recorder",
 ]);
 
 export function hintOf(tab: Tab): string {

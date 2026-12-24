@@ -9,6 +9,7 @@
 // So `request` throws only for the second kind. A truck that answers NO DATA is
 // a diagnostic outcome with evidence attached, and it comes back as a value.
 
+import { toWire } from "../media/pictures";
 import type {
   Contribution,
   ReportSettings,
@@ -331,6 +332,8 @@ export interface ImportSummary {
   vehicle_records_taken: number;
 }
 
+type WireAttachment = ReturnType<typeof toWire>;
+
 export const api = {
   health: () => request<Health>("/health"),
   capabilities: () => request<CapabilitiesResponse>("/capabilities"),
@@ -595,7 +598,7 @@ export const api = {
   inspect: (userRequest?: string) =>
     post<InspectResponse>("/agent/inspect", { request: userRequest ?? null }),
 
-  ask: (messages: { role: "user" | "assistant"; content: string }[]) =>
+  ask: (messages: { role: "user" | "assistant"; content: string; attachments?: WireAttachment[] }[]) =>
     post<AgentChatResponse>("/agent/messages", { messages }),
 
   // ---- providers ----

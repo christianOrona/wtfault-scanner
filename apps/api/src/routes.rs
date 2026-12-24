@@ -172,7 +172,11 @@ pub fn router(state: AppState) -> Router {
         )
         // ---- agent seam ----
         .route("/api/v1/agent", get(crate::agent_routes::agent_status))
-        .route("/api/v1/agent/messages", post(crate::agent_routes::messages))
+        .route(
+            "/api/v1/agent/messages",
+            post(crate::agent_routes::messages)
+                .layer(axum::extract::DefaultBodyLimit::max(crate::agent_routes::MAX_CHAT_BYTES)),
+        )
         .route("/api/v1/agent/inspect", post(crate::agent_routes::inspect))
         .route(
             "/api/v1/settings/providers",

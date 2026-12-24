@@ -48,6 +48,8 @@ pub enum Content {
         /// model that is not told a read failed will reason as though it worked.
         is_error: bool,
     },
+    /// A picture the person attached. Only ever in a user turn.
+    Image(crate::pictures::Picture),
 }
 
 impl Content {
@@ -238,6 +240,13 @@ pub trait LlmProvider: Send + Sync {
     /// Separate from [`LlmProvider::chat`] so the settings UI can verify a
     /// configuration without spending tokens.
     async fn probe(&self) -> Result<ProviderInfo, AgentError>;
+
+    /// Whether the model this will ask can look at a picture.
+    ///
+    /// Asked only when a conversation has one, so it may make a request.
+    async fn sees_pictures(&self) -> crate::pictures::Sight {
+        crate::pictures::Sight::Unknown
+    }
 }
 
 /// Shared helper: turn a `reqwest` failure into the right [`AgentError`].

@@ -387,6 +387,15 @@
     border: 1px solid var(--line);
     overflow-y: auto;
   }
+  .ask-attach {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .ask-tray { padding-top: 6px; }
+  .connect-ask { width: 100%; }
   .ask-send {
     flex: 0 0 auto;
     width: 44px;
