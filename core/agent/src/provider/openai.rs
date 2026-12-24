@@ -114,7 +114,7 @@ impl OpenAiProvider {
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
-        let text = res.text().await.unwrap_or_default();
+        let text = res.text().await.map_err(|e| transport_error(&self.label, &endpoint, e))?;
 
         if !(200..300).contains(&status) {
             return Err(status_error(&self.label, status, &text, retry_after));

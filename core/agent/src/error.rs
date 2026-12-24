@@ -41,6 +41,15 @@ pub enum AgentError {
         detail: String,
     },
 
+    /// The provider was reached, and the connection ended before its answer.
+    #[error("the connection to {provider} was lost before it answered. Ask again. ({detail})")]
+    ConnectionLost {
+        /// Which provider.
+        provider: String,
+        /// What the transport reported, down to the cause.
+        detail: String,
+    },
+
     /// The provider answered, unhappily.
     #[error("{provider} answered HTTP {status}: {message}")]
     Api {
@@ -131,7 +140,9 @@ impl AgentError {
     /// going to fix itself, and retrying a refusal just spends money.
     pub fn is_retryable(&self) -> bool {
         match self {
-            AgentError::Unreachable { .. } | AgentError::RateLimited { .. } => true,
+            AgentError::Unreachable { .. }
+            | AgentError::ConnectionLost { .. }
+            | AgentError::RateLimited { .. } => true,
             AgentError::Api { status, .. } => *status >= 500,
             _ => false,
         }
@@ -144,6 +155,7 @@ impl AgentError {
             AgentError::MissingCredential { .. } => "missing_credential",
             AgentError::Unauthorized { .. } => "provider_unauthorized",
             AgentError::Unreachable { .. } => "provider_unreachable",
+            AgentError::ConnectionLost { .. } => "provider_connection_lost",
             AgentError::Api { .. } => "provider_error",
             AgentError::RateLimited { .. } => "provider_rate_limited",
             AgentError::DailyLimit { .. } => "provider_daily_limit",

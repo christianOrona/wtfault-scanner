@@ -28,6 +28,7 @@ fn agent_error(e: AgentError) -> ApiError {
         }
         AgentError::Unauthorized { .. } => (ErrorCode::OperationNotAllowed, "check the API key"),
         AgentError::Unreachable { .. } => (ErrorCode::TransportOpenFailed, "check the endpoint"),
+        AgentError::ConnectionLost { .. } => (ErrorCode::TransportOpenFailed, "ask again"),
         AgentError::Refused { .. } => (ErrorCode::OperationNotAllowed, "the model declined"),
         AgentError::CannotSeePictures { .. } => {
             (ErrorCode::PreconditionFailed, "pick a model that can see pictures")

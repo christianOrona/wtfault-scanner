@@ -251,10 +251,28 @@ pub trait LlmProvider: Send + Sync {
 
 /// Shared helper: turn a `reqwest` failure into the right [`AgentError`].
 pub(crate) fn transport_error(provider: &str, endpoint: &str, e: reqwest::Error) -> AgentError {
-    AgentError::Unreachable {
-        provider: provider.to_string(),
-        endpoint: endpoint.to_string(),
-        detail: e.to_string(),
+    // reqwest's own text is "error sending request for url (...)", whatever
+    // went wrong. The reason is in what caused it.
+    let mut detail = String::new();
+    let mut cause = std::error::Error::source(&e);
+    while let Some(c) = cause {
+        let c_text = c.to_string();
+        if !detail.contains(&c_text) {
+            if !detail.is_empty() {
+                detail.push_str(": ");
+            }
+            detail.push_str(&c_text);
+        }
+        cause = c.source();
+    }
+    if detail.is_empty() {
+        detail = e.to_string();
+    }
+    let provider = provider.to_string();
+    if e.is_connect() || e.is_builder() {
+        AgentError::Unreachable { provider, endpoint: endpoint.to_string(), detail }
+    } else {
+        AgentError::ConnectionLost { provider, detail }
     }
 }
 

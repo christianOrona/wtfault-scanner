@@ -121,9 +121,15 @@ the app with separate `--db` and `--settings`, and these set:
 | `AIM_GOOGLE_CLIENT_SECRET` | `fake-secret` |
 | `AIM_KEYS_IN_FILE` | `1`, to keep the pretend sign-in out of your credential store |
 
+## Checked against Google
+
+On 2026-12-23, with one client built into both apps: an Android phone signed in
+and sent what it knew and 8 recordings. A Windows PC signed in to the same
+account and received all 8, each with the same number of events, readings and
+codes. So one client's files are visible to that client on another device.
+
 ## Not checked yet
 
-- **Against Google itself.** Everything runs against a stand-in that answers
-  the way Google's documentation says Google does.
-- **That one client's files are visible to that client on another device.** It
-  is what the documentation implies. Check it first with the real client.
+- **Two devices that disagree**, through Google. Settling facts has only been
+  run against the stand-in.
+- **That a sign-in lasts.** It should, with the client *In production*.

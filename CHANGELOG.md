@@ -93,6 +93,11 @@ thing to do next, with no AI set up and no tab to pick.
 
 ### Fixed
 
+- **A slow free model no longer holds up the answer.** Automatic waited up to 10
+  minutes for one model, and a connection that dropped meanwhile ended the
+  question. After 30 seconds it now asks the next model as well and takes the
+  first answer, a dropped connection moves on to the next, and the message says
+  what happened.
 - **Community readings that share a reply are read properly.** Most of those for
   Honda and Toyota came out as 0 or 1, or were sent to an address nobody has.
 - **An old note is no longer called confirmed** when one computer is read on its

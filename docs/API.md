@@ -2805,8 +2805,12 @@ it. Keys go to the operating system's credential store where there is one.
 
 `default_model` and `key_url` appear only where a kind has one. An OpenRouter
 provider whose model is `auto:free` picks the newest free model that can call
-tools and moves to the next when one is busy; its `test` lists `auto:free`
-followed by those models. When the account's free requests for the day are
+tools and moves to the next when one is busy or its connection drops. A model
+that has not answered after 30 seconds is left running while the next is asked
+as well, the first answer wins, and after 5 minutes the turn fails. Its `test`
+lists `auto:free` followed by those models. A connection that ends before the
+answer is `provider_connection_lost`, and one that never opened is
+`provider_unreachable`. When the account's free requests for the day are
 used up, the agent fails with `provider_daily_limit` rather than
 `provider_rate_limited`, because no retry helps until the allowance resets.
 
