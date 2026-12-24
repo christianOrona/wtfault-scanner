@@ -870,10 +870,10 @@ async fn a_session_is_sent_as_its_anonymised_transcript() {
 
     let day = std::fs::read_dir(kept.path()).unwrap().next().unwrap().unwrap().path();
     let arrived = std::fs::read_to_string(day.join(format!("{reference}.transcript"))).unwrap();
-    assert_eq!(
-        sent["bytes"].as_u64().unwrap() as usize + arrived.lines().next().unwrap().len() + 1,
-        arrived.len()
-    );
+    // Two notes of the endpoint's own go in front, and the rest is as sent.
+    let added: usize = arrived.lines().take(2).map(|l| l.len() + 1).sum();
+    assert!(arrived.lines().nth(1).unwrap().starts_with("# From a stranger"));
+    assert_eq!(sent["bytes"].as_u64().unwrap() as usize + added, arrived.len());
     assert!(arrived.contains("\n> ") && arrived.contains("\n< "), "no exchanges in it");
     // The VIN is gone as text and as the bytes the vehicle sent it in.
     assert!(!arrived.contains(aim_simulator::SIMULATED_VIN));

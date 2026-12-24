@@ -141,6 +141,7 @@ dependencies = [
 name = "aim-report-endpoint"
 version = "0.9.0"
 dependencies = [
+ "aim-types",
  "axum",
  "clap",
  "futures-util",

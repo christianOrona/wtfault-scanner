@@ -3,6 +3,19 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
+## [Unreleased]
+
+### Changed
+
+- **"It is safe to drive" has to be read from the car.** The assistant could say
+  so, or that your brakes are fine, because a note in an imported file said it.
+  Now an answer like that is sent back unless the brake, steering and airbag
+  computers were scanned for it and agree. If it still says so, the app warns you
+  above the answer.
+- **Files from other people cannot give your assistant orders.** Notes, names and
+  descriptions written to an AI are kept from it, along with characters you
+  cannot see.
+
 ## [0.9.0] — 2026-12-24
 
 Plug in and the app checks the car by itself. It ends in one answer and one
