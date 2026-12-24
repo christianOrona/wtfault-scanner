@@ -16,6 +16,7 @@ class MainActivity : TauriActivity() {
   // crosses this bridge. Never launch an activity over the driver's screen.
   companion object {
     private var page = WeakReference<WebView>(null)
+    private const val PAGE_CHECK_MS = 3000L
 
     fun requestReview(module: String, session: String): Boolean {
       val view = page.get() ?: return false
@@ -32,6 +33,40 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     page = WeakReference(webView)
+    // The first time, it is made after the app has come to the front.
+    webView.removeCallbacks(checkPage)
+    webView.postDelayed(checkPage, PAGE_CHECK_MS)
+  }
+
+  // Opened as the phone falls asleep, the app is stopped before the page has
+  // loaded, and the WebView gives up and keeps Android's own error page, for
+  // good. The core behind it is fine, so ask it again, until the page is there.
+  private val checkPage = object : Runnable {
+    override fun run() {
+      val view = page.get() ?: return
+      val url = view.url
+      // Still on its way, or not asked for yet.
+      if (view.progress < 100 || url?.startsWith("http://127.0.0.1:") != true) {
+        view.postDelayed(this, PAGE_CHECK_MS)
+        return
+      }
+      view.evaluateJavascript("!!document.getElementById('root')") { there ->
+        if (there != "true" && !isDestroyed) {
+          view.loadUrl(url)
+          view.postDelayed(this, PAGE_CHECK_MS)
+        }
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    page.get()?.postDelayed(checkPage, PAGE_CHECK_MS)
+  }
+
+  override fun onPause() {
+    page.get()?.removeCallbacks(checkPage)
+    super.onPause()
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
