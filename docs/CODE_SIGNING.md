@@ -118,7 +118,9 @@ them has to be inferred.
 
 - **Downloads a newer installer**, when the check above has found one and the
   person presses **Download**, from this repository's GitHub release, along
-  with that release's `SHA256SUMS.txt`. The installer is kept only if its
+  with its detached Ed25519 signature and the release's `SHA256SUMS.txt`.
+  The updater requires a valid signature under the embedded key. The installer
+  is kept only if its
   SHA-256 matches that file and the digest GitHub reports for it, each where
   it is given, and at least one is required. It is installed only when they
   then press **Install and restart**.
@@ -300,6 +302,11 @@ Get-AuthenticodeSignature '.\WTFault.Scanner_0.4.3_x64-setup.exe' |
 ```
 
 ## Releasing (maintainers)
+
+Configure the [update signing keys](SECURITY.md#windows-updates-and-release-configuration)
+before tagging. Every tagged Windows build requires these keys, even when
+SignPath is disabled. Check the draft includes a matching `.sig` for each
+Windows installer.
 
 1. Bump the version in `Cargo.toml`, `apps/desktop/package.json`,
    `apps/desktop/src-tauri/Cargo.toml` and `apps/desktop/src-tauri/tauri.conf.json`.

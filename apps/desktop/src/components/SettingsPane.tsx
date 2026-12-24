@@ -198,7 +198,7 @@ export function SettingsPane({
 
   const programHelp = (
     <>
-      Only if it was not found: the full path to the program, such as{" "}
+      To choose a specific installation, enter its full path. Use a standard install folder or a folder on PATH, such as{" "}
       <code>C:\Users\you\AppData\Roaming\npm\claude.cmd</code>.
     </>
   );

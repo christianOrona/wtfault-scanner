@@ -10,7 +10,7 @@
 //! * look on `PATH` **and** where installers really put them (npm's global
 //!   folder, the Claude and Codex desktop apps' own copies), and when several
 //!   copies exist use the newest;
-//! * accept a full path from Settings when discovery misses one;
+//! * let Settings select a specific installation from those locations;
 //! * never pass API-key variables to the child, so a stray
 //!   `ANTHROPIC_API_KEY` cannot silently turn a subscription into a bill.
 //!
@@ -200,14 +200,7 @@ pub fn candidate_paths(
     let name = kind.command();
     let names: Vec<String> = if windows {
         // npm puts a `.cmd` shim on PATH; native installers put an `.exe`.
-        let pathext = env("PATHEXT").unwrap_or_else(|| ".EXE;.CMD;.BAT".into());
-        let mut exts: Vec<String> =
-            pathext.split(';').filter(|e| !e.is_empty()).map(|e| e.to_ascii_lowercase()).collect();
-        exts.retain(|e| matches!(e.as_str(), ".exe" | ".cmd" | ".bat"));
-        if exts.is_empty() {
-            exts = vec![".exe".into(), ".cmd".into()];
-        }
-        exts.iter().map(|e| format!("{name}{e}")).collect()
+        vec![format!("{name}.exe"), format!("{name}.cmd")]
     } else {
         vec![name.to_string()]
     };
@@ -365,22 +358,54 @@ pub struct DetectedAgent {
     pub vendor: String,
 }
 
+fn installed(kind: LocalAgentKind) -> Vec<PathBuf> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    candidate_paths(kind, &path, home_dir().as_deref(), cfg!(windows), &|k| std::env::var(k).ok())
+        .into_iter()
+        .filter(|p| local_absolute(p) && p.is_file())
+        .collect()
+}
+
+fn local_absolute(path: &Path) -> bool {
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_)))
+    {
+        return false;
+    }
+    path.is_absolute() && !path.components().any(|c| c == std::path::Component::ParentDir)
+}
+
+// Return the discovered spelling, never a path supplied by the settings file.
+fn select_installation(path: &Path, candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    if !local_absolute(path) {
+        return None;
+    }
+    candidates.into_iter().find(|p| {
+        p == path
+            || (cfg!(windows)
+                && p.to_str().zip(path.to_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
+    })
+}
+
+pub(crate) fn valid_model(model: &str) -> bool {
+    model.is_empty()
+        || (model.len() <= 128
+            && model.as_bytes()[0].is_ascii_alphanumeric()
+            && !model.contains("..")
+            && model.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b)))
+}
+
 /// Find the newest copy of `kind`, or use `override_path` when given.
 pub async fn locate(
     kind: LocalAgentKind,
     override_path: Option<&str>,
     runner: &dyn CliRunner,
 ) -> Option<(PathBuf, Option<String>)> {
+    let present = runner.installations(kind);
     if let Some(p) = override_path.map(str::trim).filter(|p| !p.is_empty()) {
-        let p = PathBuf::from(p);
-        return p.is_file().then_some((p, None));
+        return select_installation(Path::new(p), present).map(|p| (p, None));
     }
-    let home = home_dir();
-    let path_var = std::env::var("PATH").or_else(|_| std::env::var("Path")).unwrap_or_default();
-    let candidates = candidate_paths(kind, &path_var, home.as_deref(), cfg!(windows), &|k| {
-        std::env::var(k).ok()
-    });
-    let present: Vec<PathBuf> = candidates.into_iter().filter(|p| p.is_file()).collect();
     if present.is_empty() {
         return None;
     }
@@ -442,6 +467,7 @@ fn home_dir() -> Option<PathBuf> {
 /// One run of a CLI.
 #[derive(Debug, Clone)]
 pub struct Invocation {
+    pub(crate) kind: LocalAgentKind,
     /// The executable.
     pub program: PathBuf,
     /// Its arguments.
@@ -460,6 +486,7 @@ impl Invocation {
     /// A short informational call such as `--version`.
     pub fn probe(program: PathBuf, args: &[&str], kind: LocalAgentKind) -> Self {
         Invocation {
+            kind,
             program,
             args: args.iter().map(|s| s.to_string()).collect(),
             stdin: String::new(),
@@ -493,6 +520,11 @@ impl Finished {
 /// Runs a CLI. The real one spawns a process; tests supply their own.
 #[async_trait::async_trait]
 pub trait CliRunner: Send + Sync {
+    /// Installed programs this runner can address.
+    fn installations(&self, kind: LocalAgentKind) -> Vec<PathBuf> {
+        installed(kind)
+    }
+
     /// Run to completion or timeout. `Err` only when it could not be started.
     async fn run(&self, invocation: Invocation) -> std::io::Result<Finished>;
 }
@@ -503,58 +535,135 @@ pub struct ProcessRunner;
 #[async_trait::async_trait]
 impl CliRunner for ProcessRunner {
     async fn run(&self, inv: Invocation) -> std::io::Result<Finished> {
-        use tokio::io::AsyncWriteExt;
-        let mut cmd = tokio::process::Command::new(&inv.program);
-        cmd.args(&inv.args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        for k in &inv.remove_env {
-            cmd.env_remove(k);
+        let program = select_installation(&inv.program, installed(inv.kind))
+            .ok_or_else(|| std::io::Error::other("untrusted agent program"))?;
+        if !inv.valid_args() {
+            return Err(std::io::Error::other("unexpected local agent arguments"));
         }
-        if let Some(dir) = &inv.cwd {
-            cmd.current_dir(dir);
+        let command = agent_command(&program, inv.kind)?;
+        run_process(inv, command).await
+    }
+}
+
+impl Invocation {
+    // Reconstruct the complete argument vector at the process boundary.
+    fn valid_args(&self) -> bool {
+        let Some(dir) = &self.cwd else {
+            return self.args == ["--version"]
+                || self.kind.sign_in_check().is_some_and(|a| self.args == a);
+        };
+        let model = self
+            .args
+            .windows(2)
+            .find(|w| matches!(w[0].as_str(), "-m" | "--model"))
+            .map(|w| w[1].as_str());
+        dir.is_absolute()
+            && model.is_none_or(valid_model)
+            && self.args == self.kind.args(model, dir, &dir.join("answer.txt"))
+    }
+}
+
+/// What an npm package's `.cmd` shim starts, newest layout first.
+///
+/// The packages move their entry point between versions: Claude Code went from
+/// a script to a native program, Gemini from `dist` to `bundle`. Read from the
+/// published `bin` fields on 2026-12-24.
+#[cfg(any(windows, test))]
+fn npm_entry(shim: &Path, kind: LocalAgentKind) -> Option<PathBuf> {
+    let entries: &[&str] = match kind {
+        LocalAgentKind::ClaudeCode => {
+            &["@anthropic-ai/claude-code/bin/claude.exe", "@anthropic-ai/claude-code/cli.js"]
         }
-        #[cfg(windows)]
-        {
-            // CREATE_NO_WINDOW: a console app started from a GUI otherwise
-            // flashes a black window for every model turn.
-            cmd.creation_flags(0x0800_0000);
+        LocalAgentKind::Codex => &["@openai/codex/bin/codex.js"],
+        LocalAgentKind::Gemini => {
+            &["@google/gemini-cli/bundle/gemini.js", "@google/gemini-cli/dist/index.js"]
         }
-        let mut child = cmd.spawn()?;
-        let pid = child.id();
-        if let Some(mut stdin) = child.stdin.take() {
-            // A CLI that exits before reading everything closes the pipe;
-            // that is reported through its exit status, not here.
-            let _ = stdin.write_all(inv.stdin.as_bytes()).await;
-            let _ = stdin.shutdown().await;
+    };
+    let modules = shim.with_file_name("node_modules");
+    entries.iter().map(|e| modules.join(e)).find(|p| p.is_file())
+}
+
+fn agent_command(
+    program: &Path,
+    _kind: LocalAgentKind,
+) -> std::io::Result<tokio::process::Command> {
+    // Never let CreateProcess route a .cmd through cmd.exe. Start what npm's
+    // package names instead, passing every argument separately.
+    #[cfg(windows)]
+    if program.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd")) {
+        let entry = npm_entry(program, _kind)
+            .ok_or_else(|| std::io::Error::other("missing npm agent entry point"))?;
+        if entry.extension().is_some_and(|ext| ext == "exe") {
+            return Ok(tokio::process::Command::new(entry));
         }
-        match tokio::time::timeout(inv.timeout, child.wait_with_output()).await {
-            Ok(out) => {
-                let out = out?;
-                Ok(Finished {
-                    code: out.status.code(),
-                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                    stderr: tail(&String::from_utf8_lossy(&out.stderr), 4000),
-                    timed_out: false,
-                })
+        let node = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join("node.exe"))
+            .find(|p| local_absolute(p) && p.is_file())
+            .ok_or_else(|| std::io::Error::other("Node.js is required for npm agents"))?;
+        let mut cmd = tokio::process::Command::new(node);
+        cmd.arg(entry);
+        return Ok(cmd);
+    }
+    Ok(tokio::process::Command::new(program))
+}
+
+async fn run_process(
+    inv: Invocation,
+    mut cmd: tokio::process::Command,
+) -> std::io::Result<Finished> {
+    use tokio::io::AsyncWriteExt;
+    cmd.args(&inv.args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    for k in &inv.remove_env {
+        cmd.env_remove(k);
+    }
+    if let Some(dir) = &inv.cwd {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: a console app started from a GUI otherwise
+        // flashes a black window for every model turn.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    if let Some(mut stdin) = child.stdin.take() {
+        // A CLI that exits before reading everything closes the pipe;
+        // that is reported through its exit status, not here.
+        let _ = stdin.write_all(inv.stdin.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    }
+    match tokio::time::timeout(inv.timeout, child.wait_with_output()).await {
+        Ok(out) => {
+            let out = out?;
+            Ok(Finished {
+                code: out.status.code(),
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: tail(&String::from_utf8_lossy(&out.stderr), 4000),
+                timed_out: false,
+            })
+        }
+        Err(_) => {
+            // The future owning the child is dropped, which kills it
+            // (`kill_on_drop`). On Windows its own children survive that,
+            // so the whole tree is ended too.
+            #[cfg(windows)]
+            if let (Some(pid), Some(root)) = (
+                pid,
+                std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| local_absolute(p)),
+            ) {
+                let _ = std::process::Command::new(root.join("System32/taskkill.exe"))
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
             }
-            Err(_) => {
-                // The future owning the child is dropped, which kills it
-                // (`kill_on_drop`). On Windows its own children survive that,
-                // so the whole tree is ended too.
-                #[cfg(windows)]
-                if let Some(pid) = pid {
-                    let _ = std::process::Command::new("taskkill.exe")
-                        .args(["/PID", &pid.to_string(), "/T", "/F"])
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
-                }
-                let _ = pid;
-                Ok(Finished { timed_out: true, ..Default::default() })
-            }
+            let _ = pid;
+            Ok(Finished { timed_out: true, ..Default::default() })
         }
     }
 }
@@ -621,10 +730,41 @@ mod tests {
             &env,
         );
         let shown: Vec<String> = c.iter().map(|p| p.display().to_string()).collect();
+        assert!(!shown.iter().any(|s| s.ends_with("claude.bat")));
         assert!(shown.iter().any(|s| s.ends_with("claude.cmd")), "{shown:?}");
         assert!(shown.iter().any(|s| s.ends_with("claude.exe")), "{shown:?}");
         assert!(shown.iter().any(|s| s.contains("@anthropic-ai")), "{shown:?}");
         assert!(!shown.iter().any(|s| s.ends_with("claude.com")), "only runnable extensions");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_batch_shim_alone_is_never_a_runnable_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in LocalAgentKind::ALL {
+            let shim = dir.path().join(format!("{}.cmd", kind.command()));
+            std::fs::write(&shim, b"exit 0").unwrap();
+            assert!(agent_command(&shim, kind).is_err());
+        }
+    }
+
+    #[test]
+    fn a_shim_starts_what_its_package_really_ships() {
+        for (kind, ships) in [
+            (LocalAgentKind::ClaudeCode, "@anthropic-ai/claude-code/bin/claude.exe"),
+            (LocalAgentKind::ClaudeCode, "@anthropic-ai/claude-code/cli.js"),
+            (LocalAgentKind::Codex, "@openai/codex/bin/codex.js"),
+            (LocalAgentKind::Gemini, "@google/gemini-cli/bundle/gemini.js"),
+            (LocalAgentKind::Gemini, "@google/gemini-cli/dist/index.js"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let shim = dir.path().join(format!("{}.cmd", kind.command()));
+            assert_eq!(npm_entry(&shim, kind), None);
+            let entry = dir.path().join("node_modules").join(ships);
+            std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+            std::fs::write(&entry, b"").unwrap();
+            assert_eq!(npm_entry(&shim, kind), Some(entry));
+        }
     }
 
     #[test]
@@ -665,35 +805,88 @@ mod tests {
 
     /// The real runner, against a command every Unix machine has. Proves the
     /// stdin, environment scrubbing and timeout plumbing without any agent.
+    #[test]
+    fn overrides_must_match_a_discovered_installation() {
+        let dir = std::env::temp_dir();
+        let good = dir.join("codex.exe");
+        for bad in [
+            PathBuf::from("codex.exe"),
+            dir.join("sh"),
+            dir.join("other/codex.exe"),
+            dir.join("other/../codex.exe"),
+        ] {
+            assert!(select_installation(&bad, vec![good.clone()]).is_none());
+        }
+        assert_eq!(select_installation(&good, vec![good.clone()]), Some(good));
+    }
+
+    #[test]
+    fn only_fixed_probes_and_model_ids_are_arguments() {
+        let dir = std::env::temp_dir();
+        for kind in LocalAgentKind::ALL {
+            let mut inv = Invocation::probe(dir.join(kind.command()), &["--version"], kind);
+            assert!(inv.valid_args());
+            inv.args.push("--help".into());
+            assert!(!inv.valid_args());
+            inv.cwd = Some(dir.clone());
+            for model in ["gpt-5.1", "sonnet", "gemini-2.5-pro", "models/custom_v1"] {
+                inv.args = kind.args(Some(model), &dir, &dir.join("answer.txt"));
+                assert!(inv.valid_args());
+                inv.args.push("--unsafe".into());
+                assert!(!inv.valid_args());
+            }
+            for bad in ["--help", "a&calc", "a b", "a\nb", "a;id", "%TEMP%", "$(id)", "../x"] {
+                inv.args = kind.args(Some(bad), &dir, &dir.join("answer.txt"));
+                assert!(!inv.valid_args(), "{bad}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn process_runner_rejects_arbitrary_executables() {
+        let inv = Invocation::probe(
+            std::env::current_exe().unwrap(),
+            &["--version"],
+            LocalAgentKind::Codex,
+        );
+        assert!(ProcessRunner.run(inv).await.is_err());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn the_process_runner_pipes_stdin_scrubs_env_and_times_out() {
         std::env::set_var("WTF_TEST_SECRET", "leak");
-        let f = ProcessRunner
-            .run(Invocation {
+        let f = run_process(
+            Invocation {
+                kind: LocalAgentKind::Codex,
                 program: PathBuf::from("/bin/sh"),
                 args: vec!["-c".into(), "cat; echo \"[${WTF_TEST_SECRET:-none}]\"".into()],
                 stdin: "hello ".into(),
                 cwd: None,
                 remove_env: vec!["WTF_TEST_SECRET".into()],
                 timeout: Duration::from_secs(10),
-            })
-            .await
-            .unwrap();
+            },
+            tokio::process::Command::new("/bin/sh"),
+        )
+        .await
+        .unwrap();
         assert!(f.success());
         assert_eq!(f.stdout.trim(), "hello [none]");
 
-        let f = ProcessRunner
-            .run(Invocation {
+        let f = run_process(
+            Invocation {
+                kind: LocalAgentKind::Codex,
                 program: PathBuf::from("/bin/sh"),
                 args: vec!["-c".into(), "sleep 5".into()],
                 stdin: String::new(),
                 cwd: None,
                 remove_env: vec![],
                 timeout: Duration::from_millis(200),
-            })
-            .await
-            .unwrap();
+            },
+            tokio::process::Command::new("/bin/sh"),
+        )
+        .await
+        .unwrap();
         assert!(f.timed_out && !f.success());
     }
 }

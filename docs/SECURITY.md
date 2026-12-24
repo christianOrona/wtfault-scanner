@@ -213,11 +213,99 @@ copy:
 | Google Drive, once connected | Everything recorded, VINs included, to the person's own Drive. See [SYNC.md](SYNC.md). |
 | A Mechanic council | Every member gets the readings. The VIN is held back if any member may not have it. |
 
-A local agent is started with its own tools off, in an empty temporary folder,
-with API-key variables removed from its environment, and its reply is read as
-text. Tool calls it asks for go through the same schema check and safety gate
-as any other model's; it has no route to the vehicle, the shell or your files
-of its own.
+## Local execution and trust boundaries
+
+The app trusts the operating system, the signed-in account, its environment
+(including absolute PATH entries, SystemRoot and temporary storage), installed
+tools and their package directories. A malicious process with the same account
+can replace tools or change their configuration. Protect those directories
+and keep writable shared folders off PATH.
+
+- Settings can select a discovered Claude Code, Codex or Gemini CLI installation.
+  Discovery uses fixed program names under absolute PATH entries and known
+  installation folders. On Windows, npm .cmd files identify packages. The
+  scanner starts the package's own program, or node.exe with its JavaScript
+  entry point, from a fixed list, and never runs the batch file. Version and login checks have fixed arguments.
+  Windows timeout cleanup uses System32/taskkill.exe with the child PID.
+- Chat uses an empty working directory, a validated model identifier and
+  separate arguments. Prompts go to stdin. The scanner removes provider
+  API-key variables and requests Claude's disabled tools, Codex's read-only
+  sandbox or Gemini's plan mode. These modes depend on the installed CLI.
+  Any requested vehicle action still goes through the scanner's tool schema,
+  initiator checks, approvals and vehicle safety gates.
+- Support opens its own log directory or a validated HTTPS link using Explorer,
+  /usr/bin/open or /usr/bin/xdg-open. Allowed links cover this repository,
+  the author's LinkedIn profile and Google's device and connections pages.
+  Report uploads use a separate policy. HTTPS is allowed, HTTP requires
+  loopback or explicit local-network permission. Report addresses cannot
+  contain credentials, query strings or fragments. Uploads refuse redirects.
+- PID formulas have no process, filesystem or network access. The parser
+  accepts decimal numbers, A through H, parentheses, arithmetic, unary minus
+  and min/max only. It limits input to 4,096 bytes and 128 tokens. Missing
+  bytes, zero divisors and non-finite results are errors.
+
+## Windows updates and release configuration
+
+Checking GitHub is separate from a person's decision to download and install.
+The updater checks HTTPS hosts on redirects, size and the published SHA-256
+digests. It also requires a detached Ed25519 signature for the chosen installer.
+Replacing both the download and the release checksums cannot authorize a new
+installer without the signing key. The signature binds the tag and filename
+to the SHA-256 of the final installer. Only verified bytes are saved under
+a fresh random directory. Before launching NSIS or System32/msiexec.exe,
+the app rechecks the file against the authenticated digest and holds it open
+without write or delete sharing through process creation. Android uses the
+system APK installer.
+
+Before tagging a release, configure the protected GitHub environment
+`release-signing`. Restrict deployment to reviewed tags and require approval
+for access to release secrets.
+
+`node scripts/new-update-key.mjs` does the three steps below in one go, with the
+GitHub CLI signed in as the maintainer. It never prints the private key and never
+replaces a key that is already in use. By hand:
+
+1. Generate a dedicated Ed25519 key pair on a trusted machine. For example,
+   use `openssl genpkey -algorithm ED25519 -out update-private.pem` outside
+   the checkout with file access restricted to the release maintainer.
+2. Store the entire PKCS#8 PEM as the environment secret
+   `WTFAULT_UPDATE_PRIVATE_KEY`. Keep an offline backup. Never commit the key.
+3. Set the environment variable **in GitHub Actions Variables**
+   `WTFAULT_UPDATE_PUBLIC_KEY` to the 64 lowercase hex characters printed by
+   the following command in the key directory.
+
+   ```sh
+   node -e "const k=require('node:crypto').createPublicKey(require('node:fs').readFileSync('update-private.pem')).export({format:'jwk'}); console.log(Buffer.from(k.x,'base64url').toString('hex'))"
+   ```
+
+The Windows build embeds only the public key. On tag pushes the workflow
+runs `scripts/sign-update.mjs` after optional [Authenticode signing](CODE_SIGNING.md)
+and before checksums. It checks the key pair and writes a raw 64-byte
+`<installer>.sig` beside each EXE and MSI. Publish both sidecars with the
+installers. The signed UTF-8 message is `wtfault-update-v1`, tag, asset name
+and lowercase SHA-256 hex, each followed by LF. Manual dry runs skip this step.
+
+Missing or mismatched keys block tagged builds. Builds without a pin cannot
+self-install. Existing clients only gain this protection after upgrading to
+a build with the pin. For planned rotation sign a transition build containing
+the new pin with the old key via a separately reviewed release procedure.
+If the key is compromised, distribute a trusted replacement independently.
+
+## Build scripts and Gradle
+
+The Tauri build script creates the UI output directory and invokes
+`tauri_build`. The Android PowerShell helper limits targets and invokes Tauri,
+with a Gradle fallback for Windows symlink failures. The Gradle Rust build
+task calls npm for Tauri's Android integration. These run on the developer
+or CI machine and trust the checkout, toolchain, PATH and JVM options.
+The Gradle launchers start Java with the checked-in wrapper JAR.
+For upgrades compare the JAR and distribution against
+[Gradle's published checksums](https://gradle.org/release-checksums/).
+For 8.14.3 the JAR SHA-256 is
+`7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172`.
+The distribution checksum is pinned in `gradle-wrapper.properties`.
+
+## Local storage
 
 Unless a Google Drive is connected, scans are stored on this machine only, in a SQLite database whose path the About
 screen shows. A VIN identifies a specific vehicle and, by extension, often a

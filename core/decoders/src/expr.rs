@@ -11,6 +11,10 @@
 //! recursive-descent parser for the small language those formulas need:
 //! decimal literals, the single-letter byte variables `A`..`H`, `+ - * / %`,
 //! unary minus, parentheses, and the two-argument functions `min` and `max`.
+//! Function names are case insensitive. Evaluation walks a closed enum of
+//! arithmetic operations over finite numbers and payload bytes. There is no
+//! lookup of host functions, shell, filesystem, or environment. Limit input
+//! before recursive descent to bound nesting and the resulting tree depth.
 //! Anything else is a parse error at load time, not a wrong number at runtime.
 
 use aim_types::{AimError, AimResult, ErrorCode};
@@ -53,7 +57,13 @@ impl Formula {
     /// Parse a formula. Errors mention the offending text so a bad data file
     /// fails loudly at load time.
     pub fn parse(source: &str) -> AimResult<Formula> {
+        if source.len() > 4096 {
+            return Err(AimError::new(ErrorCode::DecoderInputInvalid, "formula too long"));
+        }
         let tokens = tokenize(source)?;
+        if tokens.len() > 128 {
+            return Err(AimError::new(ErrorCode::DecoderInputInvalid, "formula too complex"));
+        }
         let mut p = Parser { tokens, pos: 0, source };
         let root = p.expression()?;
         if p.pos != p.tokens.len() {
@@ -103,7 +113,7 @@ fn max_index(n: &Node) -> Option<usize> {
 }
 
 fn eval_node(n: &Node, bytes: &[u8]) -> AimResult<f64> {
-    Ok(match n {
+    let value = match n {
         Node::Literal(v) => *v,
         Node::Byte(i) => bytes[*i] as f64,
         Node::Neg(inner) => -eval_node(inner, bytes)?,
@@ -140,7 +150,11 @@ fn eval_node(n: &Node, bytes: &[u8]) -> AimResult<f64> {
                 Func::Max => x.max(y),
             }
         }
-    })
+    };
+    if !value.is_finite() {
+        return Err(AimError::new(ErrorCode::DecoderInputInvalid, "non-finite arithmetic result"));
+    }
+    Ok(value)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,6 +224,12 @@ fn tokenize(s: &str) -> AimResult<Vec<Token>> {
                         format!("invalid number {text:?} in formula {s:?}: {e}"),
                     )
                 })?;
+                if !v.is_finite() {
+                    return Err(AimError::new(
+                        ErrorCode::DecoderInputInvalid,
+                        "non-finite literal",
+                    ));
+                }
                 out.push(Token::Number(v));
             }
             c if c.is_ascii_alphabetic() => {
@@ -432,6 +452,19 @@ mod tests {
         assert_eq!(err.code, ErrorCode::DecoderInputInvalid);
         let f = Formula::parse("100 % A").unwrap();
         assert!(f.eval(&[0]).is_err());
+    }
+
+    #[test]
+    fn only_bounded_arithmetic_is_accepted() {
+        assert_eq!(eval("MAX(-A, min(B % 3, 2))", &[4, 5]), 2.0);
+        for input in ["system(A,B)", "A;B", "$(id)", "A=1", "env(PATH)", "A[0]", "A || B", "A\nB"] {
+            assert!(Formula::parse(input).is_err(), "{input}");
+        }
+        assert!(Formula::parse(&format!("{}A", "-".repeat(1000))).is_err());
+        assert!(Formula::parse(&"9".repeat(400)).is_err());
+        let huge = "9".repeat(200);
+        assert!(Formula::parse(&format!("min(1,{huge}*{huge})")).unwrap().eval(&[]).is_err());
+        assert!(Formula::parse("A%0").unwrap().eval(&[1]).is_err());
     }
 
     #[test]
