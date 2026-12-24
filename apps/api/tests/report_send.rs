@@ -51,7 +51,8 @@ async fn a_withheld_report_reaches_the_endpoint_as_it_was_shown() {
     let day = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
     let file = std::fs::read_dir(day).unwrap().next().unwrap().unwrap().path();
     let kept = std::fs::read_to_string(file).unwrap();
-    assert!(kept.ends_with(&shown), "{kept}");
+    let words: String = shown.lines().map(|l| format!("| {l}\n")).collect();
+    assert!(kept.ends_with(&words), "{kept}");
     assert!(!kept.contains("1FT7W2BT6KEC00001"), "{kept}");
 }
 

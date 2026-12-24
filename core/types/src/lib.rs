@@ -18,6 +18,7 @@ pub mod domain;
 pub mod error;
 pub mod event;
 pub mod fitness;
+pub mod foreign;
 pub mod ids;
 pub mod provenance;
 pub mod tool;
