@@ -172,6 +172,11 @@ async fn ask_runs_as_a_council_of_local_agents_against_the_simulated_truck() {
     let h = Harness::start().await;
     let exe = fake_claude(h.dir.path());
     std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-must-not-reach-the-cli");
+    // Only a program in a known folder or one on PATH may be started, so the
+    // stand-in's folder goes on PATH, after everything the machine already has.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::env::split_paths(&path).chain([h.dir.path().to_path_buf()]);
+    std::env::set_var("PATH", std::env::join_paths(folders).unwrap());
 
     let lead = h.ok(M::POST, "/settings/providers", Some(local_agent("Claude Code", &exe))).await;
     let lead = lead["added"].as_str().unwrap().to_string();

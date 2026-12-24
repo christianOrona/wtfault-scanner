@@ -563,21 +563,38 @@ impl Invocation {
     }
 }
 
+/// What an npm package's `.cmd` shim starts, newest layout first.
+///
+/// The packages move their entry point between versions: Claude Code went from
+/// a script to a native program, Gemini from `dist` to `bundle`. Read from the
+/// published `bin` fields on 2026-12-24.
+#[cfg(any(windows, test))]
+fn npm_entry(shim: &Path, kind: LocalAgentKind) -> Option<PathBuf> {
+    let entries: &[&str] = match kind {
+        LocalAgentKind::ClaudeCode => {
+            &["@anthropic-ai/claude-code/bin/claude.exe", "@anthropic-ai/claude-code/cli.js"]
+        }
+        LocalAgentKind::Codex => &["@openai/codex/bin/codex.js"],
+        LocalAgentKind::Gemini => {
+            &["@google/gemini-cli/bundle/gemini.js", "@google/gemini-cli/dist/index.js"]
+        }
+    };
+    let modules = shim.with_file_name("node_modules");
+    entries.iter().map(|e| modules.join(e)).find(|p| p.is_file())
+}
+
 fn agent_command(
     program: &Path,
     _kind: LocalAgentKind,
 ) -> std::io::Result<tokio::process::Command> {
-    // Never let CreateProcess route a .cmd through cmd.exe. Use npm's fixed
-    // package entry point with Node, passing every argument separately.
+    // Never let CreateProcess route a .cmd through cmd.exe. Start what npm's
+    // package names instead, passing every argument separately.
     #[cfg(windows)]
-    if program.extension().is_some_and(|ext| ext == "cmd") {
-        let entry = program.with_file_name("node_modules").join(match _kind {
-            LocalAgentKind::ClaudeCode => "@anthropic-ai/claude-code/cli.js",
-            LocalAgentKind::Codex => "@openai/codex/bin/codex.js",
-            LocalAgentKind::Gemini => "@google/gemini-cli/dist/index.js",
-        });
-        if !entry.is_file() {
-            return Err(std::io::Error::other("missing npm agent entry point"));
+    if program.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cmd")) {
+        let entry = npm_entry(program, _kind)
+            .ok_or_else(|| std::io::Error::other("missing npm agent entry point"))?;
+        if entry.extension().is_some_and(|ext| ext == "exe") {
+            return Ok(tokio::process::Command::new(entry));
         }
         let node = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|dir| dir.join("node.exe"))
@@ -728,6 +745,25 @@ mod tests {
             let shim = dir.path().join(format!("{}.cmd", kind.command()));
             std::fs::write(&shim, b"exit 0").unwrap();
             assert!(agent_command(&shim, kind).is_err());
+        }
+    }
+
+    #[test]
+    fn a_shim_starts_what_its_package_really_ships() {
+        for (kind, ships) in [
+            (LocalAgentKind::ClaudeCode, "@anthropic-ai/claude-code/bin/claude.exe"),
+            (LocalAgentKind::ClaudeCode, "@anthropic-ai/claude-code/cli.js"),
+            (LocalAgentKind::Codex, "@openai/codex/bin/codex.js"),
+            (LocalAgentKind::Gemini, "@google/gemini-cli/bundle/gemini.js"),
+            (LocalAgentKind::Gemini, "@google/gemini-cli/dist/index.js"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let shim = dir.path().join(format!("{}.cmd", kind.command()));
+            assert_eq!(npm_entry(&shim, kind), None);
+            let entry = dir.path().join("node_modules").join(ships);
+            std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+            std::fs::write(&entry, b"").unwrap();
+            assert_eq!(npm_entry(&shim, kind), Some(entry));
         }
     }
 

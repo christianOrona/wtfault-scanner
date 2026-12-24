@@ -224,8 +224,8 @@ and keep writable shared folders off PATH.
 - Settings can select a discovered Claude Code, Codex or Gemini CLI installation.
   Discovery uses fixed program names under absolute PATH entries and known
   installation folders. On Windows, npm .cmd files identify packages. The
-  scanner starts node.exe with the corresponding fixed JavaScript entry point
-  and never runs the batch file. Version and login checks have fixed arguments.
+  scanner starts the package's own program, or node.exe with its JavaScript
+  entry point, from a fixed list, and never runs the batch file. Version and login checks have fixed arguments.
   Windows timeout cleanup uses System32/taskkill.exe with the child PID.
 - Chat uses an empty working directory, a validated model identifier and
   separate arguments. Prompts go to stdin. The scanner removes provider
@@ -260,6 +260,10 @@ system APK installer.
 Before tagging a release, configure the protected GitHub environment
 `release-signing`. Restrict deployment to reviewed tags and require approval
 for access to release secrets.
+
+`node scripts/new-update-key.mjs` does the three steps below in one go, with the
+GitHub CLI signed in as the maintainer. It never prints the private key and never
+replaces a key that is already in use. By hand:
 
 1. Generate a dedicated Ed25519 key pair on a trusted machine. For example,
    use `openssl genpkey -algorithm ED25519 -out update-private.pem` outside
