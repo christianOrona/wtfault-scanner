@@ -3,10 +3,15 @@
 Notable changes, newest first. Versions follow [semantic versioning](https://semver.org),
 with the caveat that everything below 1.0 is allowed to move.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-24
 
 Plug in and the app checks the car by itself. It ends in one answer and one
-thing to do next, with no AI set up and no tab to pick.
+thing to do next, with no AI set up and no tab to pick. Show your mechanic a
+photo and pick the chat up again later. Connect your Google Drive and your
+phone and computer know the same.
+
+**Update every device you use.** An older version cannot read what this one
+syncs. It leaves those files alone, and reads them once it is updated.
 
 ### Added
 
@@ -21,8 +26,7 @@ thing to do next, with no AI set up and no tab to pick.
   was disconnected. *Past chats* lists them, this car's first: open one, go on
   with it, or delete it for good. They follow you to your other devices when
   sync is on. Photos are not kept, and a chat about one car cannot go on with
-  another connected. **Update all your devices**: an older version cannot read
-  what this one syncs.
+  another connected.
 - **Reply, edit, resend, copy and stop in *Ask*.** Reply says which answer you
   mean. Editing or resending a question replaces it and what came after it, so
   the assistant stops reading a wrong turn, and *Undo* brings that back. A
@@ -44,8 +48,7 @@ thing to do next, with no AI set up and no tab to pick.
   *Connect Google Drive* shares everything the app has recorded through a
   WTFault folder in your own Drive: what each car taught, checkups, names,
   dashboards and every drive. It is off until you connect, VINs are included,
-  and API keys are never sent. It needs a Google client that this project sets
-  up once; `docs/SYNC.md` has the steps.
+  and API keys are never sent.
 - **No fact about a car is lost any more.** A newer one used to erase the older
   one, so a weak adapter that reached 12 modules replaced a scan that had found
   40. Every fact is now kept, with when and on which device it was seen. The
@@ -104,6 +107,9 @@ thing to do next, with no AI set up and no tab to pick.
 
 ### Fixed
 
+- **Android: the app no longer gets stuck on "Webpage not available".** Opened
+  just as the phone went to sleep, it stayed there until it was closed. It now
+  loads the page again by itself.
 - **A slow free model no longer holds up the answer.** Automatic waited up to 10
   minutes for one model, and a connection that dropped meanwhile ended the
   question. After 30 seconds it now asks the next model as well and takes the
