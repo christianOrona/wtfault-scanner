@@ -3590,8 +3590,10 @@ Server → client:
   at 50 ms will not keep up on a real Bluetooth clone; watch `execution_time_ms`
   in the samples and let the user reduce the set.
 - Subscribing again replaces the current subscription.
-- Losing the adapter mid-stream sends `error` and stops sampling; the socket
-  stays open so the user sees why.
+- Losing the adapter mid-stream sends `error`, then `unsubscribed`, and stops
+  sampling; the socket stays open so the user sees why. An `error` on its own
+  (a refused command) leaves the current subscription running, and a `sample`
+  that failed over a working link does not end the stream.
 - Samples are recorded in the session's measurement series, so a live graph and
   the stored history agree.
 
