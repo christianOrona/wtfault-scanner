@@ -4,9 +4,10 @@
 //
 //  * the server clamps interval_ms, and the `subscribed` frame reports the
 //    interval actually used - so the UI must display that, not what it asked for.
-//  * losing the adapter mid-stream sends an `error` frame and stops sampling,
-//    but leaves the socket open so the user can see why. So an error here is
-//    state to render, not a reason to tear the connection down.
+//  * losing the adapter mid-stream sends an `error` frame and then
+//    `unsubscribed`, but leaves the socket open so the user can see why. So an
+//    error here is state to render, not a reason to tear the connection down,
+//    and only `unsubscribed` means sampling stopped.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { wsUrl } from "../api/client";

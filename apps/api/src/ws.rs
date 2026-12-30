@@ -250,6 +250,15 @@ struct Subscription {
     interval: Duration,
 }
 
+/// Why a live stream ended by itself, in words for the person watching it.
+fn link_lost() -> aim_types::AimError {
+    aim_types::AimError::new(
+        aim_types::ErrorCode::TransportDisconnected,
+        "The connection to the adapter was lost, so live readings stopped. Connect again to \
+         carry on.",
+    )
+}
+
 async fn run_live_stream(mut socket: WebSocket, state: AppState) {
     if socket
         .send(text(&LiveMessage::Hello {
@@ -332,20 +341,40 @@ async fn run_live_stream(mut socket: WebSocket, state: AppState) {
                 let Some(sub) = &subscription else { continue };
                 let module = sub.module.clone();
                 let signals = sub.signals.clone();
+                // The state is read with the sample, under one lock. The sample
+                // alone cannot say the link is gone: the read during which it
+                // drops reports only that no signal could be read, exactly as
+                // it does for a car that is slow to answer.
                 let sampled = state
-                    .with_service(move |s| s.read_live_data(&module, &signals, "user:api:live"))
+                    .with_service(move |s| {
+                        let result = s.read_live_data(&module, &signals, "user:api:live");
+                        (result, s.state().is_usable())
+                    })
                     .await;
-                let message = match sampled {
-                    Ok(result) => LiveMessage::Sample { result: Box::new(result) },
-                    Err(e) => {
-                        // Losing the adapter mid-stream stops sampling; the
-                        // socket stays open so the client sees the reason.
-                        subscription = None;
-                        LiveMessage::Error { error: e.0 }
-                    }
+                let (sample, lost) = match sampled {
+                    Ok((result, true)) => (Some(result), None),
+                    // What was read before the link dropped is real, and is
+                    // already in the recording.
+                    Ok((result, false)) => (Some(result).filter(|r| r.success), Some(link_lost())),
+                    Err(e) => (None, Some(e.0)),
                 };
-                if socket.send(text(&message)).await.is_err() {
-                    return;
+                if let Some(result) = sample {
+                    let message = LiveMessage::Sample { result: Box::new(result) };
+                    if socket.send(text(&message)).await.is_err() {
+                        return;
+                    }
+                }
+                // Losing the adapter mid-stream stops sampling; the socket
+                // stays open so the client sees the reason. `unsubscribed`
+                // follows because an error alone does not mean sampling
+                // stopped: a refused command is an error too.
+                if let Some(error) = lost {
+                    subscription = None;
+                    for message in [LiveMessage::Error { error }, LiveMessage::Unsubscribed] {
+                        if socket.send(text(&message)).await.is_err() {
+                            return;
+                        }
+                    }
                 }
             }
         }

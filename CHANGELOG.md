@@ -15,6 +15,13 @@ with the caveat that everything below 1.0 is allowed to move.
   folders they install into or a folder on PATH. A path in *Settings* that points
   at anything else is refused.
 
+### Fixed
+
+- **Live readings stop when the adapter disconnects.** After you switched the
+  engine off and the Bluetooth adapter went to sleep, they kept asking twice a
+  second for as long as the screen was open, and filled the recording with
+  failed reads. Now they stop, and the screen says the connection was lost.
+
 ## [0.9.1] — 2026-12-24
 
 You can send a problem report without setting anything up, and your assistant has
